@@ -42,7 +42,7 @@ function showSecurityNoticeToast() {
         WALLETVIBE PRO SECURITY SHIELD ACTIVE
       </div>
       <div style="font-size: 10.5px; color: #f87171; font-weight: 700; margin-top: 2px; line-height: 1.4;">
-        All code, design, features, and assets are protected under NextLifTechnologies Copyright &amp; Trademark laws. Unauthorized copying or inspection is strictly prohibited.
+        All code, design, features, and assets are protected under MountZoha Copyright &amp; Trademark laws. Unauthorized copying or inspection is strictly prohibited.
       </div>
     </div>
   `
@@ -79,7 +79,7 @@ export function initSecurityGuardrails() {
   // 1. Console Security & Intellectual Property Warning
   console.log(
     '%c 🛡️ WALLETVIBE PRO SECURITY SHIELD ACTIVE %c\n' +
-    '%cAll code, design, features, and assets are protected under NextLifTechnologies Copyright & Trademark laws.\n' +
+    '%cAll code, design, features, and assets are protected under MountZoha Copyright & Trademark laws.\n' +
     'Unauthorized copying, reverse-engineering, decompilation, or redistribution is strictly prohibited.',
     'background: linear-gradient(135deg, #6366f1, #4f46e5); color: #ffffff; font-size: 14px; font-weight: 800; padding: 6px 12px; border-radius: 6px;',
     '',

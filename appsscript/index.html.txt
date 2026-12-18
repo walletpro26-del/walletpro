@@ -409,7 +409,7 @@
             </div>
             
             <div class="mt-10 mb-4 text-center">
-               <p class="text-[10px] text-gray-400 font-medium">© NextLifTechnologies (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</p>
+               <p class="text-[10px] text-gray-400 font-medium">© MountZoha (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</p>
             </div>
           </div>
 
@@ -500,7 +500,7 @@
             </div>
 
             <div class="mt-10 mb-4 text-center">
-               <p class="text-[10px] text-gray-400 font-medium">© NextLifTechnologies (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</p>
+               <p class="text-[10px] text-gray-400 font-medium">© MountZoha (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</p>
             </div>
           </div>
 
@@ -635,7 +635,7 @@
                 <div class="mt-8"><h4 class="text-xs font-bold text-gray-400 uppercase mb-4 border-b border-gray-100 pb-2">Detailed Log</h4><table class="w-full text-xs text-left"><thead class="bg-gray-50 text-gray-500 uppercase"><tr><th class="p-3 rounded-l-lg">Date</th><th class="p-3">Person / Description</th><th class="p-3 text-right rounded-r-lg">Amount</th></tr></thead><tbody id="rep-lend-log" class="divide-y divide-gray-100"></tbody></table></div>
               </div>
               
-              <div id="report-footer" class="hidden mt-10 text-center text-[10px] text-gray-400 border-t border-gray-100 pt-4">© NextLifTechnologies (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</div>
+              <div id="report-footer" class="hidden mt-10 text-center text-[10px] text-gray-400 border-t border-gray-100 pt-4">© MountZoha (<a href="mailto:sheikhgulfam91@gmail.com" class="text-indigo-400 hover:underline">sheikhgulfam91@gmail.com</a>)</div>
             </div>
           </div>
         </div>

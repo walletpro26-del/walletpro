@@ -1009,7 +1009,7 @@ export default function App() {
         )}
 
         <div className="app-footer">
-          <p>© {new Date().getFullYear()} <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer">NextLifTechnologies</a> (<a href="mailto:walletpro26@gmail.com">walletpro26@gmail.com</a>)</p>
+          <p>© {new Date().getFullYear()} <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer">MountZoha</a> (<a href="mailto:walletpro26@gmail.com">walletpro26@gmail.com</a>)</p>
           <div style={{ marginBottom: 6 }}>
             <a href="#about" onClick={(e) => { e.preventDefault(); setShowAboutModal(true) }} style={{ fontWeight: 700, color: 'var(--accent-600, #4f46e5)', fontSize: 11.5 }}>
               ℹ️ About App &amp; Features (How to Use Guide)

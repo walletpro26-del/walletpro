@@ -206,7 +206,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
 
       {/* Footer */}
       <footer className="login-footer">
-        <div>© {new Date().getFullYear()} <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>NextLifTechnologies</a></div>
+        <div>© {new Date().getFullYear()} <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>MountZoha</a></div>
         <div className="login-footer-links">
           <button type="button" onClick={() => setLegalModalTab('privacy')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 11, padding: '4px 6px' }}>Privacy Policy</button>
           <span style={{ opacity: 0.4 }}>•</span>

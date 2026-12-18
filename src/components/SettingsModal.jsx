@@ -573,8 +573,8 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
           >
             <div>
               <strong style={{ color: 'var(--text-primary, #1e293b)' }}>WalletVibe Pro v1.0.0</strong> • Developed by{' '}
-              <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)', fontWeight: 800, textDecoration: 'none' }}>
-                NextLifTechnologies
+              <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)', fontWeight: 800, textDecoration: 'none' }}>
+                MountZoha
               </a>
             </div>
             <div style={{ marginTop: 2 }}>

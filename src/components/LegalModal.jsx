@@ -66,7 +66,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
                 Legal & Governance Policies
               </h2>
               <p style={{ margin: '2px 0 0', fontSize: 12, color: 'rgba(224, 231, 255, 0.8)' }}>
-                WalletVibe by <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#a5b4fc', textDecoration: 'underline' }}>NextLifTechnologies</a>
+                WalletVibe by <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#a5b4fc', textDecoration: 'underline' }}>MountZoha</a>
               </p>
             </div>
           </div>
@@ -183,7 +183,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               </p>
               
               <p>
-                At <strong>WalletVibe</strong> (operated by <strong><a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>NextLifTechnologies</a></strong>), accessible from{' '}
+                At <strong>WalletVibe</strong> (operated by <strong><a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>MountZoha</a></strong>), accessible from{' '}
                 <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>
                   walletvibe.netlify.app
                 </a>
@@ -244,7 +244,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               </p>
 
               <p>
-                Welcome to <strong>WalletVibe</strong>! These Terms and Conditions outline the rules and regulations for the use of <strong><a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>NextLifTechnologies</a></strong>’s Website and Web Application located at{' '}
+                Welcome to <strong>WalletVibe</strong>! These Terms and Conditions outline the rules and regulations for the use of <strong><a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>MountZoha</a></strong>’s Website and Web Application located at{' '}
                 <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>
                   https://walletvibe.netlify.app
                 </a>.
@@ -280,12 +280,12 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>5. Intellectual Property</h4>
               <p>
-                The WalletVibe platform, logos, UI designs, code base, and branding are the exclusive intellectual property of <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>NextLifTechnologies</a>. Nothing in these terms grants you any rights to use NextLifTechnologies trademarks or brand assets without explicit written permission.
+                The WalletVibe platform, logos, UI designs, code base, and branding are the exclusive intellectual property of <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>MountZoha</a>. Nothing in these terms grants you any rights to use MountZoha trademarks or brand assets without explicit written permission.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>6. Disclaimer & Limitation of Liability</h4>
               <p>
-                WalletVibe is provided on an "AS IS" and "AS AVAILABLE" basis. While we take reasonable measures to maintain uptime and data integrity, <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>NextLifTechnologies</a> shall not be held liable for any indirect, incidental, or consequential damages resulting from loss of data, service interruption, or financial tracking inaccuracies.
+                WalletVibe is provided on an "AS IS" and "AS AVAILABLE" basis. While we take reasonable measures to maintain uptime and data integrity, <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>MountZoha</a> shall not be held liable for any indirect, incidental, or consequential damages resulting from loss of data, service interruption, or financial tracking inaccuracies.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>7. Governing Law</h4>
@@ -306,7 +306,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               </p>
 
               <p>
-                At <strong>WalletVibe</strong> (a product of <strong><a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>NextLifTechnologies</a></strong>), we strive to ensure total customer satisfaction with our digital expense tracking tools and premium subscription services. This policy outlines our cancellation and refund procedures in accordance with payment gateway standards.
+                At <strong>WalletVibe</strong> (a product of <strong><a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>MountZoha</a></strong>), we strive to ensure total customer satisfaction with our digital expense tracking tools and premium subscription services. This policy outlines our cancellation and refund procedures in accordance with payment gateway standards.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>1. Subscription Cancellation</h4>
@@ -391,7 +391,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
                     </span>
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700, color: '#1e293b' }}>
-                    <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1', textDecoration: 'none' }}>NextLifTechnologies</a>
+                    <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1', textDecoration: 'none' }}>MountZoha</a>
                   </div>
                   <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                     Product: WalletVibe (Personal Finance Manager)
@@ -468,7 +468,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
                     </span>
                   </div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: '#1e293b', lineHeight: 1.5 }}>
-                    <a href="https://nexliftech.netlify.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#1e293b', textDecoration: 'none' }}>NextLifTechnologies Office</a>,<br />
+                    <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#1e293b', textDecoration: 'none' }}>MountZoha Office</a>,<br />
                     Hardu Shichen Dialgam,<br />
                     Anantnag, Jammu &amp; Kashmir - 192210, India.
                   </div>
