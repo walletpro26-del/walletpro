@@ -1,3 +1,4 @@
+import useToolDialog from './useToolDialog'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
@@ -799,14 +800,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
     return acc
   }, {})
 
-  return createPortal(
-    <div className="modal-overlay" style={{ zIndex: 120 }}>
-      <div className="modal-backdrop" onClick={onClose}></div>
-      <div className="modal-container" style={{ maxWidth: 560, maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', borderRadius: 18 }}>
+  const dialogRef = useToolDialog(onClose)
 
-        {/* ── Premium Gradient Header ── */}
+  return createPortal(
+    <div className="modal-overlay drawer-overlay" style={{ zIndex: 120 }}>
+      <div className="modal-backdrop" onClick={onClose}></div>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import bank statements" className="modal-container" style={{ maxWidth: 560, maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', borderRadius: 18 }}>
+
+        {/* ── Header ── */}
         <div style={{
-          background: 'linear-gradient(135deg, #312e81 0%, #4f46e5 50%, #7c3aed 100%)',
+          background: 'var(--primary-gradient)',
           padding: '14px 16px 12px',
           position: 'relative',
           overflow: 'hidden',
@@ -854,8 +857,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                     title={isAdmin || allowNonCsvImport ? 'Import CSV or PDF bank statement' : 'Import CSV bank statement'}
                     style={{
                       height: 32, padding: '0 12px', fontSize: 11, fontWeight: 800,
-                      background: aiParsing ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.95)',
-                      color: aiParsing ? '#fff' : '#4f46e5',
+                      background: aiParsing ? 'rgba(255,255,255,0.15)' : '#ffffff',
+                      color: aiParsing ? '#fff' : '#202b27',
                       border: 'none', borderRadius: 8,
                       cursor: aiParsing ? 'wait' : 'pointer',
                       display: 'inline-flex', alignItems: 'center', gap: 5,
@@ -886,16 +889,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
 
         {/* ── AI Progress Banner ── */}
         {aiParsing && (
-          <div style={{ margin: '10px 16px 0', padding: '12px 14px', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
-            <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent-600)', marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <i className="fas fa-brain fa-spin" /> {aiProgress.status || 'Extracting PDF Statement...'}
+          <div style={{ margin: '10px 16px 0', padding: '12px 14px', background: 'var(--accent-50)', border: '1px solid var(--accent-border)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-700)', marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <i className="fas fa-circle-notch fa-spin" /> {aiProgress.status || 'Extracting PDF Statement...'}
             </div>
-            <div style={{ width: '90%', height: 6, background: 'var(--slate-200)', borderRadius: 99, margin: '6px auto 4px', overflow: 'hidden' }}>
+            <div style={{ width: '90%', height: 6, background: 'var(--bg-elevated)', borderRadius: 99, margin: '6px auto 4px', overflow: 'hidden' }}>
               <div
                 style={{
                   height: '100%',
                   width: `${aiProgress.percent || 15}%`,
-                  background: 'linear-gradient(90deg, #6366f1, #10b981)',
+                  background: 'var(--accent-600)',
                   borderRadius: 99,
                   transition: 'width 0.35s ease-in-out',
                 }}
@@ -919,7 +922,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--accent-600)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span>📋 Previously AI-Converted Statements</span>
-                <span style={{ fontSize: 9.5, background: 'rgba(99,102,241,0.1)', color: '#6366f1', padding: '1px 6px', borderRadius: 10, fontWeight: 700 }}>
+                <span style={{ fontSize: 9.5, background: 'var(--accent-50)', color: 'var(--accent-700)', border: '1px solid var(--accent-200)', padding: '1px 6px', borderRadius: 10, fontWeight: 650 }}>
                   {cachedStatements.length} cached locally
                 </span>
               </div>
@@ -1099,7 +1102,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             <div className="custom-scrollbar" style={{ flex: 1, overflowY: 'auto', padding: '10px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               {dupClusters.map((cluster, cIdx) => (
                 <div key={cluster.id} style={{ background: 'var(--bg-card, #ffffff)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 10, padding: '10px 12px', boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
-                  <div style={{ fontSize: 10, fontWeight: 800, color: '#6366f1', textTransform: 'uppercase', marginBottom: 6, display: 'flex', justifyContent: 'space-between' }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--accent-600)', textTransform: 'uppercase', marginBottom: 6, display: 'flex', justifyContent: 'space-between' }}>
                     <span>Group #{cIdx + 1} • {cluster.original.bank}</span>
                     <span>₹{(cluster.original.debit || cluster.original.credit || cluster.original.amount || 0).toLocaleString('en-IN')}</span>
                   </div>
@@ -1226,8 +1229,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                       }}
                       style={{
                         height: 22, padding: '0 8px', fontSize: 10, fontWeight: 700,
-                        background: 'linear-gradient(135deg, rgba(99,102,241,0.12), rgba(139,92,246,0.12))',
-                        color: 'var(--accent-600)', border: '1px solid rgba(99,102,241,0.25)',
+                        background: 'var(--accent-50)',
+                        color: 'var(--accent-700)', border: '1px solid var(--accent-200)',
                         borderRadius: 6, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4,
                       }}
                       title="Merge similar bank names into one"
@@ -1334,7 +1337,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                           {r.description || '—'}
                         </span>
                         {r.bank && (
-                          <span style={{ fontSize: 9, fontWeight: 800, padding: '1px 5px', borderRadius: 10, background: 'rgba(99,102,241,0.1)', color: 'var(--accent-600)', border: '1px solid rgba(99,102,241,0.18)', flexShrink: 0, textTransform: 'uppercase', letterSpacing: 0.3 }}>
+                          <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 10, background: 'var(--accent-50)', color: 'var(--accent-700)', border: '1px solid var(--accent-200)', flexShrink: 0, textTransform: 'uppercase', letterSpacing: 0.3 }}>
                             {r.bank}
                           </span>
                         )}
@@ -1489,8 +1492,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                 disabled={isMerging}
                 onClick={handlePerformBankMerge}
                 style={{
-                  padding: '8px 16px', fontSize: 12, fontWeight: 800, color: '#fff',
-                  background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', border: 'none',
+                  padding: '8px 16px', fontSize: 12, fontWeight: 650, color: '#fff',
+                  background: 'var(--accent-600)', border: 'none',
                   borderRadius: 8, cursor: isMerging ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: 6
                 }}
               >

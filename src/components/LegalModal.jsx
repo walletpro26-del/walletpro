@@ -1,18 +1,20 @@
+import useToolDialog from './useToolDialog'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 
 export default function LegalModal({ initialTab = 'privacy', onClose }) {
   const [activeTab, setActiveTab] = useState(initialTab)
+  const dialogRef = useToolDialog(onClose)
 
   useEffect(() => {
     setActiveTab(initialTab)
   }, [initialTab])
 
   return createPortal(
-    <div className="modal-overlay" style={{ zIndex: 100000 }}>
+    <div className="modal-overlay drawer-overlay" style={{ zIndex: 100000 }}>
       <div className="modal-backdrop" onClick={onClose} />
       <div
-        className="modal-container custom-scrollbar"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Legal information" className="modal-container custom-scrollbar"
         style={{
           maxWidth: 720,
           width: '92%',
@@ -28,7 +30,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
         {/* Header */}
         <div
           style={{
-            background: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4338ca 100%)',
+            background: 'var(--primary-gradient)',
             padding: '20px 24px 16px',
             color: '#ffffff',
             position: 'relative',
@@ -60,13 +62,13 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
             <i className="fas fa-times" />
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <i className="fas fa-shield-alt" style={{ fontSize: 22, color: '#818cf8' }} />
+            <i className="fas fa-shield-alt" style={{ fontSize: 22, color: '#c2dfcd' }} />
             <div>
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', color: '#fff' }}>
-                Legal & Governance Policies
+                Legal &amp; Governance Policies
               </h2>
-              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'rgba(224, 231, 255, 0.8)' }}>
-                WalletVibe by <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#a5b4fc', textDecoration: 'underline' }}>MountZoha</a>
+              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'rgba(212, 222, 215, 0.88)' }}>
+                WalletVibe by <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#c2dfcd', textDecoration: 'underline' }}>MountZoha</a>
               </p>
             </div>
           </div>
@@ -85,7 +87,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               onClick={() => setActiveTab('privacy')}
               style={{
                 background: activeTab === 'privacy' ? '#ffffff' : 'rgba(255, 255, 255, 0.12)',
-                color: activeTab === 'privacy' ? '#312e81' : '#ffffff',
+                color: activeTab === 'privacy' ? '#202b27' : '#ffffff',
                 border: 'none',
                 padding: '7px 14px',
                 borderRadius: 8,
@@ -104,7 +106,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               onClick={() => setActiveTab('terms')}
               style={{
                 background: activeTab === 'terms' ? '#ffffff' : 'rgba(255, 255, 255, 0.12)',
-                color: activeTab === 'terms' ? '#312e81' : '#ffffff',
+                color: activeTab === 'terms' ? '#202b27' : '#ffffff',
                 border: 'none',
                 padding: '7px 14px',
                 borderRadius: 8,
@@ -123,7 +125,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               onClick={() => setActiveTab('refund')}
               style={{
                 background: activeTab === 'refund' ? '#ffffff' : 'rgba(255, 255, 255, 0.12)',
-                color: activeTab === 'refund' ? '#312e81' : '#ffffff',
+                color: activeTab === 'refund' ? '#202b27' : '#ffffff',
                 border: 'none',
                 padding: '7px 14px',
                 borderRadius: 8,
@@ -142,7 +144,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               onClick={() => setActiveTab('contact')}
               style={{
                 background: activeTab === 'contact' ? '#ffffff' : 'rgba(255, 255, 255, 0.12)',
-                color: activeTab === 'contact' ? '#312e81' : '#ffffff',
+                color: activeTab === 'contact' ? '#202b27' : '#ffffff',
                 border: 'none',
                 padding: '7px 14px',
                 borderRadius: 8,
@@ -184,7 +186,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               
               <p>
                 At <strong>WalletVibe</strong> (operated by <strong><a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>MountZoha</a></strong>), accessible from{' '}
-                <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>
+                <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)' }}>
                   walletvibe.netlify.app
                 </a>
                 , one of our main priorities is the privacy of our visitors and registered users. This Privacy Policy document outlines the types of information collected and recorded by WalletVibe and how we use it.
@@ -223,7 +225,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>5. Data Retention & Deletion</h4>
               <p>
                 You retain full ownership of your data. You may export or request complete deletion of your account and stored expense history at any time by contacting our support team at{' '}
-                <a href="mailto:walletpro26@gmail.com" style={{ color: '#6366f1' }}>walletpro26@gmail.com</a>.
+                <a href="mailto:walletpro26@gmail.com" style={{ color: 'var(--accent-600)' }}>walletpro26@gmail.com</a>.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>6. Updates to This Policy</h4>
@@ -245,7 +247,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
 
               <p>
                 Welcome to <strong>WalletVibe</strong>! These Terms and Conditions outline the rules and regulations for the use of <strong><a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>MountZoha</a></strong>’s Website and Web Application located at{' '}
-                <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>
+                <a href="https://walletvibe.netlify.app" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)' }}>
                   https://walletvibe.netlify.app
                 </a>.
               </p>
@@ -280,12 +282,12 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>5. Intellectual Property</h4>
               <p>
-                The WalletVibe platform, logos, UI designs, code base, and branding are the exclusive intellectual property of <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>MountZoha</a>. Nothing in these terms grants you any rights to use MountZoha trademarks or brand assets without explicit written permission.
+                The WalletVibe platform, logos, UI designs, code base, and branding are the exclusive intellectual property of <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)' }}>MountZoha</a>. Nothing in these terms grants you any rights to use MountZoha trademarks or brand assets without explicit written permission.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>6. Disclaimer & Limitation of Liability</h4>
               <p>
-                WalletVibe is provided on an "AS IS" and "AS AVAILABLE" basis. While we take reasonable measures to maintain uptime and data integrity, <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1' }}>MountZoha</a> shall not be held liable for any indirect, incidental, or consequential damages resulting from loss of data, service interruption, or financial tracking inaccuracies.
+                WalletVibe is provided on an "AS IS" and "AS AVAILABLE" basis. While we take reasonable measures to maintain uptime and data integrity, <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)' }}>MountZoha</a> shall not be held liable for any indirect, incidental, or consequential damages resulting from loss of data, service interruption, or financial tracking inaccuracies.
               </p>
 
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>7. Governing Law</h4>
@@ -329,15 +331,15 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               <h4 style={{ color: '#1e293b', marginTop: 20, marginBottom: 8, fontSize: 15 }}>3. Refund Process & Processing Time</h4>
               <div
                 style={{
-                  background: 'rgba(99, 102, 241, 0.06)',
-                  borderLeft: '4px solid #6366f1',
+                  background: 'var(--accent-50)',
+                  borderLeft: '4px solid var(--accent-600)',
                   padding: '12px 16px',
                   borderRadius: 6,
                   margin: '12px 0 16px',
                 }}
               >
-                <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: '#312e81' }}>
-                  <i className="fas fa-clock" style={{ marginRight: 6, color: '#6366f1' }} />
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: 'var(--accent-700)' }}>
+                  <i className="fas fa-clock" style={{ marginRight: 6, color: 'var(--accent-600)' }} />
                   <strong>Refund Processing Window:</strong> Approved refunds will be credited back to your original payment method (Bank Account, UPI, Credit/Debit Card) within <strong>5 to 7 working days</strong>.
                 </p>
               </div>
@@ -347,7 +349,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
               <ol style={{ paddingLeft: 20, margin: '8px 0' }}>
                 <li>
                   Send an email to our dedicated support inbox at{' '}
-                  <a href="mailto:walletpro26@gmail.com" style={{ color: '#6366f1', fontWeight: 600 }}>
+                  <a href="mailto:walletpro26@gmail.com" style={{ color: 'var(--accent-600)', fontWeight: 600 }}>
                     walletpro26@gmail.com
                   </a>.
                 </li>
@@ -385,13 +387,13 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                    <i className="fas fa-building" style={{ fontSize: 18, color: '#6366f1' }} />
+                    <i className="fas fa-building" style={{ fontSize: 18, color: 'var(--accent-600)' }} />
                     <span style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', fontWeight: 600 }}>
                       Legal Entity / Business Name
                     </span>
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700, color: '#1e293b' }}>
-                    <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1', textDecoration: 'none' }}>MountZoha</a>
+                    <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-600)', textDecoration: 'none' }}>MountZoha</a>
                   </div>
                   <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                     Product: WalletVibe (Personal Finance Manager)
@@ -416,7 +418,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
                   <div>
                     <a
                       href="mailto:walletpro26@gmail.com"
-                      style={{ fontSize: 15, fontWeight: 700, color: '#6366f1', textDecoration: 'none' }}
+                      style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent-600)', textDecoration: 'none' }}
                     >
                       walletpro26@gmail.com
                     </a>

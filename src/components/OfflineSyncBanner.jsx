@@ -236,16 +236,16 @@ export default function OfflineSyncBanner({ onSyncComplete }) {
       <div
         className="offline-sync-banner syncing"
         style={{
-          background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+          background: 'var(--accent-600)',
           color: '#ffffff',
           padding: '7px 12px',
           fontSize: 11,
-          fontWeight: 700,
+          fontWeight: 650,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 6,
-          boxShadow: '0 2px 8px rgba(99, 102, 241, 0.25)',
+          boxShadow: 'none',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -268,7 +268,7 @@ export default function OfflineSyncBanner({ onSyncComplete }) {
               borderRadius: 4,
               border: 'none',
               background: '#ffffff',
-              color: '#4f46e5',
+              color: 'var(--accent-700)',
               cursor: 'pointer',
             }}
           >

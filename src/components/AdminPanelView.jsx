@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import useToolDialog from './useToolDialog'
 import { createPortal } from 'react-dom'
 import './admin-panel.css'
 
@@ -6,8 +6,25 @@ function Field({ label, children }) {
   return <label className="admin-field"><span>{label}</span>{children}</label>
 }
 
-function Section({ title, children }) {
-  return <section className="admin-section"><h4>{title}</h4>{children}</section>
+function DrawerSection({ title, summary, tone, defaultOpen = false, children }) {
+  return (
+    <details className="admin-drawer" open={defaultOpen}>
+      <summary>
+        <span className="admin-drawer-title">{title}</span>
+        <span className="admin-drawer-meta">
+          {summary && <span className={`admin-drawer-summary${tone ? ` is-${tone}` : ''}`}>{summary}</span>}
+          <svg className="admin-drawer-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </summary>
+      <div className="admin-drawer-content">{children}</div>
+    </details>
+  )
+}
+
+function CardSection({ title, children }) {
+  return <section className="admin-card-section"><h4>{title}</h4>{children}</section>
 }
 
 export default function AdminPanelView({
@@ -17,32 +34,21 @@ export default function AdminPanelView({
   showSyncPanel, onToggleSync, syncEmails, onSyncEmailsChange, syncing, onSyncUsers, purging, onPurge, onAccountAction,
   settings, onSettingChange, onSaveSettings, storageBytes, cloudMetricInput, onCloudMetricChange, onSaveMetric, calculatingStorage, onScan, calcStats,
 }) {
-  const dialogRef = useRef(null)
-  useEffect(() => {
-    const previous = document.activeElement
-    dialogRef.current?.focus()
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previousOverflow; previous?.focus?.() }
-  }, [])
-
-  function handleDialogKey(event) {
-    if (event.key === 'Escape') { event.stopPropagation(); onClose(); return }
-    if (event.key !== 'Tab') return
-    const elements = [...dialogRef.current.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length)
-    const first = elements[0]
-    const last = elements[elements.length - 1]
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus() }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
-  }
+  const dialogRef = useToolDialog(onClose)
 
   const numericField = (label, key) => <Field label={label}><input type="number" min="0" value={settings[key]} onChange={event => onSettingChange(key, event.target.value)} /></Field>
   const toggle = (label, key) => <label className="admin-check"><input type="checkbox" checked={settings[key]} onChange={event => onSettingChange(key, event.target.checked)} /><span>{label}</span></label>
+  const chipToggle = (label, key) => <label className={`admin-chip-check${settings[key] ? ' is-checked' : ''}`}><input type="checkbox" checked={settings[key]} onChange={event => onSettingChange(key, event.target.checked)} /><span>{label}</span></label>
+
+  const paymentSummary = [settings.razorpayEnabled && 'Razorpay', settings.cashfreeEnabled && 'Cashfree'].filter(Boolean).join(' · ') || 'None active'
+  const limitNum = Number(settings.subscriberLimit || 0)
+  const limitSummary = limitNum > 0 ? `${limitNum.toLocaleString('en-IN')} max` : 'Unlimited'
+  const announcementSummary = settings.announcement?.trim() ? `${settings.announcementType}` : 'Hidden'
 
   return createPortal(
-    <div className="modal-overlay admin-overlay">
+    <div className="modal-overlay drawer-overlay admin-overlay">
       <div className="modal-backdrop" onClick={onClose} />
-      <div className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-title" tabIndex={-1} ref={dialogRef} onKeyDown={handleDialogKey}>
+      <div className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-title" tabIndex={-1} ref={dialogRef}>
         <header className="admin-panel-header">
           <div><h3 id="admin-panel-title">Administration</h3><p>{auth?.email}</p></div>
           <button type="button" className="admin-close" aria-label="Close administration" onClick={onClose}>×</button>
@@ -50,7 +56,7 @@ export default function AdminPanelView({
         <nav className="admin-tabs" aria-label="Administration sections">
           {[['users', 'Accounts'], ['settings', 'Settings'], ['storage', 'Storage']].map(([id, label]) => <button type="button" key={id} aria-current={activeTab === id ? 'page' : undefined} onClick={() => onTabChange(id)}>{label}{id === 'users' && <span>{counts.totalAccounts}</span>}</button>)}
         </nav>
-        <div className="admin-panel-body">
+        <div className="admin-panel-body custom-scrollbar">
           {toast && <div className="admin-notice" role="status">{toast}</div>}
           {error && <div className="admin-notice is-error" role="alert"><span>{error}</span><button type="button" aria-label="Dismiss error" onClick={onDismissError}>×</button></div>}
           {activeTab === 'users' && <>
@@ -58,7 +64,20 @@ export default function AdminPanelView({
               {[['all', 'All', counts.totalAccounts], ['regular', 'Active', counts.regularActiveCount], ['admin', 'Admin', counts.adminActivatedCount], ['pending', 'Pending', counts.pendingSubsCount], ['inactive', 'Inactive', counts.revokedSubsCount]].map(([id, label, count]) => <button type="button" key={id} aria-pressed={filterTab === id} onClick={() => onFilterChange(id)}>{label} <span>{count}</span></button>)}
             </div>
             <div className="admin-search-row"><input aria-label="Search accounts" placeholder="Search email or user ID" type="search" value={search} onChange={event => onSearchChange(event.target.value)} /><button type="button" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
-            <div className="admin-tools"><button type="button" aria-expanded={showQuickActivate} onClick={onToggleActivate}>Activate account</button><button type="button" aria-expanded={showSyncPanel} onClick={onToggleSync}>Import users</button><button type="button" className="admin-danger" disabled={purging} onClick={onPurge}>{purging ? 'Removing…' : 'Remove duplicates'}</button></div>
+            <div className="admin-tools">
+              <button type="button" aria-expanded={showQuickActivate} onClick={onToggleActivate}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                <span>Activate</span>
+              </button>
+              <button type="button" aria-expanded={showSyncPanel} onClick={onToggleSync}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+                <span>Import users</span>
+              </button>
+              <button type="button" className="admin-danger" disabled={purging} onClick={onPurge}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15" /></svg>
+                <span>{purging ? 'Removing…' : 'Remove duplicates'}</span>
+              </button>
+            </div>
             {showQuickActivate && <section className="admin-inline-panel">
               <h4>Account access</h4>
               <Field label="Email or user ID"><input value={manualUser} onChange={event => onManualUserChange(event.target.value)} /></Field>
@@ -87,30 +106,95 @@ export default function AdminPanelView({
             </div>
           </>}
           {activeTab === 'settings' && <div className="admin-settings">
-            {loading ? <p role="status">Loading settings…</p> : <>
-              <Section title="Subscription pricing"><div className="admin-grid">{numericField('Pro monthly (₹)', 'monthlyPrice')}{numericField('Pro yearly (₹)', 'yearlyPrice')}{numericField('Ultra monthly (₹)', 'ultraMonthlyPrice')}{numericField('Ultra yearly (₹)', 'ultraYearlyPrice')}</div>{toggle('Enable Ultra purchases', 'ultraEnabled')}{toggle('Show Ultra coming soon label', 'ultraComingSoon')}{toggle('Hide bank sync banner', 'hideUltraBanner')}</Section>
-              <Section title="Account limit"><div className="admin-inline-actions">{numericField('Maximum regular accounts', 'subscriberLimit')}<button type="button" onClick={() => onSettingChange('subscriberLimit', '0')}>Unlimited</button></div><p className="admin-help">0 = unlimited. Admin-granted access is excluded.</p></Section>
-              <Section title="Announcement"><Field label="Message"><input value={settings.announcement} onChange={event => onSettingChange('announcement', event.target.value)} placeholder="Leave empty to hide" /></Field><Field label="Type"><select value={settings.announcementType} onChange={event => onSettingChange('announcementType', event.target.value)}><option value="info">Information</option><option value="warning">Warning</option><option value="success">Success</option></select></Field></Section>
-              <Section title="Payments">
-                {toggle('Razorpay', 'razorpayEnabled')}
-                {settings.razorpayEnabled && <div className="admin-grid"><Field label="Mode"><select value={settings.razorpayMode} onChange={event => onSettingChange('razorpayMode', event.target.value)}><option value="test">Test</option><option value="live">Live</option></select></Field><Field label="Key ID"><input value={settings.razorpayKeyId} onChange={event => onSettingChange('razorpayKeyId', event.target.value)} /></Field></div>}
-                {toggle('Cashfree', 'cashfreeEnabled')}
-                {settings.cashfreeEnabled && <div className="admin-grid"><Field label="Mode"><select value={settings.cashfreeMode} onChange={event => onSettingChange('cashfreeMode', event.target.value)}><option value="sandbox">Sandbox</option><option value="production">Production</option></select></Field><Field label="App ID"><input value={settings.cashfreeAppId} onChange={event => onSettingChange('cashfreeAppId', event.target.value)} /></Field></div>}
+            {loading ? <p role="status" className="admin-empty">Loading settings…</p> : <>
+              <DrawerSection
+                title="Subscription pricing"
+                summary={`Pro ₹${settings.monthlyPrice} · Ultra ₹${settings.ultraMonthlyPrice}`}
+                defaultOpen
+              >
+                <div className="admin-price-grid">
+                  {numericField('Pro monthly', 'monthlyPrice')}
+                  {numericField('Pro yearly', 'yearlyPrice')}
+                  {numericField('Ultra monthly', 'ultraMonthlyPrice')}
+                  {numericField('Ultra yearly', 'ultraYearlyPrice')}
+                </div>
+                <div className="admin-chip-row">
+                  {chipToggle('Enable Ultra', 'ultraEnabled')}
+                  {chipToggle('Pause new bank links', 'ultraComingSoon')}
+                  {chipToggle('Hide bank link prompt', 'hideUltraBanner')}
+                </div>
+              </DrawerSection>
+
+              <DrawerSection title="Account limit" summary={limitSummary}>
+                <div className="admin-inline-actions">
+                  {numericField('Maximum regular accounts', 'subscriberLimit')}
+                  <button type="button" onClick={() => onSettingChange('subscriberLimit', '0')}>Unlimited</button>
+                </div>
+                <p className="admin-help">0 = unlimited. Admin-granted access is excluded.</p>
+              </DrawerSection>
+
+              <DrawerSection title="Announcement" summary={announcementSummary} tone={settings.announcement?.trim() ? 'active' : undefined}>
+                <div className="admin-announcement-grid">
+                  <Field label="Type">
+                    <select value={settings.announcementType} onChange={event => onSettingChange('announcementType', event.target.value)}>
+                      <option value="info">Info</option>
+                      <option value="warning">Warning</option>
+                      <option value="success">Success</option>
+                    </select>
+                  </Field>
+                  <Field label="Message">
+                    <input value={settings.announcement} onChange={event => onSettingChange('announcement', event.target.value)} placeholder="Leave empty to hide" />
+                  </Field>
+                </div>
+              </DrawerSection>
+
+              <DrawerSection title="Payments" summary={paymentSummary} tone={(settings.razorpayEnabled || settings.cashfreeEnabled) ? 'active' : undefined}>
+                <div className="admin-chip-row" style={{ marginBottom: (settings.razorpayEnabled || settings.cashfreeEnabled) ? 10 : 4 }}>
+                  {chipToggle('Razorpay', 'razorpayEnabled')}
+                  {chipToggle('Cashfree', 'cashfreeEnabled')}
+                </div>
+                {settings.razorpayEnabled && (
+                  <div className="admin-grid">
+                    <Field label="Razorpay mode"><select value={settings.razorpayMode} onChange={event => onSettingChange('razorpayMode', event.target.value)}><option value="test">Test</option><option value="live">Live</option></select></Field>
+                    <Field label="Key ID"><input value={settings.razorpayKeyId} onChange={event => onSettingChange('razorpayKeyId', event.target.value)} /></Field>
+                  </div>
+                )}
+                {settings.cashfreeEnabled && (
+                  <div className="admin-grid">
+                    <Field label="Cashfree mode"><select value={settings.cashfreeMode} onChange={event => onSettingChange('cashfreeMode', event.target.value)}><option value="sandbox">Sandbox</option><option value="production">Production</option></select></Field>
+                    <Field label="App ID"><input value={settings.cashfreeAppId} onChange={event => onSettingChange('cashfreeAppId', event.target.value)} /></Field>
+                  </div>
+                )}
                 <p className="admin-help">Checkout awaits server-side payment verification.</p>
-              </Section>
-              <Section title="Document imports"><Field label="Gemini API keys (one per line)"><textarea rows={2} autoComplete="off" spellCheck={false} value={settings.geminiApiKeys} onChange={event => onSettingChange('geminiApiKeys', event.target.value)} /></Field><Field label="Models, in preference order"><textarea rows={2} spellCheck={false} value={settings.geminiModels} onChange={event => onSettingChange('geminiModels', event.target.value)} /></Field>{toggle('Allow PDF and other non-CSV imports', 'allowNonCsvImport')}</Section>
-              <Section title="Availability">{toggle('Maintenance mode', 'maintenanceMode')}</Section>
-              <div className="admin-save-row"><button type="button" className="admin-primary" disabled={saving} onClick={onSaveSettings}>{saving ? 'Saving…' : 'Save settings'}</button></div>
+              </DrawerSection>
+
+              <DrawerSection title="Document imports" summary={settings.allowNonCsvImport ? 'PDF + CSV' : 'CSV only'}>
+                <Field label="Gemini API keys (one per line)"><textarea rows={2} autoComplete="off" spellCheck={false} value={settings.geminiApiKeys} onChange={event => onSettingChange('geminiApiKeys', event.target.value)} /></Field>
+                <Field label="Models, in preference order"><textarea rows={2} spellCheck={false} value={settings.geminiModels} onChange={event => onSettingChange('geminiModels', event.target.value)} /></Field>
+                {chipToggle('Allow PDF & non-CSV imports', 'allowNonCsvImport')}
+              </DrawerSection>
+
+              <DrawerSection title="Availability" summary={settings.maintenanceMode ? 'Maintenance' : 'Online'} tone={settings.maintenanceMode ? 'warning' : 'active'}>
+                {toggle('Maintenance mode (temporarily block non-admin access)', 'maintenanceMode')}
+              </DrawerSection>
             </>}
           </div>}
           {activeTab === 'storage' && <div className="admin-storage">
-            <Section title="Recorded storage usage"><div className="admin-storage-value">{storageBytes.toFixed(2)} <span>/ 1,024 MiB</span></div><progress max={1024} value={storageBytes} aria-label="Recorded storage usage" /><p className="admin-help">{((storageBytes / 1024) * 100).toFixed(2)}% used · {Math.max(0, 1024 - storageBytes).toFixed(2)} MiB remaining</p></Section>
-            <Section title="Update usage"><p className="admin-help">Enter the storage metric from Google Cloud, in MiB.</p><div className="admin-inline-actions"><input type="number" min="0" step="0.01" aria-label="Storage metric in MiB" value={cloudMetricInput} onChange={event => onCloudMetricChange(event.target.value)} /><button type="button" onClick={onSaveMetric}>Save value</button></div></Section>
-            <Section title="Document scan"><div className="admin-inline-actions"><p className="admin-help">Estimates document payload size; excludes indexes.</p><button type="button" disabled={calculatingStorage} onClick={onScan}>{calculatingStorage ? 'Scanning…' : 'Scan documents'}</button></div>
+            <CardSection title="Recorded storage usage"><div className="admin-storage-value">{storageBytes.toFixed(2)} <span>/ 1,024 MiB</span></div><progress max={1024} value={storageBytes} aria-label="Recorded storage usage" /><p className="admin-help">{((storageBytes / 1024) * 100).toFixed(2)}% used · {Math.max(0, 1024 - storageBytes).toFixed(2)} MiB remaining</p></CardSection>
+            <CardSection title="Update usage"><p className="admin-help">Enter the storage metric from Google Cloud, in MiB.</p><div className="admin-inline-actions"><input type="number" min="0" step="0.01" aria-label="Storage metric in MiB" value={cloudMetricInput} onChange={event => onCloudMetricChange(event.target.value)} /><button type="button" onClick={onSaveMetric}>Save value</button></div></CardSection>
+            <CardSection title="Document scan"><div className="admin-inline-actions"><p className="admin-help">Estimates document payload size; excludes indexes.</p><button type="button" disabled={calculatingStorage} onClick={onScan}>{calculatingStorage ? 'Scanning…' : 'Scan documents'}</button></div>
               {calcStats && <><dl className="admin-scan-results">{[['Expenses', calcStats.expensesCount], ['Lending', calcStats.lendingCount], ['Profiles', calcStats.usersCount], ['Subscriptions', calcStats.subsCount], ['Bank records', calcStats.bankCount], ['Reviews & reminders', (calcStats.reviewsCount || 0) + (calcStats.remindersCount || 0)]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl><p className="admin-help">{calcStats.totalDocs} documents · approximately {calcStats.calculatedMB} MiB</p></>}
-            </Section>
+            </CardSection>
           </div>}
         </div>
+        {activeTab === 'settings' && !loading && (
+          <footer className="admin-panel-footer">
+            <button type="button" className="admin-footer-cancel" onClick={onClose}>Close</button>
+            <button type="button" className="admin-primary admin-footer-save" disabled={saving} onClick={onSaveSettings}>
+              {saving ? 'Saving…' : 'Save settings'}
+            </button>
+          </footer>
+        )}
       </div>
     </div>, document.body,
   )

@@ -123,7 +123,7 @@ export default function RatingModal({ user, onClose }) {
   }
 
   return createPortal(
-    <div className="modal-overlay"
+    <div className="modal-overlay drawer-overlay"
       style={{
         position: 'fixed',
         left: 0, right: 0, top: 'var(--visible-top, 0px)', height: 'var(--visible-height, 100dvh)',
@@ -396,14 +396,14 @@ export default function RatingModal({ user, onClose }) {
                   fontSize: 13,
                   fontWeight: 800,
                   color: '#ffffff',
-                  background: 'linear-gradient(135deg, var(--accent-600) 0%, var(--accent-600) 100%)',
+                  background: 'var(--accent-600)',
                   border: 'none',
-                  borderRadius: 12,
+                  borderRadius: 10,
                   cursor: submitting ? 'wait' : 'pointer',
-                  boxShadow: '0 4px 14px rgba(79, 70, 229, 0.4)',
+                  boxShadow: '0 2px 8px rgba(40, 99, 72, 0.22)',
                   display: 'flex',
                   alignItems: 'center',
-                  justify: 'center',
+                  justifyContent: 'center',
                   gap: 8,
                   marginTop: 6,
                   transition: 'all 0.15s ease',
@@ -482,11 +482,11 @@ export default function RatingModal({ user, onClose }) {
                               width: 28,
                               height: 28,
                               borderRadius: '50%',
-                              background: 'linear-gradient(135deg, var(--accent-600), #8b5cf6)',
+                              background: 'var(--accent-600)',
                               color: '#ffffff',
                               display: 'flex',
                               alignItems: 'center',
-                              justify: 'center',
+                              justifyContent: 'center',
                               fontSize: 11,
                               fontWeight: 800,
                             }}

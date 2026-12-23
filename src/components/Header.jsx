@@ -7,12 +7,13 @@ import { importTaskQueue } from '../api/importTaskQueue'
 export default function Header({
   auth, stats, activeTab, searchIndex, subscription, allowNonCsvImport = true,
   onLogout, onRefresh, onSettings, onBankSearch,
-  onSearchSelect, onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal,
+  onSearchSelect, onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal, onMergeRecords,
 }) {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchToggleRef = useRef(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [searchResults, setSearchResults] = useState([])
   const [showDropdown, setShowDropdown] = useState(false)
-  const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [bgTask, setBgTask] = useState(null)
   const searchRef = useRef(null)
 
@@ -23,39 +24,18 @@ export default function Header({
     return () => unsubscribe()
   }, [])
 
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true)
-    const handleOffline = () => setIsOnline(false)
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-    return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
-    }
-  }, [])
+  const statLabels = activeTab === 'lending'
+    ? { receivable: 'Receivable', payable: 'Payable', net: 'Net' }
+    : { today: 'Today', month: 'Month', total: 'Total' }
+  const sectionStats = stats?.[activeTab]
+  const isAdmin = subscription?.isAdmin || isAdminEmail(auth?.email)
 
-  const now = new Date()
-  const dateStr = now.toLocaleDateString('en-IN', {
-    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
-  })
-
-  // Determine stat labels & values based on active tab
-  const expToday = parseFloat(stats?.expense?.today) || 0
-  const expMonth = parseFloat(stats?.expense?.month) || 0
-  const expTotal = parseFloat(stats?.expense?.total) || 0
-
-  let s1 = { label: 'Today', value: `₹${expToday.toLocaleString('en-IN')}` }
-  let s2 = { label: 'Month', value: `₹${expMonth.toLocaleString('en-IN')}` }
-  let s3 = { label: 'Total', value: `₹${expTotal.toLocaleString('en-IN')}` }
-
-  if (activeTab === 'lending') {
-    const lendRec = parseFloat(stats?.lending?.receivable) || 0
-    const lendPay = parseFloat(stats?.lending?.payable) || 0
-    const lendNet = parseFloat(stats?.lending?.net) || 0
-
-    s1 = { label: 'Receivable', value: `₹${lendRec.toLocaleString('en-IN')}` }
-    s2 = { label: 'Payable', value: `₹${lendPay.toLocaleString('en-IN')}` }
-    s3 = { label: 'Net', value: `₹${lendNet.toLocaleString('en-IN')}` }
+  function closeSearch() {
+    setSearchOpen(false)
+    setSearchTerm('')
+    setSearchResults([])
+    setShowDropdown(false)
+    searchToggleRef.current?.focus()
   }
 
   // Pre-index items once when searchIndex changes (eliminates thousands of Date & string operations per keystroke)
@@ -136,8 +116,7 @@ export default function Header({
   }
 
   function handleResultClick(item) {
-    setShowDropdown(false)
-    setSearchTerm('')
+    closeSearch()
     onSearchSelect?.(item)
   }
 
@@ -147,16 +126,17 @@ export default function Header({
   return (
     <>
       {bgTask && !bgTask.isComplete && (
-        <div style={{ background: 'linear-gradient(90deg, #4f46e5, #059669)', color: '#fff', padding: '8px 16px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: '0 2px 10px rgba(0,0,0,0.15)', zIndex: 100 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <i className="fas fa-brain fa-spin" style={{ fontSize: 13 }} />
-            <span>⚡ Background AI PDF Processing ({bgTask.filename}): {bgTask.status}</span>
+        <div style={{ background: 'var(--primary-gradient)', color: '#fff', padding: '8px 14px', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottom: '1px solid rgba(255,255,255,0.12)', zIndex: 100 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <i className="fas fa-circle-notch fa-spin" style={{ fontSize: 12, color: '#c2dfcd', flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Processing {bgTask.filename}: {bgTask.status}</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ background: 'rgba(255,255,255,0.2)', padding: '2px 8px', borderRadius: 99, fontSize: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span style={{ background: 'rgba(255,255,255,0.14)', padding: '2px 7px', borderRadius: 6, fontSize: 10, fontVariantNumeric: 'tabular-nums' }}>
               {bgTask.percent}%
             </span>
             <button
+              type="button"
               onClick={() => {
                 if (bgTask.mode === 'bank') {
                   onBankSearch?.()
@@ -164,9 +144,9 @@ export default function Header({
                   onOpenCsvImport?.(bgTask.mode)
                 }
               }}
-              style={{ background: '#fff', color: '#4f46e5', border: 'none', padding: '4px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 10, fontWeight: 800 }}
+              style={{ background: '#fff', color: '#202b27', border: 'none', padding: '4px 9px', borderRadius: 6, cursor: 'pointer', fontSize: 10.5, fontWeight: 650 }}
             >
-              Open Progress Modal
+              View
             </button>
           </div>
         </div>
@@ -177,21 +157,34 @@ export default function Header({
       <div className="header-top">
         <div className="header-brand">
           <h1 className="brand-glow">
-            <WalletVibeLogo size={24} variant="light" animate={false} />
+            <WalletVibeLogo size={26} />
             <span className="brand-name">Wallet<span>Vibe</span></span>
           </h1>
-          <div className="header-date">{dateStr}</div>
         </div>
 
         {/* ── Compact Header Actions Bar (Subscription Badge + Quick Menu Dropdown) ── */}
-        <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative', zIndex: 50 }}>
+        <div className="header-actions">
+          <button
+            ref={searchToggleRef}
+            className="header-btn"
+            type="button"
+            aria-label="Search transactions"
+            aria-expanded={searchOpen}
+            aria-controls={searchOpen ? 'global-transaction-search' : undefined}
+            onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </button>
           <button
             type="button"
             className="header-access-button"
-            onClick={(subscription?.isAdmin || isAdminEmail(auth?.email)) ? onAdminPanel : onManageSubscription}
-            aria-label={(subscription?.isAdmin || isAdminEmail(auth?.email)) ? 'Open administration' : 'Manage subscription'}
+            onClick={isAdmin ? onAdminPanel : onManageSubscription}
+            aria-label={isAdmin ? 'Open administration' : 'Manage subscription'}
           >
-            {(subscription?.isAdmin || isAdminEmail(auth?.email)) ? 'Admin' : subscription?.active ? 'Pro' : 'Upgrade'}
+            {isAdmin ? 'Admin' : subscription?.active ? 'Pro' : 'Upgrade'}
           </button>
 
           {/* Quick Tools Dropdown Menu Button */}
@@ -204,20 +197,6 @@ export default function Header({
               aria-expanded={showMenu}
               onClick={() => setShowMenu(previous => !previous)}
               title="Menu & Tools"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '50%',
-                background: showMenu ? 'rgba(255, 255, 255, 0.25)' : 'rgba(255, 255, 255, 0.12)',
-                color: '#fff',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 13,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
             >
               <span aria-hidden="true" style={{fontSize:20,lineHeight:1}}>{showMenu ? '×' : '⋮'}</span>
             </button>
@@ -232,30 +211,55 @@ export default function Header({
             }}>
               {auth?.email && <div className="tools-menu-account"><span>Account</span><strong>{auth.email}</strong></div>}
               {[
-                ...((subscription?.isAdmin || isAdminEmail(auth?.email)) ? [['Administration', onAdminPanel]] : []),
                 [`Import ${allowNonCsvImport ? 'CSV / PDF' : 'CSV'}`, () => onOpenCsvImport?.('expense')],
-                ['Settings', onSettings], ['Ratings & reviews', onOpenRatingModal], ['Refresh data', onRefresh], ['Log out', onLogout],
-              ].map(([label, action]) => <button key={label} type="button" role="menuitem" className={label === 'Log out' ? 'tools-menu-logout' : ''} onClick={() => { setShowMenu(false); action?.() }}>{label}</button>)}
+                ['Merge records', onMergeRecords], ['Refresh data', onRefresh],
+                ['Settings', onSettings], ['Ratings & reviews', onOpenRatingModal], ['Log out', onLogout],
+              ].filter(([, action]) => action).map(([label, action]) => <button key={label} type="button" role="menuitem" className={label === 'Log out' ? 'tools-menu-logout' : ''} onClick={() => { setShowMenu(false); action?.() }}>{label}</button>)}
             </FloatingPanel>
           </div>
         </div>
       </div>
 
-      <div className="header-search" ref={searchRef}>
-        <i className="fas fa-search"></i>
+      {searchOpen && <div
+        id="global-transaction-search"
+        className="header-search"
+        ref={searchRef}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          event.preventDefault()
+          closeSearch()
+        }}
+      >
+        <span className="search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </span>
         <input
-          type="text"
-          placeholder="Search transactions..."
+          type="search"
+          autoFocus
+          placeholder="Search all transactions"
           aria-label="Search transactions"
           value={searchTerm}
           onChange={(e) => handleSearch(e.target.value)}
           onFocus={() => searchResults.length > 0 && setShowDropdown(true)}
         />
+        {searchTerm && (
+          <button
+            type="button"
+            className="header-search-clear"
+            aria-label="Clear search"
+            onClick={() => { setSearchTerm(''); setSearchResults([]); setShowDropdown(false) }}
+          >
+            ×
+          </button>
+        )}
         {showDropdown && (
           <FloatingPanel open={showDropdown} anchorRef={searchRef} onDismiss={() => setShowDropdown(false)} className="search-results-panel custom-scrollbar" maxHeight={320}>
             {searchResults.map((item, i) => {
               const amtVal = item.amount || item.debit || item.credit || 0
-              const isCreditBank = item.sheet === 'bank' && (item.credit || 0) > 0 && !(item.debit || 0 > 0)
+              const isCreditBank = item.sheet === 'bank' && Number(item.credit || 0) > 0 && !(Number(item.debit || 0) > 0)
               const formattedDateStr = formatSearchItemDate(item)
 
               return (
@@ -269,10 +273,10 @@ export default function Header({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 2 }}>
                       {/* Module Badge */}
                       <span style={{
-                        fontSize: 8.5, fontWeight: 800, padding: '1px 6px', borderRadius: 4, textTransform: 'uppercase', flexShrink: 0,
-                        background: item.sheet === 'bank' ? 'rgba(139,92,246,0.12)' : item.sheet === 'lending' ? 'rgba(16,185,129,0.12)' : 'rgba(99,102,241,0.12)',
-                        color: item.sheet === 'bank' ? '#8b5cf6' : item.sheet === 'lending' ? '#10b981' : '#6366f1',
-                        border: `1px solid ${item.sheet === 'bank' ? 'rgba(139,92,246,0.2)' : item.sheet === 'lending' ? 'rgba(16,185,129,0.2)' : 'rgba(99,102,241,0.2)'}`,
+                        fontSize: 9, fontWeight: 650, padding: '1px 6px', borderRadius: 5, textTransform: 'uppercase', flexShrink: 0,
+                        background: item.sheet === 'bank' ? 'var(--bg-elevated)' : item.sheet === 'lending' ? 'var(--ultra-50)' : 'var(--accent-50)',
+                        color: item.sheet === 'bank' ? 'var(--text-secondary)' : item.sheet === 'lending' ? 'var(--ultra-700)' : 'var(--accent-700)',
+                        border: `1px solid ${item.sheet === 'bank' ? 'var(--border-color)' : item.sheet === 'lending' ? 'var(--ultra-200)' : 'var(--accent-200)'}`,
                       }}>
                         {item.sheet === 'bank' ? (item.bank || 'Bank') : item.sheet === 'lending' ? (item.type || 'Lend') : 'Expense'}
                       </span>
@@ -284,8 +288,8 @@ export default function Header({
 
                       {/* Date Badge */}
                       {formattedDateStr && (
-                        <span style={{ fontSize: 9.5, fontWeight: 600, color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0 }}>
-                          📅 {formattedDateStr}
+                        <span style={{ fontSize: 10, fontWeight: 550, color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0 }}>
+                          {formattedDateStr}
                         </span>
                       )}
                     </div>
@@ -304,7 +308,7 @@ export default function Header({
 
                   {/* Amount */}
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <span style={{ fontWeight: 800, fontSize: 12.5, color: isCreditBank || (item.sheet === 'lending' && item.type === 'They Return') ? '#10b981' : 'var(--text-primary)' }}>
+                    <span style={{ fontWeight: 700, fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: isCreditBank || (item.sheet === 'lending' && item.type === 'They Return') ? 'var(--fin-positive)' : 'var(--text-primary)' }}>
                       ₹{Number(amtVal).toLocaleString('en-IN')}
                     </span>
                   </div>
@@ -313,22 +317,16 @@ export default function Header({
             })}
           </FloatingPanel>
         )}
-      </div>
+      </div>}
 
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-label">{s1.label}</div>
-          <div className="stat-value" style={{ fontSize: s1.value.length > 13 ? '10px' : s1.value.length > 10 ? '11px' : '12px' }}>{s1.value}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">{s2.label}</div>
-          <div className="stat-value" style={{ fontSize: s2.value.length > 13 ? '10px' : s2.value.length > 10 ? '11px' : '12px' }}>{s2.value}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">{s3.label}</div>
-          <div className="stat-value" style={{ fontSize: s3.value.length > 13 ? '10px' : s3.value.length > 10 ? '11px' : '12px' }}>{s3.value}</div>
-        </div>
-      </div>
+      {sectionStats && <dl className="stats-grid">
+        {Object.entries(statLabels).map(([key, label]) => (
+          <div className="stat-card" key={key}>
+            <dt className="stat-label">{label}</dt>
+            <dd className="stat-value">₹{(Number(sectionStats[key]) || 0).toLocaleString('en-IN')}</dd>
+          </div>
+        ))}
+      </dl>}
     </header>
     </>
   )

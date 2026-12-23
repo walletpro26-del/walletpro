@@ -140,7 +140,6 @@ export default function ExpenseDetailsField({
           )}
           {paymentMode !== undefined && (
             <label className="details-payment-mode">
-              <span>Payment</span>
               <select
                 aria-label="Payment mode"
                 value={paymentMode}

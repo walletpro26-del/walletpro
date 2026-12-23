@@ -18,12 +18,12 @@ function showSecurityNoticeToast() {
     left: 50%;
     transform: translateX(-50%);
     z-index: 999999;
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+    background: linear-gradient(135deg, #202b27 0%, #2c3b32 100%);
     color: #ffffff;
     padding: 12px 18px;
     border-radius: 12px;
-    border: 1px solid rgba(99, 102, 241, 0.4);
-    box-shadow: 0 20px 40px rgba(0,0,0,0.5), 0 0 20px rgba(99,102,241,0.3);
+    border: 1px solid rgba(194, 223, 205, 0.3);
+    box-shadow: 0 20px 40px rgba(0,0,0,0.45);
     display: flex;
     align-items: center;
     gap: 12px;
@@ -34,11 +34,11 @@ function showSecurityNoticeToast() {
   `
 
   toast.innerHTML = `
-    <div style="width: 34px; height: 34px; border-radius: 9px; background: rgba(99,102,241,0.25); display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
+    <div style="width: 34px; height: 34px; border-radius: 9px; background: rgba(62,125,98,0.28); display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
       🛡️
     </div>
     <div style="flex: 1;">
-      <div style="font-size: 11px; font-weight: 800; color: #a5b4fc; text-transform: uppercase; letter-spacing: 0.5px;">
+      <div style="font-size: 11px; font-weight: 800; color: #c2dfcd; text-transform: uppercase; letter-spacing: 0.5px;">
         WALLETVIBE PRO SECURITY SHIELD ACTIVE
       </div>
       <div style="font-size: 10.5px; color: #f87171; font-weight: 700; margin-top: 2px; line-height: 1.4;">
@@ -81,7 +81,7 @@ export function initSecurityGuardrails() {
     '%c 🛡️ WALLETVIBE PRO SECURITY SHIELD ACTIVE %c\n' +
     '%cAll code, design, features, and assets are protected under MountZoha Copyright & Trademark laws.\n' +
     'Unauthorized copying, reverse-engineering, decompilation, or redistribution is strictly prohibited.',
-    'background: linear-gradient(135deg, #6366f1, #4f46e5); color: #ffffff; font-size: 14px; font-weight: 800; padding: 6px 12px; border-radius: 6px;',
+    'background: #286348; color: #ffffff; font-size: 14px; font-weight: 700; padding: 6px 12px; border-radius: 6px;',
     '',
     'color: #ef4444; font-size: 11px; font-weight: 700; line-height: 1.5;'
   )

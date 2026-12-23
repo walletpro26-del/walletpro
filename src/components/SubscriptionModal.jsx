@@ -97,7 +97,7 @@ export default function SubscriptionModal({
   const s = (obj) => obj // style helper
 
   return createPortal(
-    <div className="modal-overlay" style={{ zIndex: 120 }}>
+    <div className="modal-overlay drawer-overlay" style={{ zIndex: 120 }}>
       <div className="modal-backdrop" onClick={() => { if (!isBlocking) onClose?.() }} />
       <div
         ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Subscription"
@@ -125,7 +125,7 @@ export default function SubscriptionModal({
           {user?.email && step !== 'success' && step !== 'pending' && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 10, fontSize: 11, padding: '6px 10px', background: 'var(--bg-body, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 8 }}>
               <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-primary, #1e293b)' }}>
-                <i className="fas fa-user-circle" style={{ color: '#6366f1', marginRight: 5, fontSize: 12 }} />
+                <i className="fas fa-user-circle" style={{ color: 'var(--accent-600)', marginRight: 5, fontSize: 12 }} />
                 {user.email}
               </div>
               {onLogout && (
@@ -186,34 +186,34 @@ export default function SubscriptionModal({
               <div style={{ marginBottom: 16, background: 'var(--bg-body, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 12, padding: 12 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--text-muted, #64748b)', marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>WalletVibe Pro Features</span>
-                  <a href="/WalletVibe_Pro_Features.pdf" target="_blank" rel="noopener noreferrer" download style={{ textTransform: 'none', color: '#6366f1', textDecoration: 'none', fontWeight: 700, fontSize: 9, display: 'flex', alignItems: 'center', gap: 3 }}>
+                  <a href="/WalletVibe_Pro_Features.pdf" target="_blank" rel="noopener noreferrer" download style={{ textTransform: 'none', color: 'var(--accent-600)', textDecoration: 'none', fontWeight: 650, fontSize: 9.5, display: 'flex', alignItems: 'center', gap: 3 }}>
                     <i className="fas fa-file-pdf" style={{ fontSize: 10 }} /> Features.pdf
                   </a>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 12px' }}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 10 }}>
-                    <span style={{ fontSize: 11, background: '#e0e7ff', padding: '3px 5px', borderRadius: 6 }}>🚀</span>
+                    <span style={{ fontSize: 11, background: 'var(--accent-50)', padding: '3px 5px', borderRadius: 6 }}>🚀</span>
                     <div>
                       <strong style={{ color: 'var(--text-primary, #1e293b)', display: 'block', fontSize: 10 }}>Unlimited Logs</strong>
                       <span style={{ color: '#64748b', fontSize: 8.5 }}>Record infinite cash flows</span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 10 }}>
-                    <span style={{ fontSize: 11, background: '#e0e7ff', padding: '3px 5px', borderRadius: 6 }}>📊</span>
+                    <span style={{ fontSize: 11, background: 'var(--accent-50)', padding: '3px 5px', borderRadius: 6 }}>📊</span>
                     <div>
                       <strong style={{ color: 'var(--text-primary, #1e293b)', display: 'block', fontSize: 10 }}>Visual Charts</strong>
                       <span style={{ color: '#64748b', fontSize: 8.5 }}>Deep visual breakdown</span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 10 }}>
-                    <span style={{ fontSize: 11, background: '#e0e7ff', padding: '3px 5px', borderRadius: 6 }}>💾</span>
+                    <span style={{ fontSize: 11, background: 'var(--accent-50)', padding: '3px 5px', borderRadius: 6 }}>💾</span>
                     <div>
                       <strong style={{ color: 'var(--text-primary, #1e293b)', display: 'block', fontSize: 10 }}>Real-time Sync</strong>
                       <span style={{ color: '#64748b', fontSize: 8.5 }}>Secure cloud database</span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 10 }}>
-                    <span style={{ fontSize: 11, background: '#e0e7ff', padding: '3px 5px', borderRadius: 6 }}>📥</span>
+                    <span style={{ fontSize: 11, background: 'var(--accent-50)', padding: '3px 5px', borderRadius: 6 }}>📥</span>
                     <div>
                       <strong style={{ color: 'var(--text-primary, #1e293b)', display: 'block', fontSize: 10 }}>Reports Export</strong>
                       <span style={{ color: '#64748b', fontSize: 8.5 }}>Premium PDF/Excel sheets</span>
@@ -319,7 +319,7 @@ export default function SubscriptionModal({
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted, #64748b)', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>Select a Tier & Plan</span>
-                  <span style={{ fontSize: 8.5, color: '#6366f1', fontWeight: 700 }}>Pro vs Ultra</span>
+                  <span style={{ fontSize: 8.5, color: 'var(--accent-600)', fontWeight: 650 }}>Pro vs Ultra</span>
                 </div>
 
                 {/* Pro Tier Grid */}
@@ -332,16 +332,16 @@ export default function SubscriptionModal({
                     onClick={() => setSelectedPlan('monthly')}
                     style={{
                       flex: 1,
-                      border: `1.5px solid ${selectedPlan === 'monthly' ? '#6366f1' : 'var(--border-color, #e2e8f0)'}`,
-                      background: selectedPlan === 'monthly' ? 'var(--bg-card-active, rgba(99,102,241,0.04))' : 'var(--bg-card, #ffffff)',
+                      border: `1.5px solid ${selectedPlan === 'monthly' ? 'var(--accent-600)' : 'var(--border-color)'}`,
+                      background: selectedPlan === 'monthly' ? 'var(--accent-50)' : 'var(--bg-card)',
                       borderRadius: 10,
                       padding: '10px 12px',
                       cursor: 'pointer',
                       transition: 'all 0.2s ease',
-                      boxShadow: selectedPlan === 'monthly' ? '0 4px 12px rgba(99,102,241,0.1)' : 'none',
+                      boxShadow: selectedPlan === 'monthly' ? '0 2px 8px var(--focus-ring)' : 'none',
                     }}
                   >
-                    <div style={{ fontSize: 8.5, fontWeight: 800, color: selectedPlan === 'monthly' ? '#6366f1' : '#64748b', textTransform: 'uppercase' }}>Pro Monthly</div>
+                    <div style={{ fontSize: 8.5, fontWeight: 700, color: selectedPlan === 'monthly' ? 'var(--accent-700)' : 'var(--text-muted)', textTransform: 'uppercase' }}>Pro Monthly</div>
                     <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary, #1e293b)', marginTop: 2 }}>
                       ₹{monthlyPrice}<span style={{ fontSize: 9, fontWeight: 500, color: '#64748b' }}>/mo</span>
                     </div>
@@ -352,20 +352,20 @@ export default function SubscriptionModal({
                     onClick={() => setSelectedPlan('yearly')}
                     style={{
                       flex: 1,
-                      border: `1.5px solid ${selectedPlan === 'yearly' ? '#6366f1' : 'var(--border-color, #e2e8f0)'}`,
-                      background: selectedPlan === 'yearly' ? 'var(--bg-card-active, rgba(99,102,241,0.04))' : 'var(--bg-card, #ffffff)',
+                      border: `1.5px solid ${selectedPlan === 'yearly' ? 'var(--accent-600)' : 'var(--border-color)'}`,
+                      background: selectedPlan === 'yearly' ? 'var(--accent-50)' : 'var(--bg-card)',
                       borderRadius: 10,
                       padding: '10px 12px',
                       cursor: 'pointer',
                       transition: 'all 0.2s ease',
                       position: 'relative',
-                      boxShadow: selectedPlan === 'yearly' ? '0 4px 12px rgba(99,102,241,0.1)' : 'none',
+                      boxShadow: selectedPlan === 'yearly' ? '0 2px 8px var(--focus-ring)' : 'none',
                     }}
                   >
-                    <div style={{ position: 'absolute', top: -6, right: 6, background: '#10b981', color: '#fff', fontSize: 7, fontWeight: 900, padding: '1px 5px', borderRadius: 99, textTransform: 'uppercase' }}>
+                    <div style={{ position: 'absolute', top: -6, right: 6, background: 'var(--accent-600)', color: '#fff', fontSize: 7, fontWeight: 700, padding: '1px 6px', borderRadius: 99, textTransform: 'uppercase' }}>
                       Save {Math.round((1 - (yearlyPrice / (monthlyPrice * 12))) * 100)}%
                     </div>
-                    <div style={{ fontSize: 8.5, fontWeight: 800, color: selectedPlan === 'yearly' ? '#6366f1' : '#64748b', textTransform: 'uppercase' }}>Pro Yearly</div>
+                    <div style={{ fontSize: 8.5, fontWeight: 700, color: selectedPlan === 'yearly' ? 'var(--accent-700)' : 'var(--text-muted)', textTransform: 'uppercase' }}>Pro Yearly</div>
                     <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary, #1e293b)', marginTop: 2 }}>
                       ₹{yearlyPrice}<span style={{ fontSize: 9, fontWeight: 500, color: '#64748b' }}>/yr</span>
                     </div>
@@ -373,10 +373,10 @@ export default function SubscriptionModal({
                 </div>
 
                 {/* Ultra Tier Grid */}
-                <div style={{ fontSize: 9.5, fontWeight: 800, color: '#8b5cf6', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span>👑 Ultra Tier (Auto Bank Sync)</span>
+                <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ultra-600)', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>Ultra Tier (Auto Bank Sync)</span>
                   {ultraComingSoon && (
-                    <span style={{ background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', color: '#fff', fontSize: 7.5, fontWeight: 900, padding: '2px 6px', borderRadius: 99, letterSpacing: '0.4px', textTransform: 'uppercase' }}>
+                    <span style={{ background: 'var(--ultra-600)', color: '#fff', fontSize: 7.5, fontWeight: 700, padding: '2px 6px', borderRadius: 99, letterSpacing: '0.4px', textTransform: 'uppercase' }}>
                       Coming Soon
                     </span>
                   )}
@@ -387,8 +387,8 @@ export default function SubscriptionModal({
                     onClick={() => setSelectedPlan('ultra_monthly')}
                     style={{
                       flex: 1,
-                      border: `1.5px solid ${selectedPlan === 'ultra_monthly' ? '#8b5cf6' : 'var(--border-color, #e2e8f0)'}`,
-                      background: selectedPlan === 'ultra_monthly' ? 'rgba(139, 92, 246, 0.06)' : 'var(--bg-card, #ffffff)',
+                      border: `1.5px solid ${selectedPlan === 'ultra_monthly' ? 'var(--ultra-600)' : 'var(--border-color)'}`,
+                      background: selectedPlan === 'ultra_monthly' ? 'var(--ultra-50)' : 'var(--bg-card)',
                       borderRadius: 10,
                       padding: '10px 12px',
                       cursor: 'pointer',
@@ -396,9 +396,9 @@ export default function SubscriptionModal({
                       position: 'relative',
                     }}
                   >
-                    <div style={{ fontSize: 8.5, fontWeight: 800, color: selectedPlan === 'ultra_monthly' ? '#8b5cf6' : '#64748b', textTransform: 'uppercase' }}>Ultra Monthly</div>
-                    <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary, #1e293b)', marginTop: 2 }}>
-                      ₹{ultraMonthlyPrice}<span style={{ fontSize: 9, fontWeight: 500, color: '#64748b' }}>/mo</span>
+                    <div style={{ fontSize: 8.5, fontWeight: 700, color: selectedPlan === 'ultra_monthly' ? 'var(--ultra-700)' : 'var(--text-muted)', textTransform: 'uppercase' }}>Ultra Monthly</div>
+                    <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
+                      ₹{ultraMonthlyPrice}<span style={{ fontSize: 9, fontWeight: 500, color: 'var(--text-muted)' }}>/mo</span>
                     </div>
                   </div>
 
@@ -407,8 +407,8 @@ export default function SubscriptionModal({
                     onClick={() => setSelectedPlan('ultra_yearly')}
                     style={{
                       flex: 1,
-                      border: `1.5px solid ${selectedPlan === 'ultra_yearly' ? '#8b5cf6' : 'var(--border-color, #e2e8f0)'}`,
-                      background: selectedPlan === 'ultra_yearly' ? 'rgba(139, 92, 246, 0.06)' : 'var(--bg-card, #ffffff)',
+                      border: `1.5px solid ${selectedPlan === 'ultra_yearly' ? 'var(--ultra-600)' : 'var(--border-color)'}`,
+                      background: selectedPlan === 'ultra_yearly' ? 'var(--ultra-50)' : 'var(--bg-card)',
                       borderRadius: 10,
                       padding: '10px 12px',
                       cursor: 'pointer',
@@ -416,10 +416,10 @@ export default function SubscriptionModal({
                       position: 'relative',
                     }}
                   >
-                    <div style={{ position: 'absolute', top: -6, right: 6, background: '#8b5cf6', color: '#fff', fontSize: 7, fontWeight: 900, padding: '1px 5px', borderRadius: 99, textTransform: 'uppercase' }}>
+                    <div style={{ position: 'absolute', top: -6, right: 6, background: 'var(--ultra-600)', color: '#fff', fontSize: 7, fontWeight: 700, padding: '1px 6px', borderRadius: 99, textTransform: 'uppercase' }}>
                       Auto Sync
                     </div>
-                    <div style={{ fontSize: 8.5, fontWeight: 800, color: selectedPlan === 'ultra_yearly' ? '#8b5cf6' : '#64748b', textTransform: 'uppercase' }}>Ultra Yearly</div>
+                    <div style={{ fontSize: 8.5, fontWeight: 700, color: selectedPlan === 'ultra_yearly' ? 'var(--ultra-700)' : 'var(--text-muted)', textTransform: 'uppercase' }}>Ultra Yearly</div>
                     <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary, #1e293b)', marginTop: 2 }}>
                       ₹{ultraYearlyPrice}<span style={{ fontSize: 9, fontWeight: 500, color: '#64748b' }}>/yr</span>
                     </div>
@@ -431,14 +431,14 @@ export default function SubscriptionModal({
               <div style={{ background: 'var(--bg-card, #ffffff)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 12, padding: 14, marginBottom: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.02)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted, #64748b)' }}>Secure Online Checkout</span>
-                  <span style={{ fontSize: 8, background: isLimitReached ? 'rgba(239,68,68,0.1)' : 'rgba(99,102,241,0.1)', color: isLimitReached ? '#ef4444' : '#6366f1', padding: '2px 8px', borderRadius: 99, fontWeight: 800, letterSpacing: '0.3px', textTransform: 'uppercase' }}>
+                  <span style={{ fontSize: 8, background: isLimitReached ? 'rgba(239,68,68,0.1)' : 'var(--accent-50)', color: isLimitReached ? '#dc2626' : 'var(--accent-700)', border: `1px solid ${isLimitReached ? 'rgba(239,68,68,0.2)' : 'var(--accent-200)'}`, padding: '2px 8px', borderRadius: 99, fontWeight: 700, letterSpacing: '0.3px', textTransform: 'uppercase' }}>
                     {isLimitReached ? 'Limit Reached' : isUltraDisabled ? 'Coming Soon' : 'Instant Grant'}
                   </span>
                 </div>
 
                 {/* Ultra Disabled Warning Banner */}
                 {isUltraDisabled && (
-                  <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.3)', color: '#7c3aed', fontSize: 10.5, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ padding: '8px 10px', borderRadius: 8, background: 'var(--ultra-50)', border: '1px solid var(--ultra-border)', color: 'var(--ultra-700)', fontSize: 10.5, fontWeight: 600, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <i className="fas fa-magic" />
                     Ultra Tier (Auto Bank Sync via Setu) is currently in setup mode and coming soon! Switch to Pro tier to subscribe now.
                   </div>
@@ -452,10 +452,10 @@ export default function SubscriptionModal({
                     disabled={submitting || isLimitReached || isUltraDisabled}
                     style={{
                       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                      width: '100%', padding: '12px', background: (isLimitReached || isUltraDisabled) ? '#94a3b8' : isUltraSelected ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                      color: '#ffffff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 12,
+                      width: '100%', padding: '12px', background: (isLimitReached || isUltraDisabled) ? 'var(--slate-400)' : isUltraSelected ? 'var(--ultra-600)' : 'var(--accent-600)',
+                      color: '#ffffff', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 12,
                       cursor: (isLimitReached || isUltraDisabled) ? 'not-allowed' : 'pointer', transition: 'all 0.15s ease',
-                      boxShadow: (isLimitReached || isUltraDisabled) ? 'none' : '0 4px 14px rgba(99, 102, 241, 0.25)',
+                      boxShadow: 'none',
                     }}
                   >
                     {submitting ? (
@@ -486,10 +486,10 @@ export default function SubscriptionModal({
                     disabled={isLimitReached}
                     style={{
                       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                      width: '100%', padding: '12px', background: isLimitReached ? '#94a3b8' : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                      color: '#ffffff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 12,
-                      cursor: isLimitReached ? 'not-allowed' : 'pointer', transition: 'all 0.15s ease',
-                      boxShadow: isLimitReached ? 'none' : '0 4px 14px rgba(2, 132, 199, 0.25)', marginTop: appConfig?.razorpayEnabled !== false ? 8 : 0,
+                      width: '100%', padding: '12px', background: isLimitReached ? '#94a3b8' : 'var(--accent-600)',
+                      color: '#ffffff', border: 'none', borderRadius: 10, fontWeight: 700, fontSize: 12.5,
+                      cursor: isLimitReached ? 'not-allowed' : 'pointer', transition: 'background 0.15s ease',
+                      boxShadow: 'none', marginTop: appConfig?.razorpayEnabled !== false ? 8 : 0,
                     }}
                   >
                     <i className="fas fa-credit-card" style={{ fontSize: 11 }} /> Pay ₹{amount} via Cashfree
@@ -511,9 +511,9 @@ export default function SubscriptionModal({
             </div>
             <div style={{ marginTop: 3, opacity: 0.8 }}>
               By subscribing, you agree to our{' '}
-              <a href="#terms" onClick={(e) => { e.preventDefault(); window.location.hash = '#terms' }} style={{ color: '#6366f1', textDecoration: 'none' }}>Terms</a>,{' '}
-              <a href="#privacy" onClick={(e) => { e.preventDefault(); window.location.hash = '#privacy' }} style={{ color: '#6366f1', textDecoration: 'none' }}>Privacy</a> &amp;{' '}
-              <a href="#refund" onClick={(e) => { e.preventDefault(); window.location.hash = '#refund' }} style={{ color: '#6366f1', textDecoration: 'none' }}>Refunds</a>.
+              <a href="#terms" onClick={(e) => { e.preventDefault(); window.location.hash = '#terms' }} style={{ color: 'var(--accent-600)', textDecoration: 'none' }}>Terms</a>,{' '}
+              <a href="#privacy" onClick={(e) => { e.preventDefault(); window.location.hash = '#privacy' }} style={{ color: 'var(--accent-600)', textDecoration: 'none' }}>Privacy</a> &amp;{' '}
+              <a href="#refund" onClick={(e) => { e.preventDefault(); window.location.hash = '#refund' }} style={{ color: 'var(--accent-600)', textDecoration: 'none' }}>Refunds</a>.
             </div>
           </div>
         </div>

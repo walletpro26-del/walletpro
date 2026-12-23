@@ -1,3 +1,4 @@
+import useToolDialog from './useToolDialog'
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getAttachment } from '../api/attachments'
@@ -14,6 +15,8 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
   const [fullscreen, setFullscreen] = useState(false)
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '' })
   const [showAllBankMatches, setShowAllBankMatches] = useState(false)
+  const dialogRef = useToolDialog(onClose, Boolean(item))
+  const attachmentDialogRef = useToolDialog(() => setFullscreen(false), Boolean(fullscreen && attachmentData))
 
   const bankMatches = useMemo(() => {
     if (!item) return []
@@ -88,9 +91,9 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
   return createPortal(
     <>
-      <div className="modal-overlay" style={{ zIndex: 100 }}>
+      <div className="modal-overlay drawer-overlay" style={{ zIndex: 100 }}>
         <div className="modal-backdrop" onClick={onClose}></div>
-        <div className="modal-container">
+        <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container">
           <div className="modal-header">
             <div className="modal-header-info">
               <div className={`modal-header-icon txn-icon ${iconCls}`}>
@@ -124,7 +127,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   Next <i className="fas fa-chevron-right" />
                 </button>
               )}
-              <button className="modal-close" onClick={onClose}>
+              <button type="button" className="modal-close" aria-label="Close transaction" onClick={onClose}>
                 <i className="fas fa-times"></i>
               </button>
             </div>
@@ -132,7 +135,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
           <div className="modal-body custom-scrollbar">
             <div className="amount-display">
-              <div className="amount-value" style={{ color: isBank ? (item.debit ? '#ef4444' : '#10b981') : undefined }}>
+              <div className="amount-value" style={{ color: isBank ? (item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)') : undefined }}>
                 {isBank ? (item.debit ? `-₹${parseFloat(item.debit).toLocaleString('en-IN')}` : `+₹${parseFloat(item.credit || 0).toLocaleString('en-IN')}`) : `₹${(item.amount || 0).toLocaleString('en-IN')}`}
               </div>
               <div className="amount-type">{typeLabel}</div>
@@ -147,7 +150,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   </div>
                   <div className="detail-item">
                     <label>Transaction Type</label>
-                    <span style={{ fontWeight: 700, color: item.debit ? '#ef4444' : '#10b981' }}>
+                    <span style={{ fontWeight: 650, color: item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
                       {item.debit ? 'Debit (Withdrawal)' : 'Credit (Deposit)'}
                     </span>
                   </div>
@@ -175,7 +178,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   {(item.mobileNo || item.phone) && (
                     <div className="detail-item">
                       <label>Mobile (WhatsApp)</label>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#16a34a' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--fin-positive)' }}>
                         <i className="fab fa-whatsapp" />
                         {item.mobileNo || item.phone}
                       </span>
@@ -184,8 +187,8 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   {item.email && (
                     <div className="detail-item">
                       <label>Email Address</label>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#2563eb' }}>
-                        <i className="fas fa-envelope" />
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)' }}>
+                        <i className="fas fa-envelope" style={{ color: 'var(--text-muted)' }} />
                         {item.email}
                       </span>
                     </div>
@@ -275,7 +278,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
               <div style={{ marginTop: 14, borderTop: '1px solid var(--border-color)', paddingTop: 12 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <i className="fas fa-university" style={{ color: '#6366f1' }} /> Bank Proofs ({bankMatches.length})
+                    <i className="fas fa-university" style={{ color: 'var(--accent-600)' }} /> Bank Proofs ({bankMatches.length})
                   </span>
                   <span style={{ fontSize: 8.5, color: 'var(--text-muted)' }}>Sorted by Match %</span>
                 </div>
@@ -286,9 +289,9 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                     const amt = (b.debit || b.credit || 0).toLocaleString('en-IN')
                     const isDebit = b.debit > 0
                     const conf = m.confidence
-                    const badgeBg = conf >= 95 ? 'rgba(16,185,129,0.14)' : 'rgba(99,102,241,0.12)'
-                    const badgeColor = conf >= 95 ? '#059669' : '#4f46e5'
-                    const badgeBorder = conf >= 95 ? 'rgba(16,185,129,0.35)' : 'rgba(99,102,241,0.3)'
+                    const badgeBg = conf >= 95 ? 'rgba(16,185,129,0.14)' : 'var(--accent-50)'
+                    const badgeColor = conf >= 95 ? '#059669' : 'var(--accent-700)'
+                    const badgeBorder = conf >= 95 ? 'rgba(16,185,129,0.35)' : 'var(--accent-200)'
 
                     return (
                       <div
@@ -302,21 +305,21 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                          <span style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: 10.5 }}>
-                            🏦 {b.bank || 'Bank Statement'}
+                          <span style={{ fontWeight: 650, color: 'var(--text-primary)', fontSize: 11 }}>
+                            {b.bank || 'Bank Statement'}
                           </span>
-                          <span style={{ fontSize: 9, fontWeight: 800, color: badgeColor, background: badgeBg, padding: '1px 7px', borderRadius: 99, border: `1px solid ${badgeBorder}` }}>
-                            ✓ Verified Proof ({conf}%)
+                          <span style={{ fontSize: 9.5, fontWeight: 650, color: badgeColor, background: badgeBg, padding: '1px 7px', borderRadius: 99, border: `1px solid ${badgeBorder}` }}>
+                            Verified ({conf}%)
                           </span>
                         </div>
 
-                        <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', marginBottom: 3, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={b.description || b.narration}>
+                        <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginBottom: 3, fontWeight: 450, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={b.description || b.narration}>
                           {b.description || b.narration || 'Bank Entry'}
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 9.5, color: 'var(--text-muted)' }}>
-                          <span>📅 {new Date(b.dateObj || b.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                          <span style={{ fontWeight: 800, color: isDebit ? '#ef4444' : '#10b981' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: 'var(--text-muted)' }}>
+                          <span>{new Date(b.dateObj || b.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                          <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: isDebit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
                             {isDebit ? `-₹${amt}` : `+₹${amt}`} {b.balance ? `(Bal ₹${b.balance.toLocaleString('en-IN')})` : ''}
                           </span>
                         </div>
@@ -332,9 +335,9 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                                   fontWeight: 700,
                                   padding: '1px 5px',
                                   borderRadius: 4,
-                                  background: 'rgba(99,102,241,0.08)',
-                                  color: '#6366f1',
-                                  border: '1px solid rgba(99,102,241,0.2)',
+                                  background: 'var(--accent-50)',
+                                  color: 'var(--accent-700)',
+                                  border: '1px solid var(--accent-200)',
                                 }}
                               >
                                 ✓ {r}
@@ -357,9 +360,9 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                       padding: '5px',
                       marginTop: 6,
                       borderRadius: 6,
-                      border: '1px solid rgba(99,102,241,0.2)',
-                      background: 'rgba(99,102,241,0.06)',
-                      color: '#6366f1',
+                      border: '1px solid var(--accent-200)',
+                      background: 'var(--accent-50)',
+                      color: 'var(--accent-700)',
                       fontSize: 9.5,
                       fontWeight: 800,
                       cursor: 'pointer',
@@ -377,20 +380,20 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                 )}
               </div>
             ) : (
-              <div style={{ marginTop: 14, fontSize: 10.5, color: '#94a3b8', background: 'var(--bg-subtle)', padding: '8px 12px', borderRadius: 8, border: '1px dashed var(--border-color)' }}>
-                ℹ️ No matching bank statement proof auto-detected for this record.
+              <div style={{ marginTop: 14, fontSize: 11, color: 'var(--text-muted)', background: 'var(--bg-subtle)', padding: '9px 12px', borderRadius: 9, border: '1px dashed var(--border-color)' }}>
+                No matching bank statement entry found for this record.
               </div>
             )}
           </div>
 
-          <div className="modal-footer" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div className="modal-footer" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
             <button className="btn-outline" onClick={() => onEdit?.(item)} style={{ flex: 1 }}>
-              <i className="fas fa-edit"></i> Edit
+              Edit
             </button>
 
             <button
               className="btn-outline"
-              style={{ color: 'var(--red-500)', borderColor: '#fecaca', flex: 1 }}
+              style={{ color: 'var(--fin-negative)', borderColor: 'var(--fin-negative-border)', background: 'var(--fin-negative-bg)', flex: 1 }}
               onClick={async () => {
                 const confirmed = await showConfirm({
                   title: 'Delete Transaction',
@@ -403,28 +406,30 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                 if (confirmed) onDelete?.(item)
               }}
             >
-              <i className="fas fa-trash-alt"></i> Delete
+              Delete
             </button>
 
             <button
               type="button"
               className="btn-outline"
-              style={{ background: '#25D366', color: '#fff', borderColor: '#25D366', flex: 'none', padding: '10px 12px' }}
+              style={{ color: 'var(--fin-positive)', borderColor: 'var(--border-color)', background: 'var(--bg-card)', flex: 'none', padding: '10px 12px' }}
               onClick={() => setShareModal({ open: true, channel: 'whatsapp', contact: item.mobileNo || item.phone || '' })}
               title="Send entry details via WhatsApp (Text / PDF)"
+              aria-label="Share via WhatsApp"
             >
-              <i className="fab fa-whatsapp" style={{ fontSize: 16 }}></i>
+              <i className="fab fa-whatsapp" style={{ fontSize: 15 }}></i>
             </button>
 
             {(item.email || isLending) && (
               <button
                 type="button"
                 className="btn-outline"
-                style={{ background: '#3b82f6', color: '#fff', borderColor: '#3b82f6', flex: 'none', padding: '10px 12px' }}
+                style={{ color: 'var(--text-secondary)', borderColor: 'var(--border-color)', background: 'var(--bg-card)', flex: 'none', padding: '10px 12px' }}
                 onClick={() => setShareModal({ open: true, channel: 'email', contact: item.email || '' })}
                 title="Send entry details via Email (Text / PDF)"
+                aria-label="Share via Email"
               >
-                <i className="fas fa-envelope" style={{ fontSize: 14 }}></i>
+                <i className="fas fa-envelope" style={{ fontSize: 13 }}></i>
               </button>
             )}
           </div>
@@ -442,7 +447,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
       {/* Fullscreen Attachment */}
       {fullscreen && attachmentData && (
-        <div className="modal-overlay" style={{ zIndex: 110 }}>
+        <div ref={attachmentDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Attachment preview" className="modal-overlay" style={{ zIndex: 110 }}>
           <div className="modal-backdrop" style={{ background: 'rgba(15,23,42,0.95)' }} onClick={() => setFullscreen(false)}></div>
           <button
             className="modal-close"

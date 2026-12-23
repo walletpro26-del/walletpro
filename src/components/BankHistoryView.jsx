@@ -1,8 +1,11 @@
-import { useState, useEffect, useMemo } from 'react'
+import useToolDialog from './useToolDialog'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import FloatingPanel from './FloatingPanel.jsx'
 import { auth } from '../firebase'
-import { loadSnapshot } from '../api/localCache'
-import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, parseSafeDate } from '../api/bankTransactions'
+import { loadSnapshot, saveSnapshot } from '../api/localCache'
+import { fetchBankTransactionsFromFirestore, deleteBankTransaction, deleteBankTransactionsBulk, parseSafeDate } from '../api/bankTransactions'
+import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { downloadBankCsvTemplate } from '../utils/csvTemplate'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
@@ -127,7 +130,7 @@ function isBankDuplicateCheck(cand, existing) {
  * BankHistoryView — Inline bank transaction list with live search,
  * bank filter chips, deletion capabilities, and instant mobile-first performance.
  */
-export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenSubscriptionModal, onOpenImport, onOpenMerge }) {
+export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport }) {
   const currentUid = uid || auth?.currentUser?.uid || ''
 
   // Instant cache state initialization (zero loading flash on tab switch)
@@ -145,9 +148,10 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     return []
   })
   const [loading, setLoading] = useState(() => allRecords.length === 0)
-  const [refreshing, setRefreshing] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
-  const [selectedBankFilter, setSelectedBankFilter] = useState('ALL')
+  const [selectedBanks, setSelectedBanks] = useState([])
+  const [bankFilterOpen, setBankFilterOpen] = useState(false)
+  const bankFilterRef = useRef(null)
   const [deletingId, setDeletingId] = useState(null)
   const [expandedRecord, setExpandedRecord] = useState(null)
   const [error, setError] = useState('')
@@ -156,6 +160,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
   // Duplicate Scanner State
   const [showDupScanner, setShowDupScanner] = useState(false)
+  const dupDialogRef = useToolDialog(() => setShowDupScanner(false), showDupScanner)
   const [dupClusters, setDupClusters] = useState([])
   const [dupPreviewLimit, setDupPreviewLimit] = useState(30)
   const [scanningDups, setScanningDups] = useState(false)
@@ -292,8 +297,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
   // Load records from local cache first, then Firestore
   async function loadData(forceRefresh = false) {
-    if (forceRefresh) setRefreshing(true)
-    else if (allRecords.length === 0) setLoading(true)
+    if (allRecords.length === 0) setLoading(true)
 
     setError('')
     try {
@@ -313,7 +317,6 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
       }
     } finally {
       setLoading(false)
-      setRefreshing(false)
     }
   }
 
@@ -338,8 +341,8 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
   // Filter records by search term & bank name
   const filtered = useMemo(() => {
     return allRecords.filter((r) => {
-      // Bank filter
-      if (selectedBankFilter !== 'ALL' && r.bank !== selectedBankFilter) {
+      // Bank filter (multi-select checkbox array; empty = all banks)
+      if (selectedBanks.length > 0 && !selectedBanks.includes(r.bank)) {
         return false
       }
 
@@ -359,12 +362,12 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
       return true
     })
-  }, [allRecords, searchTerm, selectedBankFilter])
+  }, [allRecords, searchTerm, selectedBanks])
 
   // Reset pagination on filter change
   useEffect(() => {
     setVisibleCount(30)
-  }, [searchTerm, selectedBankFilter])
+  }, [searchTerm, selectedBanks])
 
   const visibleRecords = useMemo(() => {
     return filtered.slice(0, visibleCount)
@@ -399,9 +402,10 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
     setDeletingId(r.id)
     try {
-      await deleteBankTransaction(r.id)
+      await deleteBankTransaction(r.id, r.parentDocId, currentUid)
       const updated = allRecords.filter((item) => item.id !== r.id)
       setAllRecords(updated)
+      saveSnapshot('bank', updated, currentUid)
     } catch (err) {
       await showAlert({
         title: 'Delete Failed',
@@ -419,291 +423,131 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
   }
 
+  function formatBalance(val) {
+    const num = Number(val)
+    if (!Number.isFinite(num)) return String(val)
+    const isInt = Math.abs(num - Math.round(num)) < 0.001
+    return num.toLocaleString('en-IN', {
+      minimumFractionDigits: isInt ? 0 : 2,
+      maximumFractionDigits: 2,
+    })
+  }
+
+  const totalVolume = metrics.totalDebit + metrics.totalCredit
+  const creditRatio = totalVolume > 0 ? Math.min(100, Math.max(0, (metrics.totalCredit / totalVolume) * 100)) : 50
+
   return (
     <div className="bank-history-view" style={{ paddingBottom: 16 }}>
       {/* Automatic Bank Transaction Sync Card */}
       <BankLinkCard
         subscription={subscription}
         appConfig={appConfig}
-        onOpenSubscriptionModal={onOpenSubscriptionModal}
         onSyncComplete={() => loadData(true)}
       />
 
       {/* Header & Controls Bar */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
-        <div className="bank-history-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, maxWidth: '100%' }}>
-          <div className="section-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <span style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--text-primary)' }}>Bank history</span>
-            {allRecords.length > 0 && (
-              <span style={{ fontSize: 9.5, fontWeight: 800, background: 'var(--accent-50, #e0e7ff)', color: 'var(--accent-600, #4f46e5)', padding: '1px 6px', borderRadius: 10, border: '1px solid var(--accent-200, #c7d2fe)' }}>
-                {allRecords.length.toLocaleString('en-IN')}
-              </span>
-            )}
-          </div>
-
-          <div className="bank-history-toolbar">
-            {onOpenImport && (
-              <button
-                type="button"
-                className="bank-import-button"
-                onClick={onOpenImport}
-                title="Import PDF/CSV Bank Statement"
-                style={{
-                  height: 27,
-                  padding: '0 9px',
-                  borderRadius: 14,
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #6366f1, #4f46e5)',
-                  color: '#ffffff',
-                  fontSize: 10,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                  boxShadow: '0 2px 5px rgba(99,102,241,0.25)',
-                }}
-              >
-                <i className="fas fa-file-import" style={{ fontSize: 9 }} />
-                <span>Import</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={scanForBankDuplicates}
-              disabled={scanningDups}
-              title="Scan and clean duplicate bank transactions"
-              style={{
-                height: 27,
-                padding: '0 9px',
-                borderRadius: 14,
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                background: scanningDups ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.08)',
-                color: '#ef4444',
-                fontSize: 10,
-                fontWeight: 700,
-                cursor: scanningDups ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-            >
-              <i className={`fas ${scanningDups ? 'fa-spinner fa-spin' : 'fa-copy'}`} style={{ fontSize: 9 }} />
-              <span>{scanningDups ? 'Scanning…' : 'Duplicates'}</span>
-            </button>
-
-            {onOpenMerge && (
-              <button
-                type="button"
-                onClick={() => onOpenMerge('bank')}
-                title="Merge duplicate bank names"
-                style={{
-                  height: 27,
-                  padding: '0 9px',
-                  borderRadius: 14,
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                  background: 'var(--bg-subtle, #f8fafc)',
-                  color: 'var(--text-secondary, #475569)',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                }}
-              >
-                <i className="fas fa-random" style={{ fontSize: 9, color: '#0284c7' }} />
-                <span>Merge</span>
-              </button>
-            )}
-
-            {/* Sync / Refresh Button */}
-            <button
-              onClick={() => loadData(true)}
-              disabled={refreshing}
-              title="Refresh Bank Transactions"
-              style={{
-                height: 27,
-                width: 27,
-                padding: 0,
-                borderRadius: 14,
-                border: '1px solid var(--border-color, #e2e8f0)',
-                background: 'var(--bg-subtle, #f8fafc)',
-                color: 'var(--text-secondary, #475569)',
-                fontSize: 10,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-            >
-              <span aria-hidden="true" style={{fontSize:16}}>{refreshing ? '…' : '↻'}</span>
-            </button>
-          </div>
-        </div>
-
+      <div className="bank-controls-stack">
         {cleanSuccessMsg && (
-          <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', color: '#10b981', fontSize: 11, fontWeight: 700 }}>
+          <div style={{ padding: '8px 12px', borderRadius: 9, background: 'var(--fin-positive-bg)', border: '1px solid var(--fin-positive-border)', color: 'var(--fin-positive)', fontSize: 11.5, fontWeight: 600 }}>
             {cleanSuccessMsg}
           </div>
         )}
 
         {showDupScanner && createPortal(
-          <div
-            style={{
-              position: 'fixed',
-              top: 0, left: 0, right: 0, bottom: 0,
-              zIndex: 999999,
-              background: 'rgba(15, 23, 42, 0.75)',
-              backdropFilter: 'blur(6px)',
-              WebkitBackdropFilter: 'blur(6px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '16px 12px',
-            }}
-            onClick={() => setShowDupScanner(false)}
-          >
-            <div
-              style={{
-                width: '100%',
-                maxWidth: 600,
-                maxHeight: '88vh',
-                background: 'var(--bg-card, #ffffff)',
-                border: '1px solid var(--border-color, #e2e8f0)',
-                borderRadius: 16,
-                display: 'flex',
-                flexDirection: 'column',
-                boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)',
-                overflow: 'hidden',
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
+          <div className="export-sheet-overlay merge-sheet-overlay" onClick={() => setShowDupScanner(false)}>
+            <div className="export-sheet-backdrop" />
+            <div ref={dupDialogRef} tabIndex={-1} className="export-sheet merge-modal" role="dialog" aria-modal="true" aria-labelledby="dup-scanner-title" onClick={(e) => e.stopPropagation()}>
               {/* Modal Header */}
-              <div
-                style={{
-                  padding: '14px 16px',
-                  background: 'var(--bg-subtle, #f8fafc)',
-                  borderBottom: '1px solid var(--border-color, #e2e8f0)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
+              <div className="export-sheet-header">
                 <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--text-primary, #1e293b)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <i className="fas fa-copy" style={{ color: '#ef4444' }} />
-                    <span>Duplicate Bank Transactions Preview</span>
-                  </div>
-                  <div style={{ fontSize: 10.5, color: 'var(--text-muted, #64748b)', fontWeight: 600, marginTop: 2 }}>
-                    Found {dupClusters.length} duplicate group(s). Review copies below before deleting or cancel anytime.
-                  </div>
+                  <h4 id="dup-scanner-title">Duplicate Transactions</h4>
+                  <p>
+                    {dupClusters.length} duplicate group(s) found. Review before removing.
+                  </p>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
                   <button
                     type="button"
                     style={{
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      fontSize: 10,
-                      fontWeight: 700,
-                      border: '1px solid #d97706',
-                      background: '#fef3c7',
-                      color: '#b45309',
+                      padding: '5px 10px',
+                      borderRadius: 8,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--text-secondary)',
                       cursor: 'pointer',
+                      whiteSpace: 'nowrap',
                     }}
                     onClick={() => toggleSelectAllDuplicates(dupClusters.some((c) => c.duplicates.some((d) => !d.selected)))}
                   >
-                    {dupClusters.every((c) => c.duplicates.every((d) => d.selected)) ? 'Deselect All' : 'Select All'}
+                    {dupClusters.every((c) => c.duplicates.every((d) => d.selected)) ? 'Deselect all' : 'Select all'}
                   </button>
 
                   <button
                     type="button"
+                    className="export-sheet-close"
+                    aria-label="Close duplicate scanner"
                     onClick={() => setShowDupScanner(false)}
-                    style={{
-                      width: 26,
-                      height: 26,
-                      borderRadius: '50%',
-                      border: 'none',
-                      background: 'rgba(239,68,68,0.1)',
-                      color: '#ef4444',
-                      fontWeight: 800,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                    title="Cancel Operation"
                   >
-                    ✕
+                    ×
                   </button>
                 </div>
               </div>
 
               {/* Scrollable Preview Body */}
-              <div className="custom-scrollbar" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="export-sheet-body custom-scrollbar">
                 {dupClusters.slice(0, dupPreviewLimit).map((cluster, cIdx) => (
-                  <div key={cluster.id} style={{ background: 'var(--bg-subtle, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 12, padding: '12px', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                    <div style={{ fontSize: 10, fontWeight: 800, color: '#6366f1', textTransform: 'uppercase', marginBottom: 8, display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Group #{cIdx + 1} • {cluster.original.bank}</span>
-                      <span>₹{(cluster.original.debit || cluster.original.credit || cluster.original.amount || 0).toLocaleString('en-IN')}</span>
+                  <div key={cluster.id} style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: 12, padding: 11 }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 650, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.35px', marginBottom: 8, display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Group #{cIdx + 1} · {cluster.original.bank}</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>₹{(cluster.original.debit || cluster.original.credit || cluster.original.amount || 0).toLocaleString('en-IN')}</span>
                     </div>
 
                     {/* Original Record (Keep) */}
-                    <div style={{ padding: '8px 10px', background: '#ecfdf5', border: '1px solid #10b981', borderRadius: 8, marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ padding: '8px 10px', background: 'var(--fin-positive-bg)', border: '1px solid var(--fin-positive-border)', borderRadius: 9, marginBottom: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
-                        <span style={{ fontSize: 9, fontWeight: 800, color: '#047857', background: '#d1fae5', padding: '2px 6px', borderRadius: 4, flexShrink: 0 }}>
-                          KEEP (ORIGINAL)
+                        <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--fin-positive)', background: 'var(--bg-card)', border: '1px solid var(--fin-positive-border)', padding: '1px 6px', borderRadius: 99, flexShrink: 0 }}>
+                          Keep
                         </span>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: '#065f46', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {toLocalYMD(cluster.original.dateObj || cluster.original.date)} • {cluster.original.description || 'Transaction'}
+                        <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {toLocalYMD(cluster.original.dateObj || cluster.original.date)} · {cluster.original.description || 'Transaction'}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: '#047857', flexShrink: 0, marginLeft: 8 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'var(--fin-positive)', flexShrink: 0 }}>
                         {cluster.original.debit > 0 ? `-₹${cluster.original.debit.toLocaleString('en-IN')}` : `+₹${cluster.original.credit.toLocaleString('en-IN')}`}
                       </div>
                     </div>
 
-                    {/* Redundant Duplicates (Selected for deletion) */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 8, borderLeft: '2px dashed #f59e0b' }}>
+                    {/* Redundant Duplicates */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 8, borderLeft: '2px solid var(--border-color)' }}>
                       {cluster.duplicates.map((dup, dIdx) => (
                         <div
                           key={dup.id || dIdx}
                           onClick={() => toggleDuplicateItem(cIdx, dIdx)}
                           style={{
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px',
-                            background: dup.selected ? '#fff1f2' : 'var(--bg-card, #ffffff)',
-                            border: dup.selected ? '1px solid #fda4af' : '1px solid #e2e8f0',
-                            borderRadius: 8, cursor: 'pointer', transition: 'all 0.15s'
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '7px 10px',
+                            background: dup.selected ? 'var(--fin-negative-bg)' : 'var(--bg-card)',
+                            border: dup.selected ? '1px solid var(--fin-negative-border)' : '1px solid var(--border-color)',
+                            borderRadius: 9, cursor: 'pointer', transition: 'all 0.14s ease',
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 }}>
                             <input
                               type="checkbox"
                               checked={dup.selected}
                               onChange={() => {}}
-                              style={{ accentColor: '#ef4444', width: 15, height: 15, cursor: 'pointer' }}
+                              style={{ accentColor: 'var(--fin-negative)', width: 15, height: 15, cursor: 'pointer', flexShrink: 0 }}
                             />
-                            <span style={{ fontSize: 9, fontWeight: 800, color: '#b91c1c', background: '#ffe4e6', padding: '2px 6px', borderRadius: 4, flexShrink: 0 }}>
-                              DUPLICATE COPY
+                            <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--fin-negative)', background: 'var(--bg-card)', border: '1px solid var(--fin-negative-border)', padding: '1px 6px', borderRadius: 99, flexShrink: 0 }}>
+                              Copy
                             </span>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary, #1e293b)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {toLocalYMD(dup.dateObj || dup.date)} • {dup.description || 'Transaction'}
+                            <span style={{ fontSize: 11.5, fontWeight: 550, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {toLocalYMD(dup.dateObj || dup.date)} · {dup.description || 'Transaction'}
                             </span>
                           </div>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: '#b91c1c', flexShrink: 0, marginLeft: 8 }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'var(--fin-negative)', flexShrink: 0 }}>
                             {dup.debit > 0 ? `-₹${dup.debit.toLocaleString('en-IN')}` : `+₹${dup.credit.toLocaleString('en-IN')}`}
                           </div>
                         </div>
@@ -718,192 +562,199 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                     onClick={() => setDupPreviewLimit((prev) => prev + 40)}
                     style={{
                       padding: '8px 16px',
-                      borderRadius: 8,
-                      border: '1px solid #6366f1',
-                      background: 'rgba(99,102,241,0.08)',
-                      color: '#6366f1',
-                      fontSize: 11,
-                      fontWeight: 700,
+                      borderRadius: 9,
+                      border: '1px solid var(--accent-200)',
+                      background: 'var(--accent-50)',
+                      color: 'var(--accent-700)',
+                      fontSize: 11.5,
+                      fontWeight: 600,
                       cursor: 'pointer',
-                      margin: '8px auto',
+                      margin: '4px auto',
                       display: 'block',
                     }}
                   >
-                    Load More Groups ({dupClusters.length - dupPreviewLimit} remaining)...
+                    Load more groups ({dupClusters.length - dupPreviewLimit} remaining)
                   </button>
                 )}
               </div>
 
-              {/* Modal Footer / Full Control Action Bar */}
-              <div
-                style={{
-                  padding: '12px 16px',
-                  background: 'var(--bg-subtle, #f8fafc)',
-                  borderTop: '1px solid var(--border-color, #e2e8f0)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>
-                  {dupClusters.reduce((sum, c) => sum + c.duplicates.filter((d) => d.selected).length, 0)} of {dupClusters.reduce((sum, c) => sum + c.duplicates.length, 0)} duplicate copies selected
-                </div>
-
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowDupScanner(false)}
-                    style={{
-                      padding: '7px 14px',
-                      fontSize: 11,
-                      fontWeight: 700,
-                      borderRadius: 8,
-                      border: '1px solid var(--border-color, #cbd5e1)',
-                      background: 'var(--bg-card, #ffffff)',
-                      color: 'var(--text-secondary, #475569)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Cancel Operation
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={deletingDups || dupClusters.every((c) => c.duplicates.every((d) => !d.selected))}
-                    onClick={handleDeleteDuplicates}
-                    style={{
-                      padding: '7px 16px',
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: '#ffffff',
-                      background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                      border: 'none',
-                      borderRadius: 8,
-                      cursor: deletingDups ? 'wait' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      boxShadow: '0 2px 8px rgba(239,68,68,0.3)',
-                    }}
-                  >
-                    {deletingDups ? (
-                      <><i className="fas fa-spinner fa-spin"></i> Deleting...</>
-                    ) : (
-                      <><i className="fas fa-trash-alt"></i> Delete Selected ({dupClusters.reduce((sum, c) => sum + c.duplicates.filter((d) => d.selected).length, 0)})</>
-                    )}
-                  </button>
-                </div>
+              {/* Modal Footer */}
+              <div className="filter-drawer-footer">
+                <button
+                  type="button"
+                  className="filter-drawer-clear"
+                  onClick={() => setShowDupScanner(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingDups || dupClusters.every((c) => c.duplicates.every((d) => !d.selected))}
+                  onClick={handleDeleteDuplicates}
+                  style={{
+                    minHeight: 40,
+                    padding: '8px 14px',
+                    fontSize: 12.5,
+                    fontWeight: 650,
+                    color: '#fff',
+                    background: 'var(--fin-negative)',
+                    border: 'none',
+                    borderRadius: 10,
+                    cursor: deletingDups ? 'wait' : 'pointer',
+                    opacity: dupClusters.every((c) => c.duplicates.every((d) => !d.selected)) ? 0.45 : 1,
+                  }}
+                >
+                  {deletingDups ? 'Deleting…' : `Delete selected (${dupClusters.reduce((sum, c) => sum + c.duplicates.filter((d) => d.selected).length, 0)})`}
+                </button>
               </div>
             </div>
           </div>,
           document.body
         )}
 
-        {/* Search & Actions Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ position: 'relative', flex: 1 }}>
-            <i className="fas fa-search" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 11, color: 'var(--text-muted)', pointerEvents: 'none' }} />
+        {/* Search and bank statement tools */}
+        <div className="bank-search-filter-row">
+          <div className="bank-search-wrap">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="bank-search-icon">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              aria-label="Search bank transactions" placeholder="Search amount, bank or description"
-              style={{
-                width: '100%',
-                paddingLeft: 28,
-                paddingRight: searchTerm ? 28 : 10,
-                paddingTop: 7,
-                paddingBottom: 7,
-                fontSize: 11.5,
-                fontWeight: 500,
-                border: '1px solid var(--border-color)',
-                borderRadius: 20,
-                background: 'var(--bg-card)',
-                color: 'var(--text-primary)',
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
+              aria-label="Search bank transactions"
+              placeholder="Search history"
             />
             {searchTerm && (
+              <button type="button" className="bank-search-clear" aria-label="Clear bank search" onClick={() => setSearchTerm('')}>×</button>
+            )}
+          </div>
+
+          <div className="bank-history-toolbar" role="group" aria-label="Bank statement tools">
+            {onOpenImport && (
               <button
-                onClick={() => setSearchTerm('')}
-                style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, fontSize: 11 }}
-              >✕</button>
+                type="button"
+                className="bank-import-button"
+                onClick={onOpenImport}
+                title="Import bank statement"
+                aria-label="Import bank statement"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+                <span className="bank-action-label">Import</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="bank-dup-button"
+              onClick={scanForBankDuplicates}
+              disabled={scanningDups}
+              title="Find duplicate transactions"
+              aria-label={scanningDups ? 'Scanning for duplicates' : 'Find duplicates'}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+              <span className="bank-action-label">{scanningDups ? 'Scanning…' : 'Duplicates'}</span>
+            </button>
+            {uniqueBanks.length > 0 && (
+              <div className="bank-dropdown-anchor" ref={bankFilterRef}>
+                <button
+                  type="button"
+                  className={`bank-dropdown-trigger${selectedBanks.length > 0 ? ' is-active' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={bankFilterOpen}
+                  aria-label="Filter by bank"
+                  onClick={() => setBankFilterOpen((prev) => !prev)}
+                >
+                  <span className="bank-dropdown-label">
+                    {selectedBanks.length === 0
+                      ? 'All banks'
+                      : selectedBanks.length === 1
+                      ? selectedBanks[0]
+                      : `${selectedBanks.length} banks`}
+                  </span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+
+                <FloatingPanel
+                  open={bankFilterOpen}
+                  anchorRef={bankFilterRef}
+                  onDismiss={() => setBankFilterOpen(false)}
+                  align="end"
+                  minWidth={228}
+                  maxHeight={280}
+                  className="combobox-panel bank-filter-panel"
+                >
+                  <div className="combobox-toolbar">
+                    <span>Filter banks</span>
+                    <div>
+                      {selectedBanks.length > 0 && (
+                        <button type="button" onClick={() => setSelectedBanks([])}>Clear</button>
+                      )}
+                      <button type="button" onClick={() => setBankFilterOpen(false)}>Done</button>
+                    </div>
+                  </div>
+                  <div className="combobox-options custom-scrollbar" role="listbox" aria-label="Banks" aria-multiselectable="true">
+                    <label className="bank-checkbox-option">
+                      <input
+                        type="checkbox"
+                        checked={selectedBanks.length === 0}
+                        onChange={() => setSelectedBanks([])}
+                      />
+                      <span className="bank-checkbox-name">All banks</span>
+                      <span className="bank-checkbox-count">{allRecords.length.toLocaleString('en-IN')}</span>
+                    </label>
+                    {uniqueBanks.map((bName) => {
+                      const count = allRecords.filter((r) => r.bank === bName).length
+                      const checked = selectedBanks.includes(bName)
+                      return (
+                        <label key={bName} className="bank-checkbox-option">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setSelectedBanks((prev) =>
+                                prev.includes(bName)
+                                  ? prev.filter((item) => item !== bName)
+                                  : [...prev, bName]
+                              )
+                            }}
+                          />
+                          <span className="bank-checkbox-name">{bName}</span>
+                          <span className="bank-checkbox-count">{count.toLocaleString('en-IN')}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </FloatingPanel>
+              </div>
             )}
           </div>
         </div>
 
-        {/* Unique Banks Filter Bar */}
-        {uniqueBanks.length > 0 && (
-          <div className="bank-filter-bar" style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2, scrollbarWidth: 'none' }}>
-            <button
-              aria-pressed={selectedBankFilter === 'ALL'} onClick={() => setSelectedBankFilter('ALL')}
-              style={{
-                padding: '3px 10px',
-                borderRadius: 12,
-                fontSize: 10.5,
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                border: selectedBankFilter === 'ALL' ? '1px solid var(--accent-500)' : '1px solid var(--border-color)',
-                background: selectedBankFilter === 'ALL' ? 'linear-gradient(135deg, #6366f1, #4f46e5)' : 'var(--bg-subtle)',
-                color: selectedBankFilter === 'ALL' ? '#fff' : 'var(--text-secondary)',
-                cursor: 'pointer',
-              }}
-            >
-              All Banks ({allRecords.length})
-            </button>
-
-            {uniqueBanks.map((bName) => {
-              const count = allRecords.filter((r) => r.bank === bName).length
-              const isActive = selectedBankFilter === bName
-              return (
-                <button
-                  key={bName}
-                  aria-pressed={selectedBankFilter === bName} onClick={() => setSelectedBankFilter(bName)}
-                  style={{
-                    padding: '3px 10px',
-                    borderRadius: 12,
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    whiteSpace: 'nowrap',
-                    border: isActive ? '1px solid var(--accent-500)' : '1px solid var(--border-color)',
-                    background: isActive ? 'linear-gradient(135deg, #6366f1, #4f46e5)' : 'var(--bg-subtle)',
-                    color: isActive ? '#fff' : 'var(--text-secondary)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {bName} ({count})
-                </button>
-              )
-            })}
-          </div>
-        )}
-
-        {/* Summary Card Banner */}
+        {/* Two-tier Cashflow Summary Card */}
         {filtered.length > 0 && (
-          <div className="bank-summary" style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr',
-            gap: 8,
-            padding: '10px 14px',
-            borderRadius: 12,
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-color)',
-            boxShadow: 'var(--shadow-sm)',
-            fontSize: 11,
-          }}>
-            <div>
-              <div style={{ color: 'var(--text-muted)', fontSize: 8.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5 }}>Spent (Debits)</div>
-              <div style={{ color: '#ef4444', fontWeight: 800, fontSize: 12.5, marginTop: 1 }}>-₹{metrics.totalDebit.toLocaleString('en-IN')}</div>
+          <div className="bank-summary-card">
+            <div className="bank-summary-top">
+              <div>
+                <div className="bank-summary-label">Net Cash Flow</div>
+                <div className={`bank-summary-net ${metrics.net >= 0 ? 'is-positive' : 'is-negative'}`}>
+                  {metrics.net >= 0 ? '+' : '-'}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                </div>
+              </div>
+              <span className="bank-summary-count">{filtered.length.toLocaleString('en-IN')} txns</span>
             </div>
-            <div>
-              <div style={{ color: 'var(--text-muted)', fontSize: 8.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5 }}>Credits</div>
-              <div style={{ color: '#10b981', fontWeight: 800, fontSize: 12.5, marginTop: 1 }}>+₹{metrics.totalCredit.toLocaleString('en-IN')}</div>
+            <div className="bank-ratio-bar" aria-hidden="true">
+              <div className="bank-ratio-credit" style={{ width: `${creditRatio}%` }} />
             </div>
-            <div>
-              <div style={{ color: 'var(--text-muted)', fontSize: 8.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5 }}>Net Cash Flow</div>
-              <div style={{ color: metrics.net >= 0 ? '#10b981' : '#ef4444', fontWeight: 800, fontSize: 12.5, marginTop: 1 }}>
-                {metrics.net >= 0 ? '+' : ''}₹{metrics.net.toLocaleString('en-IN')}
+            <div className="bank-summary-split">
+              <div className="bank-summary-col">
+                <div className="bank-summary-label">Debits</div>
+                <div className="bank-summary-amount is-negative">-₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+              </div>
+              <div className="bank-summary-col">
+                <div className="bank-summary-label">Credits</div>
+                <div className="bank-summary-amount is-positive">+₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
               </div>
             </div>
           </div>
@@ -914,15 +765,15 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
       {/* Error Alert */}
       {error && (
-        <div style={{ margin: '8px 0', padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#ef4444', borderRadius: 8, fontSize: 11, fontWeight: 600 }}>
-          ⚠️ {error}
+        <div style={{ margin: '8px 0', padding: '8px 12px', background: 'var(--fin-negative-bg)', border: '1px solid var(--fin-negative-border)', color: 'var(--fin-negative)', borderRadius: 9, fontSize: 11.5, fontWeight: 550 }}>
+          {error}
         </div>
       )}
 
       {/* Loading Skeleton */}
       {loading && allRecords.length === 0 && (
         <div style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)', fontSize: 12 }}>
-          <i className="fas fa-spinner fa-spin" style={{ marginRight: 6, fontSize: 16, color: '#6366f1' }} />
+          <i className="fas fa-spinner fa-spin" style={{ marginRight: 6, fontSize: 16, color: 'var(--accent-600)' }} />
           Loading bank transactions...
         </div>
       )}
@@ -930,8 +781,8 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
       {/* Empty State */}
       {!loading && allRecords.length === 0 && (
         <div style={{ textAlign: 'center', padding: '36px 16px', background: 'var(--bg-card)', borderRadius: 16, border: '1px dashed var(--border-color)', margin: '10px 0' }}>
-          <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'rgba(99,102,241,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-            <i className="fas fa-university" style={{ fontSize: 22, color: '#6366f1' }} />
+          <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'var(--accent-50)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
+            <i className="fas fa-university" style={{ fontSize: 22, color: 'var(--accent-600)' }} />
           </div>
           <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>No Bank Statements Imported Yet</div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, maxWidth: 280, margin: '6px auto 14px' }}>
@@ -942,14 +793,14 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
               onClick={onOpenImport}
               style={{
                 padding: '9px 20px',
-                borderRadius: 20,
-                background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+                borderRadius: 10,
+                background: 'var(--accent-600)',
                 color: '#fff',
                 border: 'none',
-                fontWeight: 700,
+                fontWeight: 650,
                 fontSize: 12,
                 cursor: 'pointer',
-                boxShadow: '0 4px 12px rgba(99,102,241,0.3)',
+                boxShadow: '0 2px 8px rgba(40,99,72,0.22)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
@@ -968,8 +819,8 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
           No bank transactions match filter criteria.
           {searchTerm && <div>Searching for "<strong>{searchTerm}</strong>"</div>}
           <button
-            onClick={() => { setSearchTerm(''); setSelectedBankFilter('ALL') }}
-            style={{ marginTop: 8, background: 'none', border: 'none', color: '#6366f1', fontSize: 11, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
+            onClick={() => { setSearchTerm(''); setSelectedBanks([]) }}
+            style={{ marginTop: 8, background: 'none', border: 'none', color: 'var(--accent-600)', fontSize: 11, fontWeight: 650, cursor: 'pointer', textDecoration: 'underline' }}
           >
             Clear Filters
           </button>
@@ -981,7 +832,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
         <>
           <ul className="txn-list" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {visibleRecords.map((r, index) => {
-              const isCredit = (r.credit || 0) > 0 && !(r.debit || 0 > 0)
+              const isCredit = Number(r.credit || 0) > 0 && !(Number(r.debit || 0) > 0)
               const amount = isCredit ? r.credit : r.debit
               const amtCls = isCredit ? 'positive' : 'negative'
               const amtSign = isCredit ? '+' : '-'
@@ -989,13 +840,40 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
               return (
                 <li key={r.id} className="bank-record-row">
-                  <div className="bank-record-copy">
-                    <button type="button" className={`bank-record-description${expandedRecord === r.id ? ' is-expanded' : ''}`} aria-expanded={expandedRecord === r.id} onClick={() => setExpandedRecord(expandedRecord === r.id ? null : r.id)} title={r.description || 'No description'}>{r.description || 'No description'}</button>
-                    <div className="bank-record-meta"><span>{formatDate(r.date)}</span>{r.bank && <span>{r.bank}</span>}{r.balance != null && <span>Bal ₹{Number(r.balance).toLocaleString('en-IN')}</span>}</div>
+                  <div className="bank-record-top">
+                    <button
+                      type="button"
+                      className={`bank-record-description${expandedRecord === r.id ? ' is-expanded' : ''}`}
+                      aria-expanded={expandedRecord === r.id}
+                      onClick={() => setExpandedRecord(expandedRecord === r.id ? null : r.id)}
+                      title={r.description || 'No description'}
+                    >
+                      {r.description || 'No description'}
+                    </button>
+                    <span className={`txn-amount bank-record-amount ${amtCls}`}>{amtStr}</span>
                   </div>
-                  <div className="bank-record-actions">
-                    <span className={`txn-amount ${amtCls}`}>{amtStr}</span>
-                    <button type="button" aria-label={`Delete bank entry ${formatDate(r.date)} ${amtStr}`} disabled={deletingId === r.id} title="Delete bank entry" onClick={() => handleDelete(r)}>{deletingId === r.id ? '…' : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></svg>}</button>
+                  <div className="bank-record-bottom">
+                    <div className="bank-record-meta">
+                      <span>{formatDate(r.date)}</span>
+                      {r.bank && <span className="bank-meta-dot" aria-hidden="true">·</span>}
+                      {r.bank && <span>{r.bank}</span>}
+                      {r.balance != null && <span className="bank-meta-dot" aria-hidden="true">·</span>}
+                      {r.balance != null && <span>Bal ₹{formatBalance(r.balance)}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className="bank-record-delete"
+                      aria-label={`Delete bank entry ${formatDate(r.date)} ${amtStr}`}
+                      disabled={deletingId === r.id}
+                      title="Delete bank entry"
+                      onClick={() => handleDelete(r)}
+                    >
+                      {deletingId === r.id ? '…' : (
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+                        </svg>
+                      )}
+                    </button>
                   </div>
                 </li>
               )
@@ -1022,7 +900,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                 boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
               }}
             >
-              ▼ Load More Transactions (Showing {visibleCount} of {filtered.length})
+              ▼ Load More Transactions (Showing {visibleCount.toLocaleString('en-IN')} of {filtered.length.toLocaleString('en-IN')})
             </button>
           )}
         </>

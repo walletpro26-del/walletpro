@@ -1,10 +1,10 @@
 import FloatingPanel from './FloatingPanel.jsx'
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
 import { normalizeLendingType } from '../api/lending'
 import { loadSnapshot, saveSnapshot } from '../api/localCache'
 import { parseSafeDate, fetchBankTransactionsFromFirestore } from '../api/bankTransactions'
-import PersonMergeModal from './PersonMergeModal'
 import { openWhatsApp, openEmail, getPersonContactMap, openWhatsAppPerson, openEmailPerson } from '../utils/commUtils'
 import ShareFormatModal from './ShareFormatModal'
 import { normalizePersonName } from '../api/entityNormalizer'
@@ -12,8 +12,11 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import './record-views.css'
 import { showAlert } from './CustomDialogModal'
+import useToolDialog from './useToolDialog'
 
-export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false, onMergeComplete }) {
+const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
+
+export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false }) {
   const [reportType, setReportType] = useState('expense') // 'expense' | 'lending' | 'bank'
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -29,7 +32,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     }
     return []
   })
-  const [showMergeModal, setShowMergeModal] = useState(false)
+  const [exportScope, setExportScope] = useState('range')
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
   const [expenseSearchTerm, setExpenseSearchTerm] = useState('')
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
@@ -147,6 +150,9 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const [expandedGroups, setExpandedGroups] = useState({})
   const [downloading, setDownloading] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const filtersDialogRef = useToolDialog(() => setFiltersOpen(false), filtersOpen)
+  const exportDialogRef = useToolDialog(() => setExportMenuOpen(false), exportMenuOpen)
   const [personSearch, setPersonSearch] = useState('')
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '', person: '', personData: null })
 
@@ -388,7 +394,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         // ── SECTION 1: EXPENSES ──
         doc.setFont('helvetica', 'bold')
         doc.setFontSize(11)
-        doc.setTextColor(49, 46, 129)
+        doc.setTextColor(32, 43, 39)
         doc.text('1. All Expenses Statement', 14, currentY + 4)
         currentY += 8
 
@@ -417,7 +423,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           ],
           body: expRows,
           theme: 'striped',
-          headStyles: { fillColor: [49, 46, 129], fontSize: 7.5 },
+          headStyles: { fillColor: [32, 43, 39], fontSize: 7.5 },
           bodyStyles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
           columnStyles: { amount: { halign: 'right', fontStyle: 'bold', textColor: [239, 68, 68] } },
           margin: { left: 14, right: 14 },
@@ -886,375 +892,306 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     } catch { return '' }
   }
 
+  const activeModuleResultCount = reportType === 'expense'
+    ? expenseReport.items.length
+    : reportType === 'lending'
+    ? lendingReport.items.length
+    : filteredBankTxns.length
+
+  const periodNames = {
+    today: 'Today', yesterday: 'Yesterday', thisMonth: 'This month',
+    lastMonth: 'Last month', thisYear: 'This year',
+    custom: [startDate, endDate].filter(Boolean).map(formatDate).join(' – ') || 'Custom dates',
+  }
+  const moduleFilters = {
+    expense: [...selectedCats, ...selectedWhom],
+    lending: [...selectedTypes, ...selectedPersons],
+    bank: [...selectedBanks, ...selectedBankTypes],
+  }
+  const appliedFilters = [periodNames[activeRange], ...moduleFilters[reportType]].filter(Boolean)
+  const activeFilterCount = appliedFilters.length
+  const filterPreview = appliedFilters.slice(0, 2).join(' · ')
+
+  function clearActiveModuleFilters() {
+    applyQuickRange('allTime')
+    if (reportType === 'expense') {
+      setSelectedCats([])
+      setSelectedWhom([])
+    } else if (reportType === 'lending') {
+      setSelectedTypes([])
+      setSelectedPersons([])
+    } else {
+      setSelectedBanks([])
+      setSelectedBankTypes([])
+    }
+  }
+
   return (
     <div className="reports-view animate-fade-in">
-      <div className="report-card">
-        {/* ── Compact Header Row ── */}
-        <div className="report-compact-header">
-          <h3 className="report-title">
-            <i className="fas fa-chart-pie"></i> Reports
-          </h3>
-          <div className="report-header-actions" style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
-            {/* Person & Category Merge Tool */}
-            <button
-              type="button"
-              onClick={() => setShowMergeModal(true)}
-              className="export-menu-btn"
-              title="Unify duplicate name and category variations across Expenses & Lending (e.g. food_, dining → Food & Dining)"
-              style={{ background: 'rgba(99,102,241,0.1)', color: '#6366f1', border: '1px solid rgba(99,102,241,0.25)' }}
-            >
-              <i className="fas fa-random" style={{ fontSize: 10 }}></i>
-              Merge labels
-            </button>
+      <div className="report-card report-toolbar">
+        <div className="report-header-actions report-actions-row" role="group" aria-label="Report controls">
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            className={`export-menu-btn report-filter-trigger${activeFilterCount > 0 ? ' is-active' : ''}`}
+            aria-haspopup="dialog"
+            aria-expanded={filtersOpen}
+            title={activeFilterCount ? appliedFilters.join(' · ') : 'Open filters'}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
+            <span className="report-filter-label">
+              <span>Filters · {reportModules[reportType]}</span>
+              {activeFilterCount > 0 && <small aria-label={appliedFilters.join(', ')}>{filterPreview}</small>}
+            </span>
+            {activeFilterCount > 2 && <span className="report-filter-badge" aria-hidden="true">+{activeFilterCount - 2}</span>}
+          </button>
 
-            {/* Unified Export / Download Menu */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                onClick={() => setExportMenuOpen(!exportMenuOpen)}
-                className="export-menu-btn"
-                title="Export Statement or Full Database"
-              >
-                <i className="fas fa-download" style={{ fontSize: 10 }}></i>
-                Export
-                <i className="fas fa-caret-down" style={{ fontSize: 9, marginLeft: 1 }}></i>
-              </button>
+          {/* Unified Export / Share Trigger */}
+          <button
+            type="button"
+            onClick={() => setExportMenuOpen(true)}
+            className="export-menu-btn"
+            aria-haspopup="dialog"
+            aria-expanded={exportMenuOpen}
+            title="Export Statement or Full Database"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></svg>
+            <span>Export</span>
+          </button>
+        </div>
 
-              {exportMenuOpen && (
-                <>
-                  <div className="dropdown-overlay" onClick={() => setExportMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 90 }} />
-                  <div className="pdf-dropdown-menu custom-scrollbar" style={{
-                    position: 'absolute',
-                    top: '100%',
-                    right: 0,
-                    marginTop: '8px',
-                    backgroundColor: 'var(--bg-card)',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '16px',
-                    boxShadow: '0 15px 35px rgba(0,0,0,0.25)',
-                    minWidth: '290px',
-                    maxHeight: 'min(500px, 80vh)',
-                    overflowY: 'auto',
-                    zIndex: 100,
-                    padding: '12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px'
-                  }}>
-                    {/* SECTION 1: SEPARATE MODULE EXPORTS */}
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--accent-600)', padding: '2px 4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      📁 Separate Module Exports (CSV / PDF)
-                    </div>
+        {/* Portal Export & Share Sheet */}
+        {exportMenuOpen && createPortal(
+          <div className="export-sheet-overlay">
+            <div className="export-sheet-backdrop" onClick={() => setExportMenuOpen(false)} />
+            <div ref={exportDialogRef} tabIndex={-1} className="export-sheet" role="dialog" aria-modal="true" aria-labelledby="export-sheet-title">
+              <div className="export-sheet-header report-drawer-header">
+                <button type="button" className="export-sheet-close" aria-label="Back to report from export" onClick={() => setExportMenuOpen(false)}>←</button>
+                <div>
+                  <h4 id="export-sheet-title">Export &amp; Share</h4>
+                </div>
+              </div>
+              <div className="export-sheet-body custom-scrollbar">
+                <label className="report-export-scope">
+                  <span>Records to export</span>
+                  <select value={exportScope} onChange={event => setExportScope(event.target.value)}>
+                    <option value="range">Current report</option>
+                    <option value="full">All records</option>
+                    <option value="expense">All expenses</option>
+                    <option value="lending">All lending records</option>
+                    <option value="bank">All bank transactions</option>
+                  </select>
+                </label>
+                <div className="export-btn-pair" role="group" aria-label="Download format">
+                  <button type="button" className="export-action-btn is-csv" onClick={() => { setExportMenuOpen(false); exportToExcelCSV(exportScope) }}>Download CSV</button>
+                  <button type="button" className="export-action-btn is-pdf" disabled={downloading} onClick={() => { setExportMenuOpen(false); handleDownloadPDF(exportScope) }}>Download PDF</button>
+                </div>
 
-                    {/* 💸 Expenses Module */}
-                    <div style={{ background: 'var(--bg-subtle)', borderRadius: 10, padding: 8, border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span>💸 Expenses Statement</span>
-                        <span style={{ fontSize: 9.5, color: 'var(--text-muted)', background: 'var(--bg-card)', padding: '1px 6px', borderRadius: 10 }}>{allExpenses.length} records</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); exportToExcelCSV('expense') }}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Expenses as Excel CSV"
-                        >
-                          <i className="fas fa-file-excel" /> Excel CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); handleDownloadPDF('expense') }}
-                          disabled={downloading}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Expenses as PDF Report"
-                        >
-                          <i className="fas fa-file-pdf" /> PDF Report
-                        </button>
-                      </div>
-                    </div>
+                <div className="export-section-label">Share &amp; Print</div>
+                <div className="export-share-row">
+                  <button
+                    type="button"
+                    className="export-share-btn"
+                    onClick={() => { setExportMenuOpen(false); handleShareReportWhatsApp() }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: 'var(--fin-positive)' }}><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>
+                    WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    className="export-share-btn"
+                    onClick={() => { setExportMenuOpen(false); handleShareReportEmail() }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg>
+                    Email
+                  </button>
+                  <button
+                    type="button"
+                    className="export-share-btn"
+                    onClick={() => { setExportMenuOpen(false); window.print() }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+                    Print
+                  </button>
+                </div>
 
-                    {/* 🤝 Lend / Borrow Module */}
-                    <div style={{ background: 'var(--bg-subtle)', borderRadius: 10, padding: 8, border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span>🤝 Lend &amp; Borrow Ledger</span>
-                        <span style={{ fontSize: 9.5, color: 'var(--text-muted)', background: 'var(--bg-card)', padding: '1px 6px', borderRadius: 10 }}>{allLending.length} records</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); exportToExcelCSV('lending') }}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Lend/Borrow entries as Excel CSV"
-                        >
-                          <i className="fas fa-file-excel" /> Excel CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); handleDownloadPDF('lending') }}
-                          disabled={downloading}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Lend/Borrow entries as PDF Report"
-                        >
-                          <i className="fas fa-file-pdf" /> PDF Report
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 🏛️ Bank Transactions Module */}
-                    <div style={{ background: 'var(--bg-subtle)', borderRadius: 10, padding: 8, border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span>🏛️ Bank History</span>
-                        <span style={{ fontSize: 9.5, color: 'var(--text-muted)', background: 'var(--bg-card)', padding: '1px 6px', borderRadius: 10 }}>{bankRecords.length} records</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); exportToExcelCSV('bank') }}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Bank Transactions as Excel CSV"
-                        >
-                          <i className="fas fa-file-excel" /> Excel CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); handleDownloadPDF('bank') }}
-                          disabled={downloading}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download all Bank Transactions as PDF Report"
-                        >
-                          <i className="fas fa-file-pdf" /> PDF Report
-                        </button>
-                      </div>
-                    </div>
-
-                    <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '2px 0' }} />
-
-                    {/* SECTION 2: CONSOLIDATED EXPORTS */}
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--accent-600)', padding: '2px 4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      📦 All-in-One Consolidated Exports
-                    </div>
-
-                    {/* Full Database */}
-                    <div style={{ background: 'var(--accent-50)', borderRadius: 10, padding: 8, border: '1px solid var(--accent-300, var(--border-color))' }}>
-                      <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--accent-600)', marginBottom: 2 }}>
-                        🌐 Full Database (Expenses + Lending + Bank)
-                      </div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)', marginBottom: 6 }}>All historical records across all 3 modules</div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); exportToExcelCSV('full') }}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: 'none', background: '#10b981', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download full database as CSV"
-                        >
-                          <i className="fas fa-database" /> Full CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); handleDownloadPDF('full') }}
-                          disabled={downloading}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: 'none', background: '#ef4444', color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download full database as PDF Report"
-                        >
-                          <i className="fas fa-file-pdf" /> Full PDF
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Active Filtered Range */}
-                    <div style={{ background: 'var(--bg-subtle)', borderRadius: 10, padding: 8, border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 2 }}>
-                        🎯 Active Filtered View ({reportType})
-                      </div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)', marginBottom: 6 }}>{activeRange === 'allTime' ? 'All Time' : activeRange} range data</div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); exportToExcelCSV('range') }}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#10b981', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download active filtered view as CSV"
-                        >
-                          <i className="fas fa-filter" /> Filtered CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setExportMenuOpen(false); handleDownloadPDF('range') }}
-                          disabled={downloading}
-                          style={{ flex: 1, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', fontSize: 10.5, fontWeight: 700, color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                          title="Download active filtered view as PDF Report"
-                        >
-                          <i className="fas fa-file-pdf" /> Filtered PDF
-                        </button>
-                      </div>
-                    </div>
-
-                    <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '2px 0' }} />
-
-                    {/* WhatsApp & Email & Print Actions */}
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        onClick={() => { setExportMenuOpen(false); handleShareReportWhatsApp() }}
-                        style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 6px', borderRadius: 6, border: 'none', background: '#25D366', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}
-                        title="Share report summary via WhatsApp"
-                      >
-                        <i className="fab fa-whatsapp" /> WhatsApp
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => { setExportMenuOpen(false); handleShareReportEmail() }}
-                        style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 6px', borderRadius: 6, border: 'none', background: '#3b82f6', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}
-                        title="Send report summary via Email"
-                      >
-                        <i className="fas fa-envelope" /> Email
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => { setExportMenuOpen(false); window.print() }}
-                        style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 6px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}
-                        title="Print statement"
-                      >
-                        <i className="fas fa-print" /> Print
-                      </button>
-                    </div>
-
-                    <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '4px 0' }} />
-
-                    <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', padding: '2px 6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      PDF Sections
-                    </div>
+                {/* Collapsible PDF Sections & Columns */}
+                <details className="export-prefs-box">
+                  <summary>
+                    <span>Customize PDF sections &amp; columns</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  </summary>
+                  <div className="export-prefs-grid">
                     {[
-                      { key: 'showStats', icon: 'fa-chart-bar', label: 'Summary' },
-                      { key: 'showBreakdown', icon: 'fa-layer-group', label: 'Breakdown' },
-                      { key: 'showLedger', icon: 'fa-list', label: 'Transaction Ledger' },
-                    ].map(({ key, icon, label }) => (
-                      <label key={key} style={{
-                        display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 6px',
-                        borderRadius: '6px', cursor: 'pointer', fontSize: '11px', color: 'var(--text-primary)',
-                        userSelect: 'none'
-                      }}>
+                      { key: 'showStats', label: 'Summary stats' },
+                      { key: 'showBreakdown', label: 'Breakdown' },
+                      { key: 'showLedger', label: 'Ledger table' },
+                    ].map(({ key, label }) => (
+                      <label key={key} className="export-pref-check">
                         <input
                           type="checkbox"
                           checked={pdfSettings[key]}
                           onChange={() => setPdfSettings(s => ({ ...s, [key]: !s[key] }))}
-                          style={{ margin: 0, width: '13px', height: '13px', accentColor: 'var(--primary)' }}
-                        />
-                        <i className={`fas ${icon}`} style={{ color: 'var(--text-secondary)', width: '14px', textAlign: 'center', fontSize: 10 }}></i>
-                        {label}
-                      </label>
-                    ))}
-
-                    <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '4px 0' }} />
-
-                    <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', padding: '2px 6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      PDF Columns to Include
-                    </div>
-                    {[
-                      { key: 'date', label: 'Date' },
-                      { key: 'catPerson', label: reportType === 'expense' ? 'Category' : reportType === 'lending' ? 'Person' : 'Bank' },
-                      { key: 'whomType', label: reportType === 'expense' ? 'For Whom' : reportType === 'lending' ? 'Type' : 'Description' },
-                      { key: 'paymentBank', label: 'Payment Mode' },
-                      { key: 'contact', label: 'Contact (Mobile / Email)' },
-                      { key: 'remarks', label: 'Remarks / Details' },
-                      { key: 'amount', label: 'Amount' },
-                    ].map(({ key, label }) => (
-                      <label key={key} style={{
-                        display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 6px',
-                        borderRadius: '6px', cursor: 'pointer', fontSize: '11px', color: 'var(--text-primary)',
-                        userSelect: 'none'
-                      }}>
-                        <input
-                          type="checkbox"
-                          checked={pdfColumns[key]}
-                          onChange={() => setPdfColumns(c => ({ ...c, [key]: !c[key] }))}
-                          style={{ margin: 0, width: '13px', height: '13px', accentColor: 'var(--primary)' }}
                         />
                         <span>{label}</span>
                       </label>
                     ))}
                   </div>
-                </>
-              )}
+                  <div className="export-prefs-grid">
+                    {[
+                      { key: 'date', label: 'Date' },
+                      { key: 'catPerson', label: reportType === 'expense' ? 'Category' : reportType === 'lending' ? 'Person' : 'Bank' },
+                      { key: 'whomType', label: reportType === 'expense' ? 'For Whom' : reportType === 'lending' ? 'Type' : 'Description' },
+                      { key: 'paymentBank', label: 'Payment mode' },
+                      { key: 'contact', label: 'Contact' },
+                      { key: 'remarks', label: 'Remarks' },
+                      { key: 'amount', label: 'Amount' },
+                    ].map(({ key, label }) => (
+                      <label key={key} className="export-pref-check">
+                        <input
+                          type="checkbox"
+                          checked={pdfColumns[key]}
+                          onChange={() => setPdfColumns(c => ({ ...c, [key]: !c[key] }))}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              </div>
             </div>
-          </div>
-        </div>
-
-        {/* ── Type Switcher ── */}
-        <div className="report-type-switcher">
-          <button className={`report-type-btn ${reportType === 'expense' ? 'active' : ''}`} onClick={() => setReportType('expense')}>Expense</button>
-          <button className={`report-type-btn ${reportType === 'lending' ? 'active' : ''}`} onClick={() => setReportType('lending')}>Lend / Borrow</button>
-          <button className={`report-type-btn ${reportType === 'bank' ? 'active' : ''}`} onClick={() => setReportType('bank')}>Bank History</button>
-        </div>
-
-        <div className="report-range-controls">
-          <label className="report-period-field"><span>Period</span><select value={activeRange} onChange={event => applyQuickRange(event.target.value)}>
-            {[['allTime','All time'],['today','Today'],['yesterday','Yesterday'],['thisMonth','This month'],['lastMonth','Last month'],['thisYear','This year'],['custom','Custom dates']].map(([id,label]) => <option key={id} value={id}>{label}</option>)}
-          </select></label>
-          {activeRange === 'custom' && <div className="date-range-row"><input type="date" aria-label="Report start date" value={startDate} onChange={event => {setStartDate(event.target.value);setIsAllTime(false)}} /><span>to</span><input type="date" aria-label="Report end date" value={endDate} onChange={event => {setEndDate(event.target.value);setIsAllTime(false)}} /></div>}
-        </div>
-
-        {/* ── Filters ── */}
-        {reportType === 'expense' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-            <MultiSelect
-              label="Category"
-              options={catOptions}
-              selected={selectedCats}
-              onChange={setSelectedCats}
-              open={showCatDropdown}
-              setOpen={setShowCatDropdown}
-            />
-            <MultiSelect
-              label="For Whom"
-              options={whomOptions}
-              selected={selectedWhom}
-              onChange={setSelectedWhom}
-              open={showWhomDropdown}
-              setOpen={setShowWhomDropdown}
-            />
-          </div>
+          </div>,
+          document.body
         )}
-        {reportType === 'lending' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-            <MultiSelect
-              label="Type"
-              options={typeOptions}
-              selected={selectedTypes}
-              onChange={setSelectedTypes}
-              open={showTypeDropdown}
-              setOpen={setShowTypeDropdown}
-            />
-            <MultiSelect
-              label="Person"
-              options={personOptions}
-              selected={selectedPersons}
-              onChange={setSelectedPersons}
-              open={showPersonDropdown}
-              setOpen={setShowPersonDropdown}
-            />
-          </div>
-        )}
-        {reportType === 'bank' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-            <MultiSelect
-              label="Bank"
-              options={bankOptions}
-              selected={selectedBanks}
-              onChange={setSelectedBanks}
-              open={showBankDropdown}
-              setOpen={setShowBankDropdown}
-            />
-            <MultiSelect
-              label="Txn Type"
-              options={bankTypeOptions}
-              selected={selectedBankTypes}
-              onChange={setSelectedBankTypes}
-              open={showBankTypeDropdown}
-              setOpen={setShowBankTypeDropdown}
-            />
-          </div>
+
+        {/* Portal Combined Filters Drawer */}
+        {filtersOpen && createPortal(
+          <div className="export-sheet-overlay">
+            <div className="export-sheet-backdrop" onClick={() => setFiltersOpen(false)} />
+            <div ref={filtersDialogRef} tabIndex={-1} className="export-sheet report-filters-drawer" role="dialog" aria-modal="true" aria-labelledby="filters-drawer-title">
+              <div className="export-sheet-header report-drawer-header">
+                <button type="button" className="export-sheet-close" aria-label="Back to report from filters" onClick={() => setFiltersOpen(false)}>←</button>
+                <div>
+                  <h4 id="filters-drawer-title">Filters</h4>
+                </div>
+              </div>
+              <div className="export-sheet-body custom-scrollbar">
+                <div className="report-type-switcher" role="group" aria-label="Report type">
+                  {Object.entries(reportModules).map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={reportType === id}
+                      className={`report-type-btn${reportType === id ? ' active' : ''}`} onClick={() => setReportType(id)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="filter-drawer-section">
+                  <div className="export-section-label">Period</div>
+                  <div className="filter-period-grid" role="radiogroup" aria-label="Period">
+                    {[
+                      ['allTime', 'All time'],
+                      ['today', 'Today'],
+                      ['yesterday', 'Yesterday'],
+                      ['thisMonth', 'This month'],
+                      ['lastMonth', 'Last month'],
+                      ['thisYear', 'This year'],
+                      ['custom', 'Custom dates'],
+                    ].map(([id, label]) => (
+                      <button
+                        type="button"
+                        key={id}
+                        role="radio"
+                        aria-checked={activeRange === id}
+                        className={`filter-period-chip${activeRange === id ? ' is-active' : ''}`}
+                        onClick={() => applyQuickRange(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {activeRange === 'custom' && (
+                    <div className="date-range-row" style={{ marginTop: 10, marginBottom: 0 }}>
+                      <input type="date" aria-label="Report start date" value={startDate} onChange={(event) => { setStartDate(event.target.value); setIsAllTime(false) }} />
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>to</span>
+                      <input type="date" aria-label="Report end date" value={endDate} onChange={(event) => { setEndDate(event.target.value); setIsAllTime(false) }} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="filter-drawer-section">
+                  <div className="export-section-label">Refine by</div>
+                  {reportType === 'expense' && (
+                    <div className="filter-drawer-fields">
+                      <MultiSelect
+                        label="Category"
+                        options={catOptions}
+                        selected={selectedCats}
+                        onChange={setSelectedCats}
+                        open={showCatDropdown}
+                        setOpen={setShowCatDropdown}
+                      />
+                      <MultiSelect
+                        label="For Whom"
+                        options={whomOptions}
+                        selected={selectedWhom}
+                        onChange={setSelectedWhom}
+                        open={showWhomDropdown}
+                        setOpen={setShowWhomDropdown}
+                      />
+                    </div>
+                  )}
+                  {reportType === 'lending' && (
+                    <div className="filter-drawer-fields">
+                      <MultiSelect
+                        label="Type"
+                        options={typeOptions}
+                        selected={selectedTypes}
+                        onChange={setSelectedTypes}
+                        open={showTypeDropdown}
+                        setOpen={setShowTypeDropdown}
+                      />
+                      <MultiSelect
+                        label="Person"
+                        options={personOptions}
+                        selected={selectedPersons}
+                        onChange={setSelectedPersons}
+                        open={showPersonDropdown}
+                        setOpen={setShowPersonDropdown}
+                      />
+                    </div>
+                  )}
+                  {reportType === 'bank' && (
+                    <div className="filter-drawer-fields">
+                      <MultiSelect
+                        label="Bank"
+                        options={bankOptions}
+                        selected={selectedBanks}
+                        onChange={setSelectedBanks}
+                        open={showBankDropdown}
+                        setOpen={setShowBankDropdown}
+                      />
+                      <MultiSelect
+                        label="Txn Type"
+                        options={bankTypeOptions}
+                        selected={selectedBankTypes}
+                        onChange={setSelectedBankTypes}
+                        open={showBankTypeDropdown}
+                        setOpen={setShowBankTypeDropdown}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="filter-drawer-footer">
+                <button type="button" className="filter-drawer-clear" onClick={clearActiveModuleFilters} disabled={activeFilterCount === 0}>
+                  Clear all
+                </button>
+                <button type="button" className="filter-drawer-apply" onClick={() => setFiltersOpen(false)}>
+                  Show {activeModuleResultCount.toLocaleString('en-IN')} results
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
         )}
       </div>
 
@@ -1263,306 +1200,299 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         <div>
           <div className="report-summary">
             <div className="report-stat">
-              <div className="label">Total</div>
-              <div className="value" style={{ fontSize: String(expenseReport.total).length > 9 ? '11px' : String(expenseReport.total).length > 6 ? '12px' : '15px' }}>₹{expenseReport.total.toLocaleString('en-IN')}</div>
+              <div className="label">Total Spent</div>
+              <div className="value">₹{expenseReport.total.toLocaleString('en-IN')}</div>
             </div>
             <div className="report-stat">
               <div className="label">Transactions</div>
-              <div className="value">{expenseReport.items.length}</div>
+              <div className="value">{expenseReport.items.length.toLocaleString('en-IN')}</div>
             </div>
           </div>
 
-          {/* Expenses Breakdown Tabbed Bar */}
-          <div className="report-breakdown-toolbar" style={{
-            marginTop: 18,
-            marginBottom: 12,
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '8px 10px',
-            background: 'var(--bg-subtle, #f8fafc)',
-            borderRadius: 12,
-            border: '1px solid var(--border-color, #e2e8f0)'
-          }}>
-            {/* Tab Pill Buttons */}
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="report-breakdown-tab" aria-pressed={expenseBreakdownTab === 'category'} onClick={() => setExpenseBreakdownTab('category')}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: 20,
-                  border: 'none',
-                  background: expenseBreakdownTab === 'category' ? 'linear-gradient(135deg, #6366f1, #4f46e5)' : 'transparent',
-                  color: expenseBreakdownTab === 'category' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  fontSize: 11.5,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: expenseBreakdownTab === 'category' ? '0 2px 8px rgba(99,102,241,0.3)' : 'none',
-                  transition: 'all 0.2s',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                Category ({Object.keys(expenseReport.byCat).length})
-              </button>
-              <button
-                type="button"
-                className="report-breakdown-tab" aria-pressed={expenseBreakdownTab === 'person'} onClick={() => setExpenseBreakdownTab('person')}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: 20,
-                  border: 'none',
-                  background: expenseBreakdownTab === 'person' ? 'linear-gradient(135deg, #6366f1, #4f46e5)' : 'transparent',
-                  color: expenseBreakdownTab === 'person' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  fontSize: 11.5,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: expenseBreakdownTab === 'person' ? '0 2px 8px rgba(99,102,241,0.3)' : 'none',
-                  transition: 'all 0.2s',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                Person ({Object.keys(expenseReport.byWhom).length})
-              </button>
-            </div>
-
+          <div className="report-breakdown-toolbar">
             {/* Search Filter Input */}
-            <div style={{ position: 'relative', minWidth: 180, flex: '0 1 220px' }}>
-              <i className="fas fa-search" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--text-muted, #94a3b8)', pointerEvents: 'none' }} />
+            <div className="report-search-wrap">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
               <input
                 type="text"
-                placeholder={expenseBreakdownTab === 'category' ? "Search category..." : "Search person..."}
+                placeholder={expenseBreakdownTab === 'category' ? 'Search category…' : 'Search person…'}
+                aria-label={expenseBreakdownTab === 'category' ? 'Search categories' : 'Search people'}
                 value={expenseSearchTerm}
                 onChange={(e) => setExpenseSearchTerm(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '6px 26px 6px 28px',
-                  fontSize: 11,
-                  border: '1px solid var(--border-color, #cbd5e1)',
-                  borderRadius: 16,
-                  background: 'var(--bg-card, #ffffff)',
-                  color: 'var(--text-primary, #0f172a)',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                }}
               />
               {expenseSearchTerm && (
                 <button
+                  type="button"
+                  aria-label="Clear breakdown search"
                   onClick={() => setExpenseSearchTerm('')}
-                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted, #94a3b8)', cursor: 'pointer', fontSize: 11, padding: 0, lineHeight: 1 }}
-                >✕</button>
+                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1 }}
+                >×</button>
               )}
             </div>
+            <label className="report-breakdown-group">
+              <input type="checkbox" checked={expenseBreakdownTab === 'person'} onChange={event => {
+                setExpenseBreakdownTab(event.target.checked ? 'person' : 'category')
+                setExpenseSearchTerm('')
+              }} />
+              Group by person
+            </label>
           </div>
 
           {/* Tab Content 1: By Category */}
-          {expenseBreakdownTab === 'category' && (
-            <div>
-              {Object.entries(expenseReport.byCat)
-                .sort((a, b) => b[1] - a[1])
-                .filter(([cat]) => !expenseSearchTerm || cat.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
-                .map(([cat, total]) => (
-                  <div key={cat} className="breakdown-group">
-                    <div className="breakdown-header" onClick={() => toggleGroup('cat-' + cat)}>
-                      <span className="group-name">{cat}</span>
-                      <span className="group-total">₹{total.toLocaleString('en-IN')}</span>
-                    </div>
-                    {expandedGroups['cat-' + cat] && (
-                      <div style={{ padding: '8px 12px' }}>
-                        {expenseReport.items.filter((e) => (e.category || 'Uncategorized') === cat).map((e, i) => (
-                          <div 
-                            key={i} 
-                            onClick={() => onSelectTxn?.(e)}
-                            className="report-txn-row"
-                            style={{ 
-                              display: 'flex', 
-                              justifyContent: 'space-between', 
-                              padding: '6px 8px', 
-                              fontSize: 12, 
-                              borderBottom: '1px solid var(--border-color)',
-                              borderRadius: 'var(--radius-sm)',
-                              cursor: 'pointer',
-                              transition: 'background 0.2s'
-                            }}
-                          >
-                            <span>{formatDate(e.date)} — {e.details}</span>
-                            <span style={{ fontWeight: 700 }}>₹{e.amount.toLocaleString('en-IN')}</span>
-                          </div>
-                        ))}
+          {expenseBreakdownTab === 'category' && (() => {
+            const entries = Object.entries(expenseReport.byCat)
+              .sort((a, b) => b[1] - a[1])
+              .filter(([cat]) => !expenseSearchTerm || cat.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
+            const maxVal = Math.max(1, ...entries.map(([, v]) => v))
+            return (
+              <div className="breakdown-list">
+                {entries.map(([cat, total]) => {
+                  const pct = expenseReport.total > 0 ? (total / expenseReport.total) * 100 : 0
+                  const barPct = Math.max(2, (total / maxVal) * 100)
+                  const isOpen = !!expandedGroups['cat-' + cat]
+                  return (
+                    <div key={cat} className="breakdown-group">
+                      <div className="breakdown-header" onClick={() => toggleGroup('cat-' + cat)} role="button" tabIndex={0} aria-expanded={isOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup('cat-' + cat) } }}>
+                        <div className="breakdown-top-row">
+                          <span className="group-name">{cat}</span>
+                          <span className="breakdown-right">
+                            <span className="breakdown-share">{pct < 0.1 && pct > 0 ? '<0.1' : pct.toFixed(1)}%</span>
+                            <span className="group-total">₹{total.toLocaleString('en-IN')}</span>
+                            <span className={`breakdown-chevron${isOpen ? ' is-open' : ''}`} aria-hidden="true">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+                            </span>
+                          </span>
+                        </div>
+                        <div className="breakdown-bar-track" aria-hidden="true">
+                          <div className="breakdown-bar-fill" style={{ width: `${barPct}%` }} />
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
-            </div>
-          )}
+                      {isOpen && (
+                        <div style={{ padding: '4px 12px 10px', background: 'var(--bg-subtle)' }}>
+                          {expenseReport.items.filter((e) => (e.category || 'Uncategorized') === cat).map((e, i) => (
+                            <div
+                              key={i}
+                              onClick={() => onSelectTxn?.(e)}
+                              className="report-txn-row"
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                padding: '7px 6px',
+                                fontSize: 12,
+                                borderBottom: '1px solid var(--border-color)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <span style={{ color: 'var(--text-secondary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatDate(e.date)} · {e.details || 'Expense'}</span>
+                              <span style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>₹{e.amount.toLocaleString('en-IN')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching categories.</div>}
+              </div>
+            )
+          })()}
 
           {/* Tab Content 2: By Person */}
-          {expenseBreakdownTab === 'person' && (
-            <div>
-              {Object.entries(expenseReport.byWhom)
-                .sort((a, b) => b[1] - a[1])
-                .filter(([whom]) => !expenseSearchTerm || whom.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
-                .map(([whom, total]) => (
-                  <div key={whom} className="breakdown-group">
-                    <div className="breakdown-header" onClick={() => toggleGroup('whom-' + whom)}>
-                      <span className="group-name">{whom}</span>
-                      <span className="group-total">₹{total.toLocaleString('en-IN')}</span>
-                    </div>
-                    {expandedGroups['whom-' + whom] && (
-                      <div style={{ padding: '8px 12px' }}>
-                        {expenseReport.items.filter((e) => (e.forWhom || 'Self') === whom).map((e, i) => (
-                          <div 
-                            key={i} 
-                            onClick={() => onSelectTxn?.(e)}
-                            className="report-txn-row"
-                            style={{ 
-                              display: 'flex', 
-                              justifyContent: 'space-between', 
-                              padding: '6px 8px', 
-                              fontSize: 12, 
-                              borderBottom: '1px solid var(--border-color)',
-                              borderRadius: 'var(--radius-sm)',
-                              cursor: 'pointer',
-                              transition: 'background 0.2s'
-                            }}
-                          >
-                            <span>{formatDate(e.date)} — {e.category} — {e.details}</span>
-                            <span style={{ fontWeight: 700 }}>₹{e.amount.toLocaleString('en-IN')}</span>
-                          </div>
-                        ))}
+          {expenseBreakdownTab === 'person' && (() => {
+            const entries = Object.entries(expenseReport.byWhom)
+              .sort((a, b) => b[1] - a[1])
+              .filter(([whom]) => !expenseSearchTerm || whom.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
+            const maxVal = Math.max(1, ...entries.map(([, v]) => v))
+            return (
+              <div className="breakdown-list">
+                {entries.map(([whom, total]) => {
+                  const pct = expenseReport.total > 0 ? (total / expenseReport.total) * 100 : 0
+                  const barPct = Math.max(2, (total / maxVal) * 100)
+                  const isOpen = !!expandedGroups['whom-' + whom]
+                  return (
+                    <div key={whom} className="breakdown-group">
+                      <div className="breakdown-header" onClick={() => toggleGroup('whom-' + whom)} role="button" tabIndex={0} aria-expanded={isOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup('whom-' + whom) } }}>
+                        <div className="breakdown-top-row">
+                          <span className="group-name">{whom}</span>
+                          <span className="breakdown-right">
+                            <span className="breakdown-share">{pct < 0.1 && pct > 0 ? '<0.1' : pct.toFixed(1)}%</span>
+                            <span className="group-total">₹{total.toLocaleString('en-IN')}</span>
+                            <span className={`breakdown-chevron${isOpen ? ' is-open' : ''}`} aria-hidden="true">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+                            </span>
+                          </span>
+                        </div>
+                        <div className="breakdown-bar-track" aria-hidden="true">
+                          <div className="breakdown-bar-fill" style={{ width: `${barPct}%` }} />
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
-            </div>
-          )}
+                      {isOpen && (
+                        <div style={{ padding: '4px 12px 10px', background: 'var(--bg-subtle)' }}>
+                          {expenseReport.items.filter((e) => (e.forWhom || 'Self') === whom).map((e, i) => (
+                            <div
+                              key={i}
+                              onClick={() => onSelectTxn?.(e)}
+                              className="report-txn-row"
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                padding: '7px 6px',
+                                fontSize: 12,
+                                borderBottom: '1px solid var(--border-color)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <span style={{ color: 'var(--text-secondary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatDate(e.date)} · {e.category} · {e.details}</span>
+                              <span style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>₹{e.amount.toLocaleString('en-IN')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching people.</div>}
+              </div>
+            )
+          })()}
         </div>
       ) : reportType === 'lending' ? (
         <div>
           <div className="report-summary">
             <div className="report-stat">
               <div className="label">Receivable</div>
-              <div className="value" style={{ color: 'var(--emerald-600)', fontSize: String(lendingReport.receivable).length > 9 ? '11px' : String(lendingReport.receivable).length > 6 ? '12px' : '15px' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
+              <div className="value" style={{ color: 'var(--fin-positive)' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
             </div>
             <div className="report-stat">
               <div className="label">Payable</div>
-              <div className="value" style={{ color: 'var(--red-500)', fontSize: String(lendingReport.payable).length > 9 ? '11px' : String(lendingReport.payable).length > 6 ? '12px' : '15px' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
+              <div className="value" style={{ color: 'var(--fin-negative)' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
             </div>
           </div>
 
           {/* Search & Title */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
             <div className="section-title" style={{ margin: 0 }}>By Person</div>
-            <div style={{ position: 'relative', flex: '0 1 200px' }}>
-              <i className="fas fa-search" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--text-muted)', pointerEvents: 'none' }} />
+            <div className="report-search-wrap" style={{ maxWidth: 200 }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
               <input
                 type="text"
                 placeholder="Search person…"
+                aria-label="Search lending person"
                 value={personSearch}
                 onChange={(e) => setPersonSearch(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '6px 8px 6px 26px',
-                  fontSize: 11,
-                  border: '1px solid var(--border-color)',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-card)',
-                  color: 'var(--text-primary)',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                }}
               />
               {personSearch && (
                 <button
+                  type="button"
+                  aria-label="Clear person search"
                   onClick={() => setPersonSearch('')}
-                  style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 11, padding: 0, lineHeight: 1 }}
-                >✕</button>
+                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1 }}
+                >×</button>
               )}
             </div>
           </div>
 
-          {Object.entries(lendingReport.byPerson)
-            .sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net))
-            .filter(([person]) => !personSearch || person.toLowerCase().includes(personSearch.toLowerCase()))
-            .map(([person, data]) => {
-            const pKey = person.trim().toLowerCase()
-            const contactInfo = personContactMap[pKey] || {}
-            const hasPhone = !!(contactInfo.mobileNo)
-            const hasEmail = !!(contactInfo.email)
-
+          {(() => {
+            const entries = Object.entries(lendingReport.byPerson)
+              .sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net))
+              .filter(([person]) => !personSearch || person.toLowerCase().includes(personSearch.toLowerCase()))
+            const maxAbs = Math.max(1, ...entries.map(([, d]) => Math.abs(d.net)))
             return (
-              <div key={person} className="breakdown-group">
-                <div className="breakdown-header" onClick={() => toggleGroup('p-' + person)}>
-                  <span className="group-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{person}</span>
-                    {hasPhone && (
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'whatsapp', contact: contactInfo.mobileNo, person, personData: data }) }}
-                        title={`WhatsApp ${person} (${contactInfo.mobileNo})`}
-                        style={{ border: 'none', background: 'rgba(37,211,102,0.12)', color: '#25D366', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, flexShrink: 0 }}
-                      >
-                        <i className="fab fa-whatsapp" />
-                      </button>
-                    )}
-                    {hasEmail && (
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'email', contact: contactInfo.email, person, personData: data }) }}
-                        title={`Email ${person} (${contactInfo.email})`}
-                        style={{ border: 'none', background: 'rgba(59,130,246,0.1)', color: '#3b82f6', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, flexShrink: 0 }}
-                      >
-                        <i className="fas fa-envelope" />
-                      </button>
-                    )}
-                  </span>
-                  <span className="group-total" style={{ color: data.net >= 0 ? 'var(--emerald-600)' : 'var(--red-500)', flexShrink: 0 }}>
-                    {data.net >= 0 ? '+' : ''}₹{data.net.toLocaleString('en-IN')}
-                  </span>
-                </div>
-                {expandedGroups['p-' + person] && (
-                  <div style={{ padding: '8px 12px' }}>
-                    {data.items.map((l, i) => {
-                      const norm = normalizeLendingType(l.type)
-                      let displayType = l.type
-                      if (norm === 'LEND') displayType = 'Loan Given'
-                      if (norm === 'BORROW') displayType = 'Borrowed'
-                      if (norm === 'THEY_RETURN') displayType = 'Received Return'
-                      if (norm === 'I_RETURN') displayType = 'I Returned'
-                      if (norm === 'FORGIVE') displayType = 'Forgiven'
-                      
-                      return (
-                        <div 
-                          key={i} 
-                          onClick={() => onSelectTxn?.(l)}
-                          className="report-txn-row"
-                          style={{ 
-                            display: 'flex', 
-                            justifyContent: 'space-between', 
-                            padding: '6px 8px', 
-                            fontSize: 12, 
-                            borderBottom: '1px solid var(--border-color)',
-                            borderRadius: 'var(--radius-sm)',
-                            cursor: 'pointer',
-                            transition: 'background 0.2s'
-                          }}
-                        >
-                          <span>{formatDate(l.date)} — {displayType} {l.remarks ? `(${l.remarks})` : ''}</span>
-                          <span style={{ fontWeight: 700 }}>₹{l.amount.toLocaleString('en-IN')}</span>
+              <div className="breakdown-list">
+                {entries.map(([person, data]) => {
+                  const pKey = person.trim().toLowerCase()
+                  const contactInfo = personContactMap[pKey] || {}
+                  const hasPhone = !!(contactInfo.mobileNo)
+                  const hasEmail = !!(contactInfo.email)
+                  const barPct = Math.max(2, (Math.abs(data.net) / maxAbs) * 100)
+                  const isOpen = !!expandedGroups['p-' + person]
+                  return (
+                    <div key={person} className="breakdown-group">
+                      <div className="breakdown-header" onClick={() => toggleGroup('p-' + person)} role="button" tabIndex={0} aria-expanded={isOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup('p-' + person) } }}>
+                        <div className="breakdown-top-row">
+                          <span className="group-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{person}</span>
+                            {hasPhone && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'whatsapp', contact: contactInfo.mobileNo, person, personData: data }) }}
+                                title={`WhatsApp ${person} (${contactInfo.mobileNo})`}
+                                style={{ border: 'none', background: 'var(--fin-positive-bg)', color: 'var(--fin-positive)', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, flexShrink: 0 }}
+                              >
+                                <i className="fab fa-whatsapp" />
+                              </button>
+                            )}
+                            {hasEmail && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'email', contact: contactInfo.email, person, personData: data }) }}
+                                title={`Email ${person} (${contactInfo.email})`}
+                                style={{ border: 'none', background: 'var(--bg-elevated)', color: 'var(--text-secondary)', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, flexShrink: 0 }}
+                              >
+                                <i className="fas fa-envelope" />
+                              </button>
+                            )}
+                          </span>
+                          <span className="breakdown-right">
+                            <span className="group-total" style={{ color: data.net >= 0 ? 'var(--fin-positive)' : 'var(--fin-negative)' }}>
+                              {data.net >= 0 ? '+' : ''}₹{data.net.toLocaleString('en-IN')}
+                            </span>
+                            <span className={`breakdown-chevron${isOpen ? ' is-open' : ''}`} aria-hidden="true">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+                            </span>
+                          </span>
                         </div>
-                      )
-                    })}
-                  </div>
-                )}
+                        <div className="breakdown-bar-track" aria-hidden="true">
+                          <div className={`breakdown-bar-fill ${data.net >= 0 ? 'is-positive' : 'is-negative'}`} style={{ width: `${barPct}%` }} />
+                        </div>
+                      </div>
+                      {isOpen && (
+                        <div style={{ padding: '4px 12px 10px', background: 'var(--bg-subtle)' }}>
+                          {data.items.map((l, i) => {
+                            const norm = normalizeLendingType(l.type)
+                            let displayType = l.type
+                            if (norm === 'LEND') displayType = 'Loan Given'
+                            if (norm === 'BORROW') displayType = 'Borrowed'
+                            if (norm === 'THEY_RETURN') displayType = 'Received Return'
+                            if (norm === 'I_RETURN') displayType = 'I Returned'
+                            if (norm === 'FORGIVE') displayType = 'Forgiven'
+                            return (
+                              <div
+                                key={i}
+                                onClick={() => onSelectTxn?.(l)}
+                                className="report-txn-row"
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  gap: 10,
+                                  padding: '7px 6px',
+                                  fontSize: 12,
+                                  borderBottom: '1px solid var(--border-color)',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <span style={{ color: 'var(--text-secondary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formatDate(l.date)} · {displayType} {l.remarks ? `(${l.remarks})` : ''}</span>
+                                <span style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>₹{l.amount.toLocaleString('en-IN')}</span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching people.</div>}
               </div>
             )
-          })}
+          })()}
         </div>
       ) : (
         <div style={{ marginTop: 14, width: '100%', boxSizing: 'border-box' }}>
@@ -1570,15 +1500,15 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           <div className="report-summary">
             <div className="report-stat">
               <div className="label">Total Debits</div>
-              <div className="value negative" style={{ color: 'var(--red-500)', fontSize: String(bankStats.debit).length > 9 ? '11px' : String(bankStats.debit).length > 6 ? '12px' : '15px' }}>₹{bankStats.debit.toLocaleString('en-IN')}</div>
+              <div className="value negative" style={{ color: 'var(--fin-negative)' }}>₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
             </div>
             <div className="report-stat">
               <div className="label">Total Credits</div>
-              <div className="value positive" style={{ color: 'var(--emerald-600)', fontSize: String(bankStats.credit).length > 9 ? '11px' : String(bankStats.credit).length > 6 ? '12px' : '15px' }}>₹{bankStats.credit.toLocaleString('en-IN')}</div>
+              <div className="value positive" style={{ color: 'var(--fin-positive)' }}>₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
             </div>
             <div className="report-stat">
               <div className="label">Transactions</div>
-              <div className="value">{bankStats.count}</div>
+              <div className="value">{bankStats.count.toLocaleString('en-IN')}</div>
             </div>
           </div>
 
@@ -1591,8 +1521,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           ) : (
             <div className="ledger-card" style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
               <div className="ledger-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
-                  Bank Records ({filteredBankTxns.length})
+                <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
+                  Bank Records ({filteredBankTxns.length.toLocaleString('en-IN')})
                 </span>
               </div>
               <div className="custom-scrollbar" style={{ overflowX: 'auto', width: '100%', WebkitOverflowScrolling: 'touch' }}>
@@ -1617,14 +1547,14 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                         <td style={{ padding: '8px 6px', color: 'var(--text-secondary)', fontSize: 11, minWidth: 160, wordBreak: 'break-word' }} title={b.description}>
                           {b.description}
                         </td>
-                        <td style={{ padding: '8px 6px', textAlign: 'right', color: 'var(--red-500)', fontWeight: b.debit ? 700 : 400, whiteSpace: 'nowrap', fontSize: 11 }}>
-                          {b.debit ? `-₹${parseFloat(b.debit).toLocaleString('en-IN')}` : '-'}
+                        <td style={{ padding: '8px 6px', textAlign: 'right', color: 'var(--fin-negative)', fontWeight: b.debit ? 650 : 400, whiteSpace: 'nowrap', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                          {b.debit ? `-₹${parseFloat(b.debit).toLocaleString('en-IN')}` : '—'}
                         </td>
-                        <td style={{ padding: '8px 6px', textAlign: 'right', color: 'var(--emerald-600)', fontWeight: b.credit ? 700 : 400, whiteSpace: 'nowrap', fontSize: 11 }}>
-                          {b.credit ? `+₹${parseFloat(b.credit).toLocaleString('en-IN')}` : '-'}
+                        <td style={{ padding: '8px 6px', textAlign: 'right', color: 'var(--fin-positive)', fontWeight: b.credit ? 650 : 400, whiteSpace: 'nowrap', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                          {b.credit ? `+₹${parseFloat(b.credit).toLocaleString('en-IN')}` : '—'}
                         </td>
-                        <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', fontSize: 11 }}>
-                          {b.balance ? `₹${parseFloat(b.balance).toLocaleString('en-IN')}` : '-'}
+                        <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 650, color: 'var(--text-primary)', whiteSpace: 'nowrap', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                          {b.balance ? `₹${parseFloat(b.balance).toLocaleString('en-IN')}` : '—'}
                         </td>
                       </tr>
                     ))}
@@ -1644,14 +1574,14 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                       borderRadius: 10,
                       border: '1px solid var(--border-color, #cbd5e1)',
                       background: 'var(--bg-subtle, #f8fafc)',
-                      color: '#6366f1',
+                      color: 'var(--accent-600)',
                       fontSize: 11.5,
                       fontWeight: 700,
                       cursor: 'pointer',
                       textAlign: 'center',
                     }}
                   >
-                    ▼ Load More (+50) — Showing {Math.min(bankVisibleCount, filteredBankTxns.length)} of {filteredBankTxns.length}
+                    ▼ Load More (+50) — Showing {Math.min(bankVisibleCount, filteredBankTxns.length).toLocaleString('en-IN')} of {filteredBankTxns.length.toLocaleString('en-IN')}
                   </button>
                   <button
                     type="button"
@@ -1667,7 +1597,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                       cursor: 'pointer',
                     }}
                   >
-                    Show All ({filteredBankTxns.length})
+                    Show All ({filteredBankTxns.length.toLocaleString('en-IN')})
                   </button>
                 </div>
               )}
@@ -1875,18 +1805,6 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         personData={shareModal.personData}
         normalizeFn={normalizeLendingType}
       />
-      {/* Person & Entity Merge Modal */}
-      {showMergeModal && (
-        <PersonMergeModal
-          allExpenses={allExpenses}
-          allLending={allLending}
-          uid={uid}
-          onClose={() => setShowMergeModal(false)}
-          onMergeComplete={() => {
-            onMergeComplete?.()
-          }}
-        />
-      )}
     </div>
   )
 }
@@ -1905,7 +1823,10 @@ function MultiSelect({ label, options, selected, onChange, open, setOpen }) {
   return <div className="multi-select" ref={containerRef}>
     <div className="multi-select-label">{label}</div>
     <button type="button" className="multi-select-trigger" aria-label={`${label} filter`} aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen(!open)}>
-      <span className={selected.length ? undefined : 'filter-placeholder'}>{selected.length ? selected.length === 1 ? selected[0] : `${selected.length} selected` : `All ${plural}`}</span><span aria-hidden="true">⌄</span>
+      <span className={selected.length ? undefined : 'filter-placeholder'}>{selected.length ? selected.length === 1 ? selected[0] : `${selected.length} selected` : `All ${plural}`}</span>
+      <span className="report-select-chevron" style={{ position: 'static', flexShrink: 0 }} aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+      </span>
     </button>
     <FloatingPanel open={open} anchorRef={containerRef} onDismiss={() => setOpen(false)} className="combobox-panel report-filter-panel">
       <div className="combobox-toolbar"><span>{label}</span><div><button type="button" aria-pressed={multiMode} onClick={() => setMultiMode(!multiMode)}>{multiMode ? 'Single select' : 'Select multiple'}</button><button type="button" onClick={() => setOpen(false)}>Done</button></div></div>

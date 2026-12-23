@@ -7,38 +7,23 @@ import { loadSnapshot } from '../api/localCache'
 
 export default function TransactionList({ items = [], title, onSelect }) {
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '', item: null })
-  const [searchTerm, setSearchTerm] = useState('')
 
   const cachedBankRecords = useMemo(() => loadSnapshot('bank') || [], [items])
 
-  // Filter items based on search term
-  const filteredItems = useMemo(() => {
-    if (!searchTerm.trim()) return items
-    const terms = searchTerm.toLowerCase().split(/\s+/).filter(Boolean)
-    return items.filter((item) => {
-      const searchStr = [
-        item.category, item.details, item.remarks, item.person,
-        item.forWhom, item.type, item.label, item.paymentMode,
-        item.date, String(item.amount || ''),
-      ].filter(Boolean).join(' ').toLowerCase()
-      return terms.every((t) => searchStr.includes(t))
-    })
-  }, [items, searchTerm])
-
   // Pre-calculate verified bank proof matches (>85% confidence) for all rendered items
   const bankMatchesMap = useMemo(() => {
-    if (!cachedBankRecords || cachedBankRecords.length === 0 || !filteredItems || filteredItems.length === 0) {
+    if (!cachedBankRecords || cachedBankRecords.length === 0 || items.length === 0) {
       return {}
     }
     const map = {}
-    filteredItems.forEach((item) => {
+    items.forEach((item) => {
       const matches = findMatchingBankProof(item, cachedBankRecords)
       if (matches.length > 0 && matches[0].confidence > 85) {
         map[item.id || `${item.date}_${item.amount}_${item.category || item.person || ''}`] = matches[0]
       }
     })
     return map
-  }, [filteredItems, cachedBankRecords])
+  }, [items, cachedBankRecords])
 
   function formatDate(iso) {
     try {
@@ -84,65 +69,15 @@ export default function TransactionList({ items = [], title, onSelect }) {
 
   if (!items.length) {
     return (
-      <div style={{ margin: '16px 0', textAlign: 'center', padding: '32px 16px', background: 'var(--slate-50)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-        <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'var(--bg-card)', boxShadow: 'var(--shadow-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 10px', color: 'var(--accent-400)' }}>
-          <i className="fas fa-receipt" style={{ fontSize: 20 }}></i>
-        </div>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>No recent activity yet</div>
-        <div style={{ fontSize: 11, marginTop: 4 }}>Saved transactions will appear here automatically.</div>
-      </div>
+      <div className="recent-empty">No recent activity</div>
     )
   }
 
   return (
-    <div>
-      {/* Section Title + Inline Search Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
-        <div className="section-title" style={{ margin: 0, whiteSpace: 'nowrap', flexShrink: 0 }}>{title || 'Recent Activity'}</div>
-        <div style={{ position: 'relative', flex: '1 1 auto', maxWidth: 240, marginLeft: 'auto' }}>
-          <i
-            className="fas fa-search"
-            style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--text-muted)', pointerEvents: 'none' }}
-          />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search..."
-            style={{
-              paddingLeft: 28,
-              paddingRight: searchTerm ? 26 : 10,
-              paddingTop: 5,
-              paddingBottom: 5,
-              fontSize: 11,
-              fontWeight: 500,
-              border: '1px solid var(--border-color)',
-              borderRadius: 20,
-              background: 'var(--bg-subtle)',
-              color: 'var(--text-primary)',
-              outline: 'none',
-              width: '100%',
-              transition: 'all 0.2s ease',
-            }}
-          />
-          {searchTerm && (
-            <button
-              onClick={() => setSearchTerm('')}
-              style={{ position: 'absolute', right: 7, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 0, fontSize: 10, lineHeight: 1 }}
-            >✕</button>
-          )}
-        </div>
-      </div>
-
-      {/* No search results */}
-      {filteredItems.length === 0 && searchTerm && (
-        <div style={{ textAlign: 'center', padding: '20px 16px', color: 'var(--text-muted)', fontSize: 12, fontWeight: 500 }}>
-          No results for "<strong>{searchTerm}</strong>"
-        </div>
-      )}
-
+    <div className="recent-txn-section">
+      <h2 className="section-title">{title || 'Recent Activity'}</h2>
       <ul className="txn-list">
-        {filteredItems.map((item, i) => {
+        {items.map((item, i) => {
           const icon = getIcon(item)
           const isLending = item.isLend || item.sheet === 'lending'
           const titleText = isLending ? (item.person || item.label || '') : (item.category || item.details || '')
@@ -163,9 +98,6 @@ export default function TransactionList({ items = [], title, onSelect }) {
 
               <div className="txn-info">
                 <div className="txn-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--text-muted)', background: 'var(--bg-subtle)', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
-                    Sl. {i + 1}
-                  </span>
                   <span className="txn-title-text">{titleText}</span>
                   {bankMatch && (
                     <span
@@ -174,13 +106,14 @@ export default function TransactionList({ items = [], title, onSelect }) {
                         fontSize: 9,
                         padding: '1px 5px',
                         borderRadius: 4,
-                        background: 'rgba(99,102,241,0.12)',
-                        color: '#6366f1',
-                        fontWeight: 800,
-                        border: '1px solid rgba(99,102,241,0.2)',
+                        background: 'var(--accent-50)',
+                        color: 'var(--accent-700)',
+                        fontWeight: 650,
+                        border: '1px solid var(--accent-200)',
+                        flexShrink: 0,
                       }}
                     >
-                      🏦 Bank Proof
+                      Verified
                     </span>
                   )}
                 </div>

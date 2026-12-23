@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
+import { useEffect, useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { onAuthChange, signOut } from './api/auth'
 import { auth } from './firebase'
 import {
@@ -60,7 +60,6 @@ export default function App() {
   const savedLastTab = localStorage.getItem('wv_last_active_tab')
   const startScreen = localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense'
   const [activeTab, setActiveTabState] = useState(savedLastTab || startScreen)
-  const [tabTransition, setTabTransition] = useState(false)
 
   function setActiveTab(tab) {
     setActiveTabState(tab)
@@ -148,7 +147,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [csvImportModalType, setCsvImportModalType] = useState(null) // 'expense' | 'lending' | null
   const [showBankSearch, setShowBankSearch] = useState(false)
-  const [showBankMergeModal, setShowBankMergeModal] = useState(false)
+  const [showMergeModal, setShowMergeModal] = useState(false)
   const [showMigration, setShowMigration] = useState(false)
   const [migrationUrl, setMigrationUrl] = useState('')
   const [legalModalTab, setLegalModalTab] = useState(null)
@@ -158,7 +157,7 @@ export default function App() {
   function closeLegalModal() {
     setLegalModalTab(null)
     if (window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     }
   }
 
@@ -174,7 +173,7 @@ export default function App() {
       if (['privacy', 'terms', 'refund', 'contact'].includes(legalTarget)) {
         setLegalModalTab(legalTarget)
         if (hash) {
-          window.history.replaceState(null, '', window.location.pathname + window.location.search)
+          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
         }
       }
 
@@ -190,7 +189,7 @@ export default function App() {
           setShowSettings(true)
         }
         // Clean query parameter after triggering action cleanly
-        window.history.replaceState(null, '', window.location.pathname)
+        window.history.replaceState(window.history.state, '', window.location.pathname)
       }
     }
     handleHashOrQuery()
@@ -290,79 +289,19 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme)
   }, [])
 
-  const isSubscriptionBlocking = !subscriptionState.active && !subscriptionState.isAdmin
-
-  const activeModalName = useMemo(() => {
-    if (selectedTxn) return 'selectedTxn'
-    if (showSettings) return 'showSettings'
-    if (csvImportModalType) return 'csvImportModalType'
-    if (showBankSearch) return 'showBankSearch'
-    if (showBankMergeModal) return 'showBankMergeModal'
-    if (showMigration) return 'showMigration'
-    if (legalModalTab) return 'legalModalTab'
-    if (showRatingModal) return 'showRatingModal'
-    if (showAboutModal) return 'showAboutModal'
-    if (showSubscriptionModal) return 'showSubscriptionModal'
-    if (showAdminPanel) return 'showAdminPanel'
-    return null
-  }, [
-    selectedTxn, showSettings, csvImportModalType, showBankSearch,
-    showBankMergeModal, showMigration, legalModalTab, showRatingModal,
-    showAboutModal, showSubscriptionModal, showAdminPanel
-  ])
-
-  const closeAllModals = useCallback(() => {
-    setSelectedTxn(null)
-    setShowSettings(false)
-    setCsvImportModalType(null)
-    setShowBankSearch(false)
-    setShowBankMergeModal(false)
-    setShowMigration(false)
-    setLegalModalTab(null)
-    setShowRatingModal(false)
-    setShowAboutModal(false)
-    setShowSubscriptionModal(false)
-    setShowAdminPanel(false)
-  }, [])
-
-  const lastModalRef = useRef(null)
-  const isProgrammaticBackRef = useRef(false)
-
-  // Push synthetic history state when any modal opens so phone back button closes modal instead of exiting app
   useEffect(() => {
-    if (activeModalName && !lastModalRef.current) {
-      window.history.pushState({ wvModalOpen: true, modalName: activeModalName }, '')
-      lastModalRef.current = activeModalName
-    } else if (!activeModalName && lastModalRef.current) {
-      if (window.history.state?.wvModalOpen) {
-        isProgrammaticBackRef.current = true
-        window.history.back()
-      }
-      lastModalRef.current = null
-    } else if (activeModalName) {
-      lastModalRef.current = activeModalName
+    if (!authState.loggedIn) return
+
+    if (!window.history.state?.walletVibeTab) {
+      window.history.replaceState({ ...window.history.state, walletVibeTab: activeTab }, '')
     }
-  }, [activeModalName])
-
-  // Mobile / Android Phone Back Button Handler — works for ALL modals & tabs across app
-  useEffect(() => {
-    function handlePopState(e) {
-      if (isProgrammaticBackRef.current) {
-        isProgrammaticBackRef.current = false
-        return
-      }
-
-      if (activeModalName || lastModalRef.current) {
-        closeAllModals()
-        lastModalRef.current = null
-      } else if (activeTab !== 'expense') {
-        setActiveTab('expense')
-      }
+    function restoreTab(event) {
+      const tab = event.state?.walletVibeTab
+      if (['expense', 'lending', 'bank', 'reports'].includes(tab)) setActiveTab(tab)
     }
-
-    window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
-  }, [activeModalName, activeTab, closeAllModals])
+    window.addEventListener('popstate', restoreTab)
+    return () => window.removeEventListener('popstate', restoreTab)
+  }, [authState.loggedIn, activeTab])
 
   // Load data & subscription when logged in, and subscribe to real-time appConfig & subscription changes
   useEffect(() => {
@@ -500,17 +439,10 @@ export default function App() {
     setTimeout(() => setToast(''), 3000)
   }
 
-  // Animated tab switch with mobile back button history support
   function switchTab(tab) {
     if (tab === activeTab) return
-    if (activeTab === 'expense' && tab !== 'expense') {
-      window.history.pushState({ wvTabOpen: true, tab }, '')
-    }
-    setTabTransition(true)
-    setTimeout(() => {
-      setActiveTab(tab)
-      setTabTransition(false)
-    }, 150)
+    window.history.pushState({ ...window.history.state, walletVibeTab: tab }, '')
+    setActiveTab(tab)
   }
 
   // Instant 0ms Optimistic Expense Save
@@ -751,7 +683,7 @@ export default function App() {
     localStorage.removeItem('wv_pending_queue')
   }
 
-  // ─── Direct Clean Logo + Spinning Circle Loader (auth initializing) ───────
+  // The launch background stays visible until authentication resolves.
   if (!authReady) {
     return null
   }
@@ -760,6 +692,8 @@ export default function App() {
   if (!authState.loggedIn) {
     return <LoginScreen registrationError={sessionNotice || registrationError} appConfig={appConfig} />
   }
+
+  const isEntryTab = activeTab === 'expense' || activeTab === 'lending'
 
   return (
     <div className="app-shell">
@@ -784,12 +718,16 @@ export default function App() {
         onAdminPanel={() => setShowAdminPanel(true)}
         onOpenCsvImport={(mode) => setCsvImportModalType(mode)}
         onOpenRatingModal={() => setShowRatingModal(true)}
+        onMergeRecords={() => setShowMergeModal(true)}
       />
 
       {/* Tab Bar */}
       <div className="tab-bar">
-        <div className="tab-bar-inner">
+        <div className="tab-bar-inner" role="tablist" aria-label="Primary sections">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'expense'}
             className={`tab-btn ${activeTab === 'expense' ? 'active' : ''}`}
             onClick={() => switchTab('expense')}
           >
@@ -797,6 +735,9 @@ export default function App() {
             Expenses
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'lending'}
             className={`tab-btn ${activeTab === 'lending' ? 'active' : ''}`}
             onClick={() => switchTab('lending')}
           >
@@ -804,6 +745,9 @@ export default function App() {
             Lend/Borrow
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'bank'}
             className={`tab-btn ${activeTab === 'bank' ? 'active' : ''}`}
             onClick={() => switchTab('bank')}
           >
@@ -811,6 +755,9 @@ export default function App() {
             Bank History
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'reports'}
             className={`tab-btn ${activeTab === 'reports' ? 'active' : ''}`}
             onClick={() => switchTab('reports')}
           >
@@ -834,32 +781,39 @@ export default function App() {
             }
           }}
           style={{
-            margin: '8px 12px 2px 12px',
-            padding: '6px 12px',
+            margin: '10px 12px 2px',
+            padding: '8px 12px',
             borderRadius: '10px',
             background: appConfig.announcementType === 'warning'
-              ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(217, 119, 6, 0.22))'
+              ? 'var(--amber-50)'
               : appConfig.announcementType === 'success'
-              ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(5, 150, 105, 0.22))'
-              : 'linear-gradient(135deg, rgba(99, 102, 241, 0.18), rgba(139, 92, 246, 0.22))',
+              ? 'var(--accent-50)'
+              : 'var(--bg-subtle)',
             border: `1px solid ${
-              appConfig.announcementType === 'warning' ? 'rgba(245, 158, 11, 0.35)' : appConfig.announcementType === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(99, 102, 241, 0.35)'
+              appConfig.announcementType === 'warning'
+                ? 'rgba(217, 119, 6, 0.28)'
+                : appConfig.announcementType === 'success'
+                ? 'var(--accent-border)'
+                : 'var(--border-color)'
             }`,
-            color: appConfig.announcementType === 'warning' ? '#f59e0b' : appConfig.announcementType === 'success' ? '#34d399' : '#818cf8',
-            fontSize: '12px',
-            fontWeight: 700,
+            color: appConfig.announcementType === 'warning'
+              ? 'var(--amber-700)'
+              : appConfig.announcementType === 'success'
+              ? 'var(--accent-700)'
+              : 'var(--text-primary)',
+            fontSize: '11.5px',
+            fontWeight: 600,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '8px',
             cursor: 'pointer',
-            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.12)',
-            transition: 'all 0.2s ease',
+            transition: 'background 0.15s ease',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-            <span style={{ fontSize: 14, flexShrink: 0 }}>
-              {appConfig.announcementType === 'warning' ? '⚠️' : appConfig.announcementType === 'success' ? '✅' : '⚡'}
+            <span style={{ fontSize: 13, flexShrink: 0 }}>
+              {appConfig.announcementType === 'warning' ? '⚠️' : appConfig.announcementType === 'success' ? '✓' : '•'}
             </span>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {appConfig.announcement.replace('Ugrade', 'Upgrade').replace('Limit offer', 'Limited Time Offer')}
@@ -868,17 +822,15 @@ export default function App() {
           {(appConfig.announcement.toLowerCase().includes('pro') || appConfig.announcement.toLowerCase().includes('upgrade') || appConfig.announcement.toLowerCase().includes('offer')) && (
             <span style={{
               fontSize: '10px',
-              textTransform: 'uppercase',
               padding: '4px 10px',
-              borderRadius: '99px',
-              background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
+              borderRadius: '7px',
+              background: 'var(--accent-600)',
               color: '#fff',
-              fontWeight: 800,
+              fontWeight: 650,
               flexShrink: 0,
-              boxShadow: '0 2px 8px rgba(99, 102, 241, 0.4)',
               whiteSpace: 'nowrap',
             }}>
-              Upgrade &rarr;
+              Upgrade
             </span>
           )}
         </div>
@@ -888,42 +840,39 @@ export default function App() {
       {!appConfig?.announcement && (!subscriptionState?.status || subscriptionState?.status === 'registered' || subscriptionState?.status === 'pending_verification' || subscriptionState?.status === 'none') && !subscriptionState?.isAdmin && (
         <div
           onClick={() => setShowSubscriptionModal(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowSubscriptionModal(true) } }}
           style={{
-            margin: '8px 12px 2px 12px',
+            margin: '10px 12px 2px',
             padding: '8px 12px',
             borderRadius: '10px',
-            background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(16, 185, 129, 0.12))',
-            border: '1px solid rgba(99, 102, 241, 0.3)',
-            color: 'var(--text-primary, #1e293b)',
+            background: 'var(--accent-50)',
+            border: '1px solid var(--accent-border)',
+            color: 'var(--text-primary)',
             fontSize: '11.5px',
-            fontWeight: 700,
+            fontWeight: 550,
             display: 'flex',
             alignItems: 'center',
-            justify: 'space-between',
+            justifyContent: 'space-between',
             gap: '8px',
             cursor: 'pointer',
-            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.08)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-            <span style={{ fontSize: 14, flexShrink: 0 }}>📊</span>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Master your personal finances! Start your trial or activate Pro to unlock AI bank statement parsing.
-            </span>
-          </div>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Start your trial or activate Pro to unlock AI statement parsing.
+          </span>
           <span style={{
-            fontSize: '10px',
-            textTransform: 'uppercase',
+            fontSize: '10.5px',
             padding: '4px 10px',
-            borderRadius: '99px',
-            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+            borderRadius: '7px',
+            background: 'var(--accent-600)',
             color: '#fff',
-            fontWeight: 800,
+            fontWeight: 650,
             flexShrink: 0,
-            boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)',
             whiteSpace: 'nowrap',
           }}>
-            Try Pro ⚡
+            Try Pro
           </span>
         </div>
       )}
@@ -931,15 +880,8 @@ export default function App() {
       {/* Error */}
       {error && <div className="error-banner">{error}</div>}
 
-      {/* Loading */}
-      {loading && (
-        <div className="loading-strip">
-          <div className="loading-strip-bar" />
-        </div>
-      )}
-
       {/* Content */}
-      <div className={`content-area custom-scrollbar${tabTransition ? ' tab-exit' : ' tab-enter'}`}>
+      <main className={`content-area custom-scrollbar${isEntryTab ? ' entry-workspace' : ''}`}>
         {activeTab === 'expense' && (
           <>
             <ExpenseForm
@@ -987,9 +929,7 @@ export default function App() {
               allowNonCsvImport={appConfig?.allowNonCsvImport !== false}
               subscription={subscriptionState}
               appConfig={appConfig}
-              onOpenSubscriptionModal={() => setShowSubscriptionModal(true)}
               onOpenImport={() => setShowBankSearch(true)}
-              onOpenMerge={() => setShowBankMergeModal(true)}
             />
           </Suspense>
         )}
@@ -1003,7 +943,6 @@ export default function App() {
               uid={authState.uid}
               isAdmin={subscriptionState.isAdmin || isAdminEmail(authState?.email)}
               onSelectTxn={setSelectedTxn}
-              onMergeComplete={loadDashboard}
             />
           </Suspense>
         )}
@@ -1011,8 +950,8 @@ export default function App() {
         <div className="app-footer">
           <p>© {new Date().getFullYear()} <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer">MountZoha</a> (<a href="mailto:walletpro26@gmail.com">walletpro26@gmail.com</a>)</p>
           <div style={{ marginBottom: 6 }}>
-            <a href="#about" onClick={(e) => { e.preventDefault(); setShowAboutModal(true) }} style={{ fontWeight: 700, color: 'var(--accent-600, #4f46e5)', fontSize: 11.5 }}>
-              ℹ️ About App &amp; Features (How to Use Guide)
+            <a href="#about" onClick={(e) => { e.preventDefault(); setShowAboutModal(true) }} style={{ fontWeight: 600, color: 'var(--accent-600)', fontSize: 11.5 }}>
+              About App &amp; How to Use
             </a>
           </div>
           <div className="footer-legal-links" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, alignItems: 'center' }}>
@@ -1025,7 +964,7 @@ export default function App() {
             <a href="#contact" onClick={(e) => { e.preventDefault(); setLegalModalTab('contact') }}>Contact Us</a>
           </div>
         </div>
-      </div>
+      </main>
 
       {/* Modals */}
       <Suspense fallback={<LazyLoader />}>
@@ -1061,14 +1000,11 @@ export default function App() {
             subscription={subscriptionState}
             onClose={() => setShowSettings(false)}
             onSave={() => {}}
-            onOpenCsvImport={(type) => setCsvImportModalType(type)}
-            onOpenRatingModal={() => setShowRatingModal(true)}
             onMigrate={(url) => {
               setMigrationUrl(url)
               setShowSettings(false)
               setShowMigration(true)
             }}
-            onManageSubscription={() => setShowSubscriptionModal(true)}
           />
         )}
         {showRatingModal && (
@@ -1116,13 +1052,14 @@ export default function App() {
             onMergeComplete={loadDashboard}
           />
         )}
-        {showBankMergeModal && (
+        {showMergeModal && (
           <PersonMergeModal
             allExpenses={allExpenses}
             allLending={allLending}
+            allBankRecords={bankRecords}
             uid={authState.uid}
-            initialEntityType="bank"
-            onClose={() => setShowBankMergeModal(false)}
+            initialEntityType={activeTab === 'bank' ? 'bank' : activeTab === 'expense' ? 'category' : 'person'}
+            onClose={() => setShowMergeModal(false)}
             onMergeComplete={loadDashboard}
           />
         )}

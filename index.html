@@ -27,22 +27,13 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
-    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" /></noscript>
-    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'" />
     <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" /></noscript>
   </head>
   <body>
     <div id="root"></div>
-    <div id="startup-loader" role="status" aria-label="Loading WalletVibe">
-      <div style="position:fixed;inset:0;display:grid;place-items:center;background:#202b27;z-index:2147483646;">
-        <div aria-hidden="true" style="width:30px;height:30px;border:2px solid rgba(255,255,255,.18);border-top-color:#c2dfcd;border-radius:50%;animation:wv-spin .9s linear infinite;"></div>
-      </div>
-      <style>
-        @keyframes wv-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-        @media (prefers-reduced-motion: reduce) { #startup-loader [aria-hidden] { animation: none !important; } }
-      </style>
-    </div>
+    <div id="startup-loader" role="status" aria-label="Opening WalletVibe"
+      style="position:fixed;inset:0;background:#202b27;z-index:2147483646;"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

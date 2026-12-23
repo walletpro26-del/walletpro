@@ -16,7 +16,7 @@ const expenses = [
   { category: 'Groceries', forWhom: 'Home', details: 'Weekly groceries from the neighbourhood shop', date: '2026-10-07' },
   { category: 'Health', forWhom: 'Self', details: 'Monthly medicines from the pharmacy', date: '2026-10-12' },
 ]
-const suggestions = { categories: ['Fuel', 'Groceries', 'Health'], forWhom: ['Home', 'Self'], details: expenses.map(item => item.details), quickFills: [], detailPatterns: buildDetailPatterns(expenses) }
+const suggestions = { categories: ['Fuel', 'Groceries', 'Health'], forWhom: ['Home', 'Self'], details: expenses.map(item => item.details), detailPatterns: buildDetailPatterns(expenses) }
 function Preview() {
   const [saved, setSaved] = useState(null)
   const [tool, setTool] = useState('')

@@ -7,23 +7,9 @@ import { getLendingRemarkSuggestions } from '../utils/personContacts'
 
 export default function LendingForm({ suggestions, allLending = [], onSave, loading, editData, onCancelEdit }) {
   const today = new Date().toISOString().split('T')[0]
-  const getInitialMode = () => {
-    if (!editData) return 'Lend'
-    const t = editData.type || ''
-    if (t === 'Borrow' || t === 'I Return') return 'Borrow'
-    return 'Lend'
-  }
-
-  const getInitialDirection = () => {
-    if (!editData) return 'OUT'
-    const t = editData.type || ''
-    if (t === 'They Return' || t === 'Borrow') return 'IN'
-    return 'OUT'
-  }
-
-  const [lendMode, setLendMode] = useState(getInitialMode)
-  const [direction, setDirection] = useState(getInitialDirection)
-  const [isForgive, setIsForgive] = useState(editData?.type === 'Forgive')
+  const [transactionType, setTransactionType] = useState(
+    ['Lend', 'They Return', 'Borrow', 'I Return', 'Forgive'].includes(editData?.type) ? editData.type : 'Lend'
+  )
 
   const [form, setForm] = useState({
     date: editData?.date?.split('T')[0] || today,
@@ -36,7 +22,7 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
     fileName: '',
     mimeType: '',
   })
-  const [fileLabel, setFileLabel] = useState(editData?.fileName ? (editData.fileName.length > 5 ? editData.fileName.slice(0, 5) + '…' : editData.fileName) : 'None')
+  const [fileLabel, setFileLabel] = useState(editData?.fileName ? (editData.fileName.length > 5 ? editData.fileName.slice(0, 5) + '…' : editData.fileName) : 'File')
   const [existingAttachmentPreview, setExistingAttachmentPreview] = useState(null)
   const [loadingAttachment, setLoadingAttachment] = useState(false)
   const [attachmentError, setAttachmentError] = useState('')
@@ -48,7 +34,7 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
   const savedContact = personContacts[normalizePersonName(form.person || '').trim().toLowerCase()]
   const hasSavedContact = !!(savedContact?.mobileNo || savedContact?.email || (editData?.person === form.person && (editData?.mobileNo || editData?.phone || editData?.email)))
   const showContactFields = !!form.person.trim() && (!hasSavedContact || editingContact)
-  const remarkSuggestions = useMemo(() => getLendingRemarkSuggestions(allLending, form.person, getFinalType()), [allLending, form.person, lendMode, direction, isForgive])
+  const remarkSuggestions = useMemo(() => getLendingRemarkSuggestions(allLending, form.person, transactionType), [allLending, form.person, transactionType])
 
   function changePerson(person) {
     if (person === form.person) return
@@ -96,20 +82,6 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
 
   function set(key, val) { setForm((s) => ({ ...s, [key]: val })) }
 
-  // Compute final type from mode + direction + forgive
-  function getFinalType() {
-    if (isForgive) return 'Forgive'
-    if (lendMode === 'Lend') {
-      return direction === 'OUT' ? 'Lend' : 'They Return'
-    } else {
-      return direction === 'OUT' ? 'I Return' : 'Borrow'
-    }
-  }
-
-  // Direction button labels change based on lendMode
-  const outLabel = lendMode === 'Lend' ? 'I Gave' : 'I Return'
-  const inLabel = lendMode === 'Lend' ? 'They Returned' : 'I Received'
-
   async function handleFile(e) {
     const f = e.target.files?.[0]
     if (!f) {
@@ -148,8 +120,8 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
       contactEdited: contactDirty || !!editData?.contactEdited,
       contactUpdatedAt: contactDirty ? new Date().toISOString() : (editData?.contactUpdatedAt || ''),
       formType: 'lending',
-      type: getFinalType(),
-      lendType: getFinalType(),
+      type: transactionType,
+      lendType: transactionType,
       id: editData?.id,
       existingFileName: editData?.fileName,
       existingMimeType: editData?.mimeType,
@@ -184,59 +156,20 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
       )}
 
       <form onSubmit={handleSubmit}>
-        {/* Mode Switcher */}
-        <div className="mode-switcher">
-          <button
-            type="button"
-            className={`mode-btn ${lendMode === 'Lend' ? 'active' : ''}`}
-            onClick={() => { setLendMode('Lend'); setIsForgive(false) }}
-          >
-            LEND (Others)
-          </button>
-          <button
-            type="button"
-            className={`mode-btn ${lendMode === 'Borrow' ? 'active borrow' : ''}`}
-            onClick={() => { setLendMode('Borrow'); setIsForgive(false) }}
-          >
-            BORROW (Me)
-          </button>
-        </div>
-
-        {/* Transaction direction */}
-        <div className="direction-grid">
-          <button
-            type="button"
-            className={`dir-btn ${!isForgive && direction === 'OUT' ? 'active-out' : ''}`}
-            onClick={() => { setDirection('OUT'); setIsForgive(false) }}
-          >
-            <div className="dir-icon"><i className="fas fa-arrow-up" style={{ transform: 'rotate(45deg)' }}></i></div>
-            <span className="dir-label">{outLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`dir-btn ${!isForgive && direction === 'IN' ? 'active-in' : ''}`}
-            onClick={() => { setDirection('IN'); setIsForgive(false) }}
-          >
-            <div className="dir-icon"><i className="fas fa-arrow-down" style={{ transform: 'rotate(45deg)' }}></i></div>
-            <span className="dir-label">{inLabel}</span>
-          </button>
-        </div>
-
-        {/* Forgive */}
-        {lendMode === 'Lend' && (
-          <button
-            type="button"
-            className={`forgive-btn ${isForgive ? 'active' : ''}`}
-            onClick={() => setIsForgive(!isForgive)}
-          >
-            <i className="fas fa-hand-holding-heart"></i> Forgive / Write-off
-          </button>
-        )}
+        <label className="lending-type-field">
+          <span>Transaction type</span>
+          <select value={transactionType} onChange={event => setTransactionType(event.target.value)}>
+            <option value="Lend">I lent money</option>
+            <option value="Borrow">I borrowed money</option>
+            <option value="They Return">They repaid me</option>
+            <option value="I Return">I repaid them</option>
+            <option value="Forgive">Forgive a loan</option>
+          </select>
+        </label>
 
         {/* Attachment Preview & Status */}
         {(form.fileData || existingAttachmentPreview || loadingAttachment || attachmentError) && (
-          <div style={{ marginTop: 12, padding: 10, background: 'var(--slate-50)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+          <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
                 Attachment Preview
@@ -281,51 +214,25 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
           </div>
         )}
 
-        {/* Date + Amount (Compact & Balanced Layout) */}
+        {/* Date + Amount + Attach */}
         <div className="lending-amount-row">
-          <div
-            className="compact-input-block date-input-block"
-            style={{
-              flex: '1 1 138px',
-              maxWidth: 160,
-              minWidth: 0,
-              padding: '6px 9px',
-              borderRadius: 11,
-              border: '1.5px solid var(--border-color, #e2e8f0)',
-              background: 'var(--bg-card, #ffffff)',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.02)',
-            }}
-          >
-            <label style={{ fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: 2, display: 'block', letterSpacing: 0.5 }}>
-              Date
-            </label>
+          <div className="compact-input-block entry-compact-block date-input-block">
+            <label htmlFor="lending-date-input">Date</label>
             <input
+              id="lending-date-input"
               type="date"
               aria-label="Lending date"
               value={form.date}
               onChange={(e) => set('date', e.target.value)}
               required
-              style={{ padding: '2px 0', fontSize: 12.5, fontWeight: 700, width: '100%', boxSizing: 'border-box', border: 'none', background: 'transparent', color: 'var(--text-primary)' }}
             />
           </div>
-          <div
-            className="compact-input-block amount-input-block"
-            style={{
-              flex: '1.5 1 160px',
-              minWidth: 0,
-              padding: '6px 12px',
-              borderRadius: 11,
-              border: '1.5px solid var(--border-color, #e2e8f0)',
-              background: 'var(--bg-card, #ffffff)',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.02)',
-            }}
-          >
-            <label style={{ fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: 2, display: 'block', letterSpacing: 0.5 }}>
-              Amount
-            </label>
-            <div className="amount-row" style={{ display: 'flex', alignItems: 'center' }}>
-              <span className="currency-sym" style={{ fontSize: 18, fontWeight: 800, marginRight: 3, color: '#059669' }}>₹</span>
+          <div className="compact-input-block entry-compact-block amount-input-block">
+            <label htmlFor="lending-amount-input">Amount</label>
+            <div className="amount-row">
+              <span className="currency-sym">₹</span>
               <input
+                id="lending-amount-input"
                 aria-label="Lending amount"
                 type="number"
                 step="0.01"
@@ -334,12 +241,11 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
                 value={form.amount}
                 onChange={(e) => set('amount', e.target.value)}
                 required
-                style={{ padding: '0', fontSize: 20, fontWeight: 900, width: '100%', boxSizing: 'border-box', border: 'none', background: 'transparent', color: 'var(--text-primary)' }}
               />
             </div>
           </div>
-          <label className="attach-btn lending-attach" title="Attach an image or PDF">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
+          <label className={`attach-btn entry-attach-btn${form.fileData ? ' has-file' : ''}`} title="Attach an image or PDF">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
             <span className="attach-label">{form.fileData ? fileLabel : 'File'}</span>
             <input type="file" aria-label="Attach lending receipt" accept="image/*,application/pdf" onChange={handleFile} />
             {form.fileData && <button type="button" className="attach-remove" aria-label="Remove lending receipt" onClick={event => {event.preventDefault(); clearFile()}}>×</button>}
@@ -397,13 +303,13 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
           className="btn-primary emerald"
           disabled={loading}
           style={{
-            background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-            boxShadow: '0 4px 14px rgba(5, 150, 105, 0.35)',
-            fontWeight: 900,
-            fontSize: 13,
-            padding: '11px 16px',
+            background: 'var(--accent-600)',
+            boxShadow: '0 2px 8px rgba(40, 99, 72, 0.2)',
+            fontWeight: 650,
+            fontSize: 14,
+            padding: '12px 18px',
             borderRadius: 10,
-            letterSpacing: '0.3px',
+            letterSpacing: '0',
           }}
         >
           {loading ? (

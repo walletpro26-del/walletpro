@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import WalletVibeLogo from './WalletVibeLogo'
 
 function isIOS() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream
@@ -117,8 +116,7 @@ export default function InstallBanner() {
         boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <div style={{ fontSize: 11.5, fontWeight: 800, color: '#6366f1', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <WalletVibeLogo size={18} />
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent-700)', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span>Install WalletVibe on iPhone / iPad</span>
           </div>
           <button
@@ -144,14 +142,11 @@ export default function InstallBanner() {
   return (
     <div style={{
       padding: '10px 14px', margin: '12px 14px 4px', borderRadius: 12,
-      background: 'linear-gradient(135deg, #4f46e5 0%, #4338ca 100%)',
-      color: '#ffffff', boxShadow: '0 4px 14px rgba(79,70,229,0.35)',
+      background: 'var(--primary-gradient)',
+      color: '#ffffff', boxShadow: '0 4px 14px rgba(32,43,39,0.28)',
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <WalletVibeLogo size={32} />
-        </div>
         <div>
           <div style={{ fontWeight: 800, fontSize: 12, lineHeight: 1.2 }}>Install WalletVibe App</div>
           <div style={{ fontSize: 10, opacity: 0.9 }}>Add to Home Screen for fast offline access &amp; app experience</div>
@@ -172,7 +167,7 @@ export default function InstallBanner() {
           }}
           style={{
             padding: '6px 14px', borderRadius: 8, border: 'none', background: '#ffffff',
-            color: '#4f46e5', fontSize: 11, fontWeight: 900, cursor: 'pointer',
+            color: '#202b27', fontSize: 11, fontWeight: 700, cursor: 'pointer',
             boxShadow: '0 2px 6px rgba(0,0,0,0.15)'
           }}
         >

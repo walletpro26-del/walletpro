@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import useToolDialog from './useToolDialog'
 import { useState } from 'react'
 import { db } from '../firebase'
 import { collection, addDoc, Timestamp, writeBatch, doc, getDocs, query, where } from 'firebase/firestore'
@@ -7,6 +9,7 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
   const [log, setLog] = useState([])
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
+  const dialogRef = useToolDialog(status === 'running' ? undefined : onClose)
 
   function addLog(msg) {
     setLog((prev) => [...prev, `${new Date().toLocaleTimeString()} — ${msg}`])
@@ -219,10 +222,10 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
     }
   }
 
-  return (
-    <div className="modal-overlay">
+  return createPortal(
+    <div className="modal-overlay drawer-overlay">
       <div className="modal-backdrop" onClick={status === 'running' ? undefined : onClose}></div>
-      <div className="modal-container" style={{ maxWidth: 480 }}>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import Google Apps Script data" className="modal-container" style={{ maxWidth: 480 }}>
         <div className="modal-header">
           <div className="modal-header-info">
             <div className="modal-header-icon" style={{ background: 'var(--emerald-50)', color: 'var(--emerald-600)' }}>
@@ -234,7 +237,7 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
             </div>
           </div>
           {status !== 'running' && (
-            <button className="modal-close" onClick={onClose}><i className="fas fa-times"></i></button>
+            <button className="modal-close" type="button" aria-label="Close migration" onClick={onClose}><i className="fas fa-times"></i></button>
           )}
         </div>
 
@@ -289,6 +292,7 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

@@ -306,7 +306,7 @@ export function createRazorpayOptions({ user, plan, amount, razorpayKey, onSucce
       email: user?.email || '',
     },
     theme: {
-      color: '#6366f1',
+      color: '#286348',
     },
     handler: async function (response) {
       try {

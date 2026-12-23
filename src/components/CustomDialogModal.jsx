@@ -1,3 +1,4 @@
+import useToolDialog from './useToolDialog'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -60,12 +61,49 @@ export function showAlert({
   })
 }
 
+export function showPrompt({
+  title = 'Enter Value',
+  message = '',
+  defaultValue = '',
+  placeholder = '',
+  inputType = 'text',
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  variant = 'primary',
+  icon = '✏️',
+}) {
+  return new Promise((resolve) => {
+    if (dialogHandler) {
+      dialogHandler({
+        isOpen: true,
+        type: 'prompt',
+        title,
+        message,
+        defaultValue: String(defaultValue ?? ''),
+        placeholder,
+        inputType,
+        confirmText,
+        cancelText,
+        variant,
+        icon,
+        onConfirm: (value) => resolve(value),
+        onCancel: () => resolve(null),
+      })
+    } else {
+      resolve(null)
+    }
+  })
+}
+
 export default function CustomDialogModal() {
   const [state, setState] = useState({
     isOpen: false,
     type: 'confirm',
     title: '',
     message: '',
+    defaultValue: '',
+    placeholder: '',
+    inputType: 'text',
     confirmText: 'Confirm',
     cancelText: 'Cancel',
     variant: 'danger',
@@ -73,9 +111,14 @@ export default function CustomDialogModal() {
     onConfirm: null,
     onCancel: null,
   })
+  const [inputValue, setInputValue] = useState('')
+  const dialogRef = useToolDialog(() => handleCancel(), state.isOpen)
 
   useEffect(() => {
-    dialogHandler = (opts) => setState(opts)
+    dialogHandler = (opts) => {
+      setInputValue(opts.defaultValue ?? '')
+      setState(opts)
+    }
     return () => {
       dialogHandler = null
     }
@@ -87,8 +130,9 @@ export default function CustomDialogModal() {
   const isSuccess = state.variant === 'success'
 
   const handleConfirm = () => {
+    const val = state.type === 'prompt' ? inputValue : true
     setState((prev) => ({ ...prev, isOpen: false }))
-    state.onConfirm?.()
+    state.onConfirm?.(val)
   }
 
   const handleCancel = () => {
@@ -132,8 +176,7 @@ export default function CustomDialogModal() {
         }}
       />
 
-      {/* Responsive Centered Modal Container */}
-      <div
+      <div ref={dialogRef} tabIndex={-1} role="alertdialog" aria-modal="true" aria-label={state.title}
         style={{
           position: 'relative',
           width: '100%',
@@ -152,10 +195,10 @@ export default function CustomDialogModal() {
           style={{
             padding: '18px 20px 14px',
             background: isDanger
-              ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
+              ? 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)'
               : isSuccess
-              ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-              : 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+              ? 'linear-gradient(135deg, #286348 0%, #3e7d62 100%)'
+              : 'var(--primary-gradient)',
             color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
@@ -198,6 +241,32 @@ export default function CustomDialogModal() {
           }}
         >
           {state.message}
+          {state.type === 'prompt' && (
+            <input
+              type={state.inputType || 'text'}
+              value={inputValue}
+              placeholder={state.placeholder || ''}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleConfirm()
+                if (e.key === 'Escape') handleCancel()
+              }}
+              autoFocus
+              style={{
+                display: 'block',
+                width: '100%',
+                boxSizing: 'border-box',
+                marginTop: 12,
+                padding: '9px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-input)',
+                color: 'var(--text-primary)',
+                font: 'inherit',
+                fontSize: 13,
+              }}
+            />
+          )}
         </div>
 
         {/* Action Footer */}
@@ -213,7 +282,7 @@ export default function CustomDialogModal() {
             borderTop: '1px solid var(--border-color, #f1f5f9)',
           }}
         >
-          {state.type === 'confirm' && (
+          {(state.type === 'confirm' || state.type === 'prompt') && (
             <button
               type="button"
               onClick={handleCancel}
@@ -245,17 +314,13 @@ export default function CustomDialogModal() {
               borderRadius: 10,
               border: 'none',
               background: isDanger
-                ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
-                : isSuccess
-                ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-                : 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+                ? '#dc2626'
+                : 'var(--accent-600)',
               color: '#ffffff',
-              fontSize: 12,
-              fontWeight: 800,
+              fontSize: 12.5,
+              fontWeight: 650,
               cursor: 'pointer',
-              boxShadow: isDanger
-                ? '0 4px 12px rgba(239, 68, 68, 0.3)'
-                : '0 4px 12px rgba(99, 102, 241, 0.3)',
+              boxShadow: 'none',
               textAlign: 'center',
             }}
           >

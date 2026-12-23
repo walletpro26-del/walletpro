@@ -462,13 +462,11 @@ export async function getExpenseStats() {
 }
 
 export function computeSuggestions(expenses) {
-  const freqMap = {}
   const forWhomSet = new Set()
   const categorySet = new Set()
   const detailsSet = new Set()
 
-  for (let i = 0; i < expenses.length; i++) {
-    const e = expenses[i]
+  for (const e of expenses) {
     if (e.forWhom) {
       if (typeof e.forWhom === 'string' && e.forWhom.includes('|||')) {
         e.forWhom.split('|||').map((p) => p.trim()).filter(Boolean).forEach((p) => forWhomSet.add(p))
@@ -479,37 +477,12 @@ export function computeSuggestions(expenses) {
     }
     if (e.category) categorySet.add(e.category.trim())
     if (e.details) detailsSet.add(e.details.trim())
-
-    if (e.amount > 0 && e.category && e.details) {
-      const key = [e.forWhom || 'Self', e.category, e.details].join('||')
-      if (!freqMap[key]) {
-        freqMap[key] = {
-          count: 0,
-          lastSeenIndex: i,
-          data: {
-            whom: (e.forWhom || 'Self').trim(),
-            category: e.category.trim(),
-            details: e.details.trim(),
-            amount: e.amount,
-            mode: e.paymentMode || 'Cash',
-            label: e.details.trim(),
-          },
-        }
-      }
-      freqMap[key].count++
-    }
   }
-
-  const sorted = Object.values(freqMap).sort((a, b) => {
-    if (a.lastSeenIndex !== b.lastSeenIndex) return a.lastSeenIndex - b.lastSeenIndex
-    return b.count - a.count
-  })
 
   return {
     forWhom: [...forWhomSet],
     categories: [...categorySet],
     details: [...detailsSet],
     detailPatterns: buildDetailPatterns(expenses),
-    quickFills: sorted.slice(0, 15).map((item) => item.data),
   }
 }

@@ -35,7 +35,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
   function closeLegalModal() {
     setLegalModalTab(null)
     if (window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     }
   }
 
@@ -52,7 +52,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
       if (['privacy', 'terms', 'refund', 'contact'].includes(target)) {
         setLegalModalTab(target)
         if (hash) {
-          window.history.replaceState(null, '', window.location.pathname + window.location.search)
+          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
         }
       }
     }
@@ -78,17 +78,11 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
   return (
     <div className="login-screen custom-scrollbar">
       {/* Animated background orbs */}
-      <div className="login-orb login-orb-1" />
-      <div className="login-orb login-orb-2" />
-      <div className="login-orb login-orb-3" />
-
-      {/* Glassmorphic card */}
       <div className="login-card">
         {/* Brand Header */}
         <div className="login-header">
           <div className="login-logo-wrapper">
-            <div className="login-logo-glow" />
-            <WalletVibeLogo size={52} variant="icon" animate={false} className="login-logo-svg" />
+            <WalletVibeLogo size={40} className="login-logo-svg" />
           </div>
           <h1 className="login-brand">
             <span className="login-brand-wallet">Wallet</span>
@@ -96,25 +90,6 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
           </h1>
           <p className="login-tagline">Smart Personal Finance &amp; Wealth Management</p>
         </div>
-
-        {/* Unified Interactive Features Preview */}
-        <button
-          type="button"
-          className="login-features-preview"
-          onClick={() => setShowFeaturesModal(true)}
-          title="Click to explore all features &amp; capabilities"
-        >
-          <div className="features-preview-chips">
-            <span className="preview-chip chip-expenses"><i className="fas fa-receipt" /> Expenses</span>
-            <span className="preview-chip chip-lending"><i className="fas fa-handshake" /> Lending</span>
-            <span className="preview-chip chip-bank"><i className="fas fa-brain" /> Bank &amp; AI</span>
-            <span className="preview-chip chip-reports"><i className="fas fa-chart-pie" /> Reports</span>
-          </div>
-          <div className="features-preview-action">
-            <span>Explore App Features</span>
-            <i className="fas fa-arrow-right" />
-          </div>
-        </button>
 
         {/* Subscriber Limit Capacity Info Banner */}
         {isLimitReached && (
@@ -152,7 +127,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
               <i className="fas fa-circle-exclamation" />
               <span>{error}</span>
             </div>
-            {error.includes('Registration Closed') && (
+            {!isLimitReached && error.includes('Registration Closed') && (
               <div className="login-error-actions">
                 <a
                   href="mailto:walletpro26@gmail.com?subject=WalletVibe%20Pro%20Registration%20Access%20Request"
@@ -197,24 +172,22 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
           )}
         </button>
 
-        {/* Security & Privacy Badge */}
-        <div className="login-secure-note">
-          <i className="fas fa-shield-check" />
-          <span>256-bit Encrypted &middot; Secured by Firebase</span>
-        </div>
+        <button type="button" className="login-feature-link" onClick={() => setShowFeaturesModal(true)}>
+          Explore features
+        </button>
       </div>
 
       {/* Footer */}
       <footer className="login-footer">
         <div>© {new Date().getFullYear()} <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>MountZoha</a></div>
         <div className="login-footer-links">
-          <button type="button" onClick={() => setLegalModalTab('privacy')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 11, padding: '4px 6px' }}>Privacy Policy</button>
+          <button type="button" onClick={() => setLegalModalTab('privacy')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}>Privacy Policy</button>
           <span style={{ opacity: 0.4 }}>•</span>
-          <button type="button" onClick={() => setLegalModalTab('terms')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 11, padding: '4px 6px' }}>Terms &amp; Conditions</button>
+          <button type="button" onClick={() => setLegalModalTab('terms')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}>Terms &amp; Conditions</button>
           <span style={{ opacity: 0.4 }}>•</span>
-          <button type="button" onClick={() => setLegalModalTab('refund')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 11, padding: '4px 6px' }}>Refund Policy</button>
+          <button type="button" onClick={() => setLegalModalTab('refund')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}>Refund Policy</button>
           <span style={{ opacity: 0.4 }}>•</span>
-          <button type="button" onClick={() => setLegalModalTab('contact')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 11, padding: '4px 6px' }}>Contact Us</button>
+          <button type="button" onClick={() => setLegalModalTab('contact')} style={{ background: 'none', border: 'none', color: 'rgba(226, 232, 240, 0.9)', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}>Contact Us</button>
         </div>
       </footer>
 

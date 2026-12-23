@@ -1,3 +1,4 @@
+import useToolDialog from './useToolDialog'
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
@@ -33,6 +34,7 @@ export default function PersonMergeModal({
 }) {
   const currentUid = uid || auth?.currentUser?.uid || ''
   const [entityType, setEntityType] = useState(initialEntityType) // 'person' | 'category' | 'bank'
+  const dialogRef = useToolDialog(onClose)
   const [activeTab, setActiveTab] = useState('suggestions') // 'suggestions' | 'manual' | 'rules'
   const [srcName, setSrcName] = useState('')
   const [targetName, setTargetName] = useState('')
@@ -476,226 +478,94 @@ export default function PersonMergeModal({
   }
 
   function handleRemoveAlias(key) {
-    if (entityType === 'category') removeCategoryAlias(key)
+    if (entityType === 'bank') removeBankAlias(key)
+    else if (entityType === 'category') removeCategoryAlias(key)
     else removePersonAlias(key)
     refreshAliasRules()
-    setSuccessMsg(`✔ Removed rule for "${key}".`)
+    setSuccessMsg(`Removed rule for "${key}".`)
     setTimeout(() => setSuccessMsg(''), 3000)
   }
 
   return createPortal(
-    <div className="modal-overlay" style={{ position: 'fixed', inset: 0, zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div className="modal-backdrop" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(8px)' }} />
+    <div className="export-sheet-overlay merge-sheet-overlay">
+      <div className="export-sheet-backdrop" onClick={onClose} />
       <div
-        className="modal-container custom-scrollbar"
-        style={{
-          position: 'relative',
-          maxWidth: 560,
-          width: '94%',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: 0,
-          borderRadius: 16,
-          overflowY: 'auto',
-          boxShadow: '0 25px 60px rgba(0,0,0,0.5)',
-          background: 'var(--bg-primary, #ffffff)',
-          border: '1px solid var(--border-color, #e2e8f0)',
-          margin: 'auto',
-          zIndex: 100000,
-        }}
+        ref={dialogRef} tabIndex={-1}
+        className="export-sheet merge-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="merge-modal-title"
       >
-        {/* Header */}
-        <div
-          style={{
-            background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%)',
-            padding: '18px 20px 14px',
-            color: '#fff',
-            position: 'relative',
-          }}
-        >
+        {/* Clean Cohesive Header */}
+        <div className="export-sheet-header">
+          <div>
+            <h4 id="merge-modal-title">
+              {entityType === 'bank' ? 'Merge Bank Names' : entityType === 'category' ? 'Merge Categories' : 'Merge Person Names'}
+            </h4>
+            <p>Unify duplicate entries and keep records consistent</p>
+          </div>
           <button
-            className="modal-close"
-            style={{
-              position: 'absolute',
-              top: 14,
-              right: 16,
-              background: 'rgba(255,255,255,0.15)',
-              color: '#fff',
-              width: 26,
-              height: 26,
-              fontSize: 11,
-              borderRadius: '50%',
-              border: 'none',
-              cursor: 'pointer',
-            }}
+            type="button"
+            className="export-sheet-close"
+            aria-label="Close merge dialog"
             onClick={onClose}
           >
-            <i className="fas fa-times" />
+            ×
           </button>
-          {/* Entity Type Selector Bar */}
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-            <button
-              type="button"
-              onClick={() => setEntityType('person')}
-              style={{
-                flex: 1, padding: '5px 8px', borderRadius: 8, border: 'none',
-                background: entityType === 'person' ? '#6366f1' : 'rgba(255,255,255,0.1)',
-                color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                transition: 'all 0.15s'
-              }}
-            >
-              👤 Person Names
-            </button>
-            <button
-              type="button"
-              onClick={() => setEntityType('category')}
-              style={{
-                flex: 1, padding: '5px 8px', borderRadius: 8, border: 'none',
-                background: entityType === 'category' ? '#10b981' : 'rgba(255,255,255,0.1)',
-                color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                transition: 'all 0.15s'
-              }}
-            >
-              🏷️ Categories
-            </button>
-            <button
-              type="button"
-              onClick={() => setEntityType('bank')}
-              style={{
-                flex: 1, padding: '5px 8px', borderRadius: 8, border: 'none',
-                background: entityType === 'bank' ? '#0284c7' : 'rgba(255,255,255,0.1)',
-                color: '#fff', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                transition: 'all 0.15s'
-              }}
-            >
-              🏦 Bank Names
-            </button>
-          </div>
+        </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 8,
-                background: 'rgba(255,255,255,0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 15,
-              }}
-            >
-              {entityType === 'bank' ? '🏦' : entityType === 'category' ? '🏷️' : '🔀'}
-            </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800 }}>
-                {entityType === 'bank' ? 'Bank Name Normalization' : entityType === 'category' ? 'Category Normalization' : 'Person Name Normalization'}
-              </h3>
-              <p style={{ margin: '1px 0 0', fontSize: 10, color: '#a5b4fc' }}>
-                Unify duplicate entries and consolidate database records seamlessly
-              </p>
-            </div>
-          </div>
-
-          {/* Mode Switcher */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 3,
-              marginTop: 10,
-              background: 'rgba(0,0,0,0.3)',
-              padding: 2,
-              borderRadius: 6,
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('suggestions')}
-              style={{
-                flex: 1,
-                padding: '5px 6px',
-                borderRadius: 5,
-                border: 'none',
-                background: activeTab === 'suggestions' ? '#ffffff' : 'transparent',
-                color: activeTab === 'suggestions' ? '#312e81' : '#cbd5e1',
-                fontSize: 10.5,
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              ✨ Auto Detected ({suggestedClusters.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('manual')}
-              style={{
-                flex: 1,
-                padding: '5px 6px',
-                borderRadius: 5,
-                border: 'none',
-                background: activeTab === 'manual' ? '#ffffff' : 'transparent',
-                color: activeTab === 'manual' ? '#312e81' : '#cbd5e1',
-                fontSize: 10.5,
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              🛠 Manual Merge
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('rules')}
-              style={{
-                flex: 1,
-                padding: '5px 6px',
-                borderRadius: 5,
-                border: 'none',
-                background: activeTab === 'rules' ? '#ffffff' : 'transparent',
-                color: activeTab === 'rules' ? '#312e81' : '#cbd5e1',
-                fontSize: 10.5,
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              📋 Saved Rules ({Object.keys(aliasRules).length})
-            </button>
+        {/* Entity Switcher */}
+        <div className="merge-entity-bar">
+          <div className="merge-entity-switcher" role="tablist" aria-label="Entity type">
+            {[
+              ['person', 'People'],
+              ['category', 'Categories'],
+              ['bank', 'Banks'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={entityType === id}
+                className={entityType === id ? 'is-active' : undefined}
+                onClick={() => setEntityType(id)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Modal Body */}
-        <div style={{ padding: 16, flex: 1, color: 'var(--text-primary, #1e293b)' }}>
-          {error && (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: 8,
-                background: 'rgba(239,68,68,0.1)',
-                border: '1px solid rgba(239,68,68,0.3)',
-                color: '#ef4444',
-                fontSize: 11,
-                fontWeight: 700,
-                marginBottom: 12,
-              }}
+        {/* Underline Mode Tabs (matches Administration modal) */}
+        <nav className="admin-tabs merge-mode-tabs" aria-label="Merge mode">
+          {[
+            ['suggestions', 'Auto detected', suggestedClusters.length],
+            ['manual', 'Manual merge', null],
+            ['rules', 'Saved rules', Object.keys(aliasRules).length],
+          ].map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}
             >
-              <i className="fas fa-exclamation-circle" style={{ marginRight: 6 }} /> {error}
+              {label}
+              {count !== null && <span>{count}</span>}
+            </button>
+          ))}
+        </nav>
+
+        {/* Modal Body */}
+        <div className="export-sheet-body custom-scrollbar merge-modal-body">
+          {error && (
+            <div className="merge-notice is-error" role="alert">
+              {error}
             </div>
           )}
 
           {successMsg && (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: 8,
-                background: 'rgba(16,185,129,0.1)',
-                border: '1px solid rgba(16,185,129,0.3)',
-                color: '#10b981',
-                fontSize: 11,
-                fontWeight: 700,
-                marginBottom: 12,
-              }}
-            >
-              <i className="fas fa-check-circle" style={{ marginRight: 6 }} /> {successMsg}
+            <div className="merge-notice is-success" role="status">
+              {successMsg.replace(/^🎉\s*|^✔\s*/, '')}
             </div>
           )}
 
@@ -703,78 +573,53 @@ export default function PersonMergeModal({
           {activeTab === 'suggestions' && (
             <div>
               {suggestedClusters.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '24px 14px', background: 'var(--bg-subtle, #f8fafc)', borderRadius: 10, border: '1px dashed var(--border-color, #cbd5e1)' }}>
-                  <div style={{ fontSize: 24, marginBottom: 6 }}>🎉</div>
-                  <h4 style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 800 }}>No Duplicate Name Variations Found!</h4>
-                  <p style={{ margin: 0, fontSize: 11, color: '#64748b' }}>
-                    All person and expense target names across your database appear clean and unified.
+                <div className="merge-empty-state">
+                  <span className="merge-empty-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                      <path d="m9 11 3 3L22 4" />
+                    </svg>
+                  </span>
+                  <h4>No duplicates found</h4>
+                  <p>
+                    All {entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'person'} labels across your records appear clean and unified.
                   </p>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <p style={{ margin: '0 0 4px', fontSize: 11, color: '#64748b' }}>
-                    The following duplicate name clusters were detected in your Expenses and Lending history:
+                  <p className="merge-helper-text">
+                    Duplicate {entityType === 'bank' ? 'bank name' : entityType === 'category' ? 'category' : 'name'} clusters detected across your history:
                   </p>
 
                   {suggestedClusters.map((cluster, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        padding: 12,
-                        borderRadius: 10,
-                        background: 'var(--bg-subtle, #f8fafc)',
-                        border: '1px solid var(--border-color, #e2e8f0)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <div style={{ fontSize: 12, fontWeight: 800, color: '#6366f1' }}>
-                          🎯 Target Canonical Name: <strong>"{cluster.canonical}"</strong>
+                    <div key={idx} className="merge-cluster-card">
+                      <div className="merge-cluster-top">
+                        <div className="merge-cluster-title">
+                          Target: <strong>{cluster.canonical}</strong>
                         </div>
-                        <span style={{ fontSize: 9.5, fontWeight: 800, background: 'rgba(99,102,241,0.1)', color: '#6366f1', padding: '2px 8px', borderRadius: 99 }}>
-                          {cluster.totalRecords} record(s)
+                        <span className="export-module-count">
+                          {cluster.totalRecords.toLocaleString('en-IN')} records
                         </span>
                       </div>
 
-                      <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 10 }}>
-                        Name variations detected:
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                          {cluster.names.map((name, i) => (
-                            <span
-                              key={i}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: 6,
-                                background: name.toLowerCase() === cluster.canonical.toLowerCase() ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.1)',
-                                color: name.toLowerCase() === cluster.canonical.toLowerCase() ? '#059669' : '#ef4444',
-                                fontWeight: 700,
-                                fontSize: 10,
-                                border: name.toLowerCase() === cluster.canonical.toLowerCase() ? '1px solid rgba(16,185,129,0.3)' : '1px solid rgba(239,68,68,0.2)',
-                              }}
-                            >
-                              {name} {name.toLowerCase() === cluster.canonical.toLowerCase() ? ' (Target)' : ''}
+                      <div className="merge-chip-row">
+                        {cluster.names.map((name, i) => {
+                          const isTarget = name.toLowerCase() === cluster.canonical.toLowerCase()
+                          return (
+                            <span key={i} className={`merge-name-chip ${isTarget ? 'is-target' : 'is-source'}`}>
+                              {name}{isTarget ? ' (target)' : ''}
                             </span>
-                          ))}
-                        </div>
+                          )
+                        })}
                       </div>
 
                       <button
                         type="button"
+                        className="merge-primary-btn"
                         onClick={() => handleClusterMerge(cluster)}
                         disabled={merging}
-                        style={{
-                          width: '100%',
-                          padding: '7px 12px',
-                          borderRadius: 6,
-                          border: 'none',
-                          background: 'linear-gradient(135deg, #6366f1, #4f46e5)',
-                          color: '#fff',
-                          fontSize: 11,
-                          fontWeight: 800,
-                          cursor: merging ? 'not-allowed' : 'pointer',
-                          boxShadow: '0 2px 8px rgba(99,102,241,0.25)',
-                        }}
                       >
-                        {merging ? 'Merging Cluster...' : `⚡ Merge All Variations to "${cluster.canonical}"`}
+                        {merging ? 'Merging…' : `Merge variations into "${cluster.canonical}"`}
                       </button>
                     </div>
                   ))}
@@ -786,153 +631,80 @@ export default function PersonMergeModal({
           {/* TAB 2: Manual Merge */}
           {activeTab === 'manual' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, fontWeight: 800, marginBottom: 4, color: 'var(--text-primary, #1e293b)' }}>
-                  1. Source {entityType === 'category' ? 'Category' : 'Name'} to Replace (e.g. {entityType === 'category' ? '"food_" or "dining"' : '"father_" or "my father"'}):
-                </label>
-                <select
-                  value={srcName}
-                  onChange={(e) => setSrcName(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-color, #cbd5e1)',
-                    fontSize: 11.5,
-                    background: 'var(--bg-card, #fff)',
-                    color: 'var(--text-primary, #1e293b)',
-                  }}
-                >
-                  <option value="">-- Select Source {entityType === 'category' ? 'Category' : 'Name'} from Database --</option>
+              <label className="merge-field">
+                <span>Source {entityType === 'bank' ? 'bank name' : entityType === 'category' ? 'category' : 'name'} to replace</span>
+                <select value={srcName} onChange={(e) => setSrcName(e.target.value)}>
+                  <option value="">Select source {entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}</option>
                   {allUniqueNames.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
+                    <option key={n} value={n}>{n}</option>
                   ))}
                 </select>
-              </div>
+              </label>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 11, fontWeight: 800, marginBottom: 4, color: 'var(--text-primary, #1e293b)' }}>
-                  2. Target Canonical {entityType === 'category' ? 'Category' : 'Name'} (e.g. {entityType === 'category' ? '"Food & Dining"' : '"Father"'}):
-                </label>
+              <div className="merge-field">
+                <label htmlFor="merge-target-input">Target {entityType === 'bank' ? 'bank name' : entityType === 'category' ? 'category' : 'name'}</label>
                 <input
+                  id="merge-target-input"
                   type="text"
-                  placeholder={`Type target ${entityType === 'category' ? 'category' : 'name'} or select below...`}
+                  placeholder={`Type target ${entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'} or choose below`}
                   value={targetName}
                   onChange={(e) => setTargetName(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-color, #cbd5e1)',
-                    fontSize: 11.5,
-                    background: 'var(--bg-card, #fff)',
-                    color: 'var(--text-primary, #1e293b)',
-                    marginBottom: 6,
-                  }}
                 />
                 <select
+                  aria-label={`Choose existing ${entityType}`}
                   value={targetName}
                   onChange={(e) => setTargetName(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '6px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-color, #cbd5e1)',
-                    fontSize: 11,
-                    background: 'var(--bg-subtle, #f8fafc)',
-                    color: 'var(--text-primary, #1e293b)',
-                  }}
                 >
-                  <option value="">-- Or Pick Existing {entityType === 'category' ? 'Category' : 'Name'} --</option>
+                  <option value="">Or pick an existing {entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}</option>
                   {allUniqueNames.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
+                    <option key={n} value={n}>{n}</option>
                   ))}
                 </select>
               </div>
 
-              {/* Live Data Transformation Preview Card */}
+              {/* Live Preview Card */}
               {mergePreviewStats && (
-                <div
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background: 'linear-gradient(135deg, rgba(99,102,241,0.06) 0%, rgba(16,185,129,0.06) 100%)',
-                    border: '1px solid rgba(99,102,241,0.25)',
-                    marginTop: 4,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ fontSize: 10.5, fontWeight: 800, color: '#4f46e5', textTransform: 'uppercase', letterSpacing: 0.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span>📊 Live Data Transformation Preview</span>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 10.5 }}>
-                    {/* Before Box */}
-                    <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)' }}>
-                      <div style={{ fontWeight: 800, color: '#ef4444', marginBottom: 4, fontSize: 10 }}>
-                        🔴 BEFORE MERGE:
-                      </div>
-                      <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>"{mergePreviewStats.srcName}"</div>
-                      <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        • {mergePreviewStats.srcExpensesCount} Expenses, {mergePreviewStats.srcLendingCount} Lending
-                      </div>
-                      <div style={{ fontSize: 10, fontWeight: 700, color: '#ef4444', marginTop: 2 }}>
-                        {mergePreviewStats.srcTotalCount} separate records (₹{mergePreviewStats.srcSum.toLocaleString('en-IN')})
-                      </div>
+                <div className="merge-preview-card">
+                  <div className="export-section-label" style={{ marginBottom: 2 }}>Preview</div>
+                  <div className="merge-preview-grid">
+                    <div className="merge-preview-box is-before">
+                      <span className="merge-preview-tag">Before</span>
+                      <strong>{mergePreviewStats.srcName}</strong>
+                      <small>
+                        {entityType === 'bank'
+                          ? `${mergePreviewStats.srcExpensesCount.toLocaleString('en-IN')} bank entries`
+                          : entityType === 'category'
+                          ? `${mergePreviewStats.srcExpensesCount.toLocaleString('en-IN')} expenses`
+                          : `${mergePreviewStats.srcExpensesCount} expenses · ${mergePreviewStats.srcLendingCount} lending`}
+                      </small>
                     </div>
-
-                    {/* After Box */}
-                    <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)' }}>
-                      <div style={{ fontWeight: 800, color: '#059669', marginBottom: 4, fontSize: 10 }}>
-                        🟢 FINAL UNIFIED RESULT:
-                      </div>
-                      <div style={{ fontWeight: 800, color: '#059669' }}>"{mergePreviewStats.targetName}"</div>
-                      <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        • {mergePreviewStats.finalExpensesCount} Expenses, {mergePreviewStats.finalLendingCount} Lending
-                      </div>
-                      <div style={{ fontSize: 10, fontWeight: 800, color: '#059669', marginTop: 2 }}>
-                        ✔ All {mergePreviewStats.finalTotalCount} records consolidated!
-                      </div>
+                    <div className="merge-preview-box is-after">
+                      <span className="merge-preview-tag">After</span>
+                      <strong>{mergePreviewStats.targetName}</strong>
+                      <small>
+                        {mergePreviewStats.finalTotalCount.toLocaleString('en-IN')} unified records
+                      </small>
                     </div>
                   </div>
                 </div>
               )}
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', marginTop: 4 }}>
+              <label className="export-pref-check">
                 <input
                   type="checkbox"
                   checked={autoSaveAlias}
                   onChange={(e) => setAutoSaveAlias(e.target.checked)}
-                  style={{ accentColor: '#6366f1', width: 15, height: 15 }}
                 />
-                Remember rule for future manual entries &amp; CSV/PDF imports
+                <span>Remember rule for future entries &amp; imports</span>
               </label>
 
               <button
                 type="button"
+                className="merge-primary-btn"
                 onClick={() => executeMerge(srcName, targetName)}
                 disabled={merging || !srcName || !targetName}
-                style={{
-                  width: '100%',
-                  padding: 10,
-                  borderRadius: 8,
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                  color: '#fff',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: merging || !srcName || !targetName ? 'not-allowed' : 'pointer',
-                  marginTop: 6,
-                  boxShadow: '0 4px 12px rgba(16,185,129,0.3)',
-                }}
               >
-                {merging ? 'Executing Batch Merge...' : '🔀 Confirm & Merge Database Records'}
+                {merging ? 'Merging records…' : 'Confirm & merge records'}
               </button>
             </div>
           )}
@@ -940,51 +712,30 @@ export default function PersonMergeModal({
           {/* TAB 3: Saved Alias Rules */}
           {activeTab === 'rules' && (
             <div>
-              <p style={{ margin: '0 0 10px', fontSize: 11, color: '#64748b' }}>
-                Active auto-normalization alias rules. Future manual entries and CSV/PDF imports will automatically map using these rules:
+              <p className="merge-helper-text">
+                Saved auto-normalization rules apply to future entries and CSV/PDF imports.
               </p>
 
               {Object.keys(aliasRules).length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '18px 10px', background: 'var(--bg-subtle, #f8fafc)', borderRadius: 8, fontSize: 11, color: '#94a3b8' }}>
-                  No active alias rules saved yet. Merge names to auto-create rules!
+                <div className="merge-empty-state">
+                  <h4>No saved rules yet</h4>
+                  <p>Merge labels to automatically create reusable mapping rules.</p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }} className="custom-scrollbar">
-                  {Object.entries(aliasRules).map(([raw, target], index) => (
-                    <div
-                      key={raw}
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        background: 'var(--bg-subtle, #f8fafc)',
-                        border: '1px solid var(--border-color, #e2e8f0)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        fontSize: 11,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 9.5, fontWeight: 900, color: '#6366f1', background: 'rgba(99,102,241,0.1)', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
-                          Sl. {index + 1}
-                        </span>
-                        <span style={{ color: '#ef4444', fontWeight: 700 }}>"{raw}"</span>
-                        <span style={{ color: '#94a3b8', margin: '0 4px' }}>➔</span>
-                        <span style={{ color: '#10b981', fontWeight: 800 }}>"{target}"</span>
+                <div className="merge-rules-list">
+                  {Object.entries(aliasRules).map(([raw, target]) => (
+                    <div key={raw} className="merge-rule-row">
+                      <div className="merge-rule-copy">
+                        <span className="merge-rule-src">{raw}</span>
+                        <span aria-hidden="true" className="merge-rule-arrow">→</span>
+                        <span className="merge-rule-tgt">{target}</span>
                       </div>
                       <button
                         type="button"
+                        className="merge-rule-remove"
                         onClick={() => handleRemoveAlias(raw)}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#ef4444',
-                          fontSize: 10,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
                       >
-                        ✕ Remove Rule
+                        Remove
                       </button>
                     </div>
                   ))}
@@ -994,5 +745,7 @@ export default function PersonMergeModal({
           )}
         </div>
       </div>
-    </div>, document.body)
+    </div>,
+    document.body
+  )
 }

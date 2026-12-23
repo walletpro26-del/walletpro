@@ -1,3 +1,4 @@
+import useToolDialog from './useToolDialog'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { signInWithGoogle } from '../api/auth'
@@ -6,6 +7,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
   const [activeTab, setActiveTab] = useState('expenses')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const dialogRef = useToolDialog(onClose)
 
   async function handleModalGoogleLogin() {
     setError('')
@@ -31,10 +33,10 @@ export default function PreLoginFeaturesModal({ onClose }) {
   ]
 
   return createPortal(
-    <div className="modal-overlay" style={{ zIndex: 10000 }}>
+    <div className="modal-overlay drawer-overlay" style={{ zIndex: 10000 }}>
       <div className="modal-backdrop" onClick={onClose} />
       <div
-        className="modal-container custom-scrollbar"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="WalletVibe features" className="modal-container custom-scrollbar"
         style={{
           maxWidth: 580,
           width: '94%',
@@ -52,7 +54,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
         {/* Header */}
         <div
           style={{
-            background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #312e81 100%)',
+            background: 'var(--primary-gradient)',
             padding: '20px 20px 16px',
             color: '#fff',
             position: 'relative',
@@ -83,12 +85,12 @@ export default function PreLoginFeaturesModal({ onClose }) {
                 width: 42,
                 height: 42,
                 borderRadius: 12,
-                background: 'linear-gradient(135deg, #6366f1, #4f46e5)',
+                background: 'var(--accent-600)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: 22,
-                boxShadow: '0 4px 12px rgba(99,102,241,0.4)',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.22)',
               }}
             >
               ⚡
@@ -97,7 +99,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900, letterSpacing: '-0.3px' }}>
                 WalletVibe Pro Features
               </h3>
-              <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#a5b4fc' }}>
+              <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#c2dfcd' }}>
                 Explore everything WalletVibe offers for personal finance & ledgers
               </p>
             </div>
@@ -127,7 +129,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
                   borderRadius: 8,
                   border: 'none',
                   background: activeTab === tab.id ? '#ffffff' : 'transparent',
-                  color: activeTab === tab.id ? '#312e81' : '#cbd5e1',
+                  color: activeTab === tab.id ? '#202b27' : '#d4ded7',
                   fontSize: 11,
                   fontWeight: 800,
                   cursor: 'pointer',
@@ -152,7 +154,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
           {activeTab === 'expenses' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(99,102,241,0.1)', color: '#6366f1', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'var(--accent-50)', color: 'var(--accent-600)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>
                   💸
                 </div>
                 <div>
@@ -220,7 +222,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
                 <div>
                   <h4 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
                     Bank Statements & Auto Sync
-                    <span style={{ fontSize: 8, background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', color: '#fff', padding: '2px 6px', borderRadius: 99, fontWeight: 800 }}>ULTRA</span>
+                    <span style={{ fontSize: 8, background: 'var(--ultra-600)', color: '#fff', padding: '2px 6px', borderRadius: 99, fontWeight: 700 }}>ULTRA</span>
                   </h4>
                   <p style={{ margin: 0, fontSize: 11.5, color: '#64748b', lineHeight: 1.5 }}>
                     Import Bank Statements manually via AI PDF/CSV, or link your bank directly for automated transaction sync.
@@ -230,7 +232,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
 
               <div style={{ background: 'var(--bg-subtle, #f8fafc)', borderRadius: 10, padding: 12, border: '1px solid var(--border-color, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: '#8b5cf6' }}>✨</span> Automatic Bank Sync via Account Aggregator Framework (Ultra)
+                  <span style={{ color: 'var(--ultra-600)' }}>✨</span> Automatic Bank Sync via Account Aggregator Framework (Ultra)
                 </div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ color: '#10b981' }}>✓</span> Gemini AI Extraction for PDFs, Audio, Images & Excel
@@ -351,16 +353,16 @@ export default function PreLoginFeaturesModal({ onClose }) {
               padding: '12px 20px',
               borderRadius: 10,
               border: 'none',
-              background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+              background: 'var(--accent-600)',
               color: '#ffffff',
               fontSize: 14,
-              fontWeight: 800,
+              fontWeight: 700,
               cursor: loading ? 'not-allowed' : 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 10,
-              boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)',
+              boxShadow: '0 3px 12px rgba(40, 99, 72, 0.25)',
               transition: 'all 0.2s ease',
             }}
           >

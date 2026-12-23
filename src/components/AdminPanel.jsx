@@ -3,7 +3,7 @@ import AdminPanelView from './AdminPanelView'
 import { db } from '../firebase'
 import { collection, getDocs } from 'firebase/firestore'
 import { getAppConfig, updateAppConfig, invalidateConfigCache } from '../api/appConfig'
-import { showConfirm } from './CustomDialogModal'
+import { showConfirm, showPrompt } from './CustomDialogModal'
 import {
   isAdminEmail,
   getAllSubscriptions,
@@ -220,10 +220,14 @@ export default function AdminPanel({ auth, onClose }) {
 
   async function handleRevoke(userId, orderId, userEmail) {
     if (!userId) return
-    const reason = window.prompt(
-      `Deactivate/Revoke subscription for ${userEmail || 'user'}? Enter reason:`,
-      'Account deactivated by admin'
-    )
+    const reason = await showPrompt({
+      title: 'Revoke Subscription',
+      message: `Enter a reason for deactivating ${userEmail || 'this user'}:`,
+      defaultValue: 'Account deactivated by admin',
+      confirmText: 'Revoke Access',
+      variant: 'danger',
+      icon: '⚠️',
+    })
     if (reason === null) return
 
     setSaving(true)
@@ -453,13 +457,21 @@ export default function AdminPanel({ auth, onClose }) {
     return { ...sub, expiresDate: expiresDate && !isNaN(expiresDate) ? expiresDate : null, isSuperAdmin, isActive, isPending: !isSuperAdmin && !isActive && (sub.status === 'pending_verification' || sub.status === 'registered') }
   })
 
-  function accountAction(action, account) {
+  async function accountAction(action, account) {
     const target = account.email || account.userId || account.id
     if (action === 'monthly' || action === 'yearly') handleManualSet('active', target, action)
     if (action === 'deactivate') handleManualSet('revoked', target)
     if (action === 'delete') handleDeleteAccount(target)
     if (action === 'custom') {
-      const days = window.prompt('Number of days to add:', '30')
+      const days = await showPrompt({
+        title: 'Grant Custom Days',
+        message: `Enter number of access days to add for ${target}:`,
+        defaultValue: '30',
+        inputType: 'number',
+        confirmText: 'Apply Days',
+        variant: 'primary',
+        icon: '📅',
+      })
       if (days && Number.isFinite(Number(days)) && Number(days) > 0) handleManualSet('active', target, String(Number(days)))
     }
     if (action === 'nudge') {

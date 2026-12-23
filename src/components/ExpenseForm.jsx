@@ -1,7 +1,6 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachments'
 import MultiSelectCombobox from './MultiSelectCombobox'
-import QuickFillModal from './QuickFillModal'
 import { normalizePersonName } from '../api/entityNormalizer'
 import ExpenseDetailsField from './ExpenseDetailsField'
 import { getDetailSuggestions } from '../utils/expenseDetailSuggestions'
@@ -26,10 +25,6 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   const [attachmentError, setAttachmentError] = useState('')
   const [attachmentSuccess, setAttachmentSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [selectedQuickFill, setSelectedQuickFill] = useState(null)
-  const [isQuickFillModalOpen, setIsQuickFillModalOpen] = useState(false)
-  const [importedNotice, setImportedNotice] = useState('')
-  const chipsRef = useRef(null)
   const detailSuggestions = useMemo(() => getDetailSuggestions(suggestions?.detailPatterns, form.category, form.forWhom), [suggestions?.detailPatterns, form.category, form.forWhom])
 
   function changeContext(key, value) {
@@ -72,40 +67,6 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   }, [editData?.id])
 
   function set(key, val) { setForm((s) => ({ ...s, [key]: val })) }
-
-  function handleQuickFillClick(qf) {
-    setSelectedQuickFill(qf)
-    setIsQuickFillModalOpen(true)
-  }
-
-  function handleImportFromModal(customizedData) {
-    setForm((s) => ({
-      ...s,
-      date: customizedData.date || s.date,
-      forWhom: customizedData.forWhom || s.forWhom,
-      category: customizedData.category || s.category,
-      details: customizedData.details ?? s.details,
-      amount: customizedData.amount !== undefined ? customizedData.amount : s.amount,
-      paymentMode: customizedData.paymentMode || s.paymentMode,
-      remarks: customizedData.remarks || s.remarks,
-    }))
-    setImportedNotice(`⚡ Imported "${customizedData.details || customizedData.category}" into form!`)
-    setTimeout(() => setImportedNotice(''), 3500)
-  }
-
-  function handleDirectSaveFromModal(savePayload) {
-    setIsSubmitting(true)
-    onSave({
-      ...savePayload,
-      forWhom: normalizePersonName(savePayload.forWhom || 'Self'),
-      formType: 'expense',
-      fileData: null,
-      fileName: '',
-      mimeType: '',
-    })
-    setImportedNotice(`✔ Saved "${savePayload.details || savePayload.category}" directly!`)
-    setTimeout(() => setImportedNotice(''), 3500)
-  }
 
   async function handleFile(e) {
     const f = e.target.files?.[0]
@@ -170,17 +131,6 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
 
   return (
     <div className="expense-entry animate-fade-in" style={{ position: 'relative', zIndex: 10 }}>
-      {/* Quick Fill Review & Customization Modal */}
-      <QuickFillModal
-        isOpen={isQuickFillModalOpen}
-        onClose={() => setIsQuickFillModalOpen(false)}
-        quickFillItem={selectedQuickFill}
-        suggestions={suggestions}
-        onImport={handleImportFromModal}
-        onDirectSave={handleDirectSaveFromModal}
-        loading={loading}
-      />
-
       {editData && (
         <div className="edit-banner">
           <span><i className="fas fa-edit"></i> Editing Record</span>
@@ -188,135 +138,27 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
         </div>
       )}
 
-      {/* Imported Confirmation Toast */}
-      {importedNotice && (
-        <div
-          className="animate-fade-in"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '6px 12px',
-            marginBottom: 10,
-            borderRadius: 10,
-            background: 'linear-gradient(135deg, rgba(79, 70, 229, 0.12) 0%, rgba(16, 185, 129, 0.12) 100%)',
-            border: '1px solid rgba(79, 70, 229, 0.25)',
-            color: 'var(--text-primary)',
-            fontSize: 11.5,
-            fontWeight: 800,
-            boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-          }}
-        >
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <i className="fas fa-bolt" style={{ color: '#f59e0b' }}></i> {importedNotice}
-          </span>
-          <button
-            type="button"
-            onClick={() => setImportedNotice('')}
-            style={{ border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 900 }}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Quick Fill Chips Bar */}
-      {suggestions?.quickFills?.length > 0 && !editData && (
-        <div className="chips-wrapper" style={{ marginBottom: 10 }}>
-          <div className="chips-header" style={{ fontSize: 9.5, fontWeight: 900, color: 'var(--text-muted, #64748b)', letterSpacing: 0.5, display: 'flex', alignItems: 'center', gap: 5 }}>
-            <i className="fas fa-bolt" style={{ color: '#f59e0b' }}></i> <span>Quick Fill</span>
-            <span style={{ fontSize: 8.5, fontWeight: 700, color: '#94a3b8', marginLeft: 'auto' }}>
-              Tap to customize &amp; import
-            </span>
-          </div>
-          <div className="chips-scroll-row">
-            <button className="chips-scroll-btn" type="button" onClick={() => chipsRef.current?.scrollBy(-120, 0)} style={{ color: '#94a3b8' }}>
-              <i className="fas fa-chevron-left"></i>
-            </button>
-            <div className="chips-container no-scrollbar" ref={chipsRef} style={{ padding: '2px 2px 4px', gap: 6 }}>
-              {suggestions.quickFills.map((qf, i) => (
-                <button
-                  key={i}
-                  className="chip"
-                  type="button"
-                  onClick={() => handleQuickFillClick(qf)}
-                  title="Click to preview, edit & import"
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    padding: '5px 11px',
-                    borderRadius: 99,
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    background: 'var(--bg-card, #ffffff)',
-                    color: 'var(--text-secondary, #475569)',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  <span style={{ color: '#4f46e5', fontWeight: 900 }}>₹{qf.amount || 0}</span>
-                  <span style={{ opacity: 0.4 }}>·</span>
-                  <span className="quick-fill-preview">{qf.label}</span>
-                </button>
-              ))}
-            </div>
-            <button className="chips-scroll-btn" type="button" onClick={() => chipsRef.current?.scrollBy(120, 0)} style={{ color: '#94a3b8' }}>
-              <i className="fas fa-chevron-right"></i>
-            </button>
-          </div>
-        </div>
-      )}
-
       <form onSubmit={handleSubmit}>
-        {/* Date + Amount + Attach (Compact & Balanced Full-Width Layout) */}
-        <div className="expense-amount-row" style={{ display: 'flex', gap: 8, alignItems: 'stretch', flexWrap: 'nowrap', width: '100%', marginBottom: 10 }}>
-          <div
-            className="compact-input-block date-input-block"
-            style={{
-              flex: '1 1 138px',
-              maxWidth: 160,
-              minWidth: 0,
-              padding: '6px 9px',
-              borderRadius: 11,
-              border: '1.5px solid var(--border-color, #e2e8f0)',
-              background: 'var(--bg-card, #ffffff)',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.02)',
-            }}
-          >
-            <label style={{ fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: 2, display: 'block', letterSpacing: 0.5 }}>
-              Date
-            </label>
+        {/* Date + Amount + Attach */}
+        <div className="expense-amount-row">
+          <div className="compact-input-block entry-compact-block date-input-block">
+            <label htmlFor="expense-date-input">Date</label>
             <input
+              id="expense-date-input"
               aria-label="Expense date"
               type="date"
               value={form.date}
               onChange={(e) => set('date', e.target.value)}
               required
-              style={{ padding: '2px 0', fontSize: 12.5, fontWeight: 700, width: '100%', boxSizing: 'border-box', border: 'none', background: 'transparent', color: 'var(--text-primary)' }}
             />
           </div>
 
-          <div
-            className="compact-input-block amount-input-block"
-            style={{
-              flex: '1.5 1 160px',
-              minWidth: 0,
-              padding: '6px 12px',
-              borderRadius: 11,
-              border: '1.5px solid var(--border-color, #e2e8f0)',
-              background: 'var(--bg-card, #ffffff)',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.02)',
-            }}
-          >
-            <label style={{ fontSize: 8.5, fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: 2, display: 'block', letterSpacing: 0.5 }}>
-              Amount
-            </label>
-            <div className="amount-row" style={{ display: 'flex', alignItems: 'center' }}>
-              <span className="currency-sym" style={{ fontSize: 18, fontWeight: 900, marginRight: 4, color: '#4f46e5' }}>₹</span>
+          <div className="compact-input-block entry-compact-block amount-input-block">
+            <label htmlFor="expense-amount-input">Amount</label>
+            <div className="amount-row">
+              <span className="currency-sym">₹</span>
               <input
+                id="expense-amount-input"
                 aria-label="Expense amount"
                 type="number"
                 step="0.01"
@@ -325,40 +167,20 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
                 value={form.amount}
                 onChange={(e) => set('amount', e.target.value)}
                 required
-                style={{ padding: '0', fontSize: 20, fontWeight: 900, width: '100%', boxSizing: 'border-box', border: 'none', background: 'transparent', color: 'var(--text-primary)' }}
               />
             </div>
           </div>
 
           <label
-            className="attach-btn"
+            className={`attach-btn entry-attach-btn${form.fileData ? ' has-file' : ''}`}
             title="Attach Image or PDF (Max 130 KB)"
-            style={{
-              flex: '0 0 50px',
-              padding: '5px 7px',
-              borderRadius: 11,
-              border: '1.5px dashed var(--border-color, #cbd5e1)',
-              background: form.fileData ? 'rgba(99,102,241,0.08)' : 'var(--bg-subtle, #f8fafc)',
-              boxSizing: 'border-box',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: 0,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
           >
-            <div className="attach-icon" style={{ fontSize: 13, color: form.fileData ? '#4f46e5' : '#64748b' }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
-            </div>
-            <span className="attach-label" style={{ fontSize: 8, fontWeight: 800, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 44, color: form.fileData ? '#4f46e5' : '#64748b' }}>
-              {fileLabel}
-            </span>
-            <input type="file" accept="image/*,application/pdf" style={{ display: 'none' }} onChange={handleFile} />
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
+            <span className="attach-label">{fileLabel}</span>
+            <input type="file" aria-label="Attach expense receipt" accept="image/*,application/pdf" onChange={handleFile} />
             {form.fileData && (
-              <button type="button" className="attach-remove" onClick={(e) => { e.preventDefault(); clearFile() }}>
-                <i className="fas fa-times"></i>
+              <button type="button" className="attach-remove" aria-label="Remove attachment" onClick={(e) => { e.preventDefault(); clearFile() }}>
+                ×
               </button>
             )}
           </label>
@@ -366,7 +188,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
 
         {/* Attachment Preview & Status */}
         {(form.fileData || existingAttachmentPreview || loadingAttachment || attachmentError) && (
-          <div style={{ marginTop: 12, padding: 10, background: 'var(--slate-50)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+          <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
                 Attachment Preview
@@ -451,14 +273,14 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
           className="btn-primary expense-save-button"
           disabled={loading}
           style={{
-            background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #6366f1 100%)',
-            boxShadow: '0 6px 20px -2px rgba(79, 70, 229, 0.4)',
-            fontWeight: 900,
-            fontSize: 13.5,
+            background: 'var(--accent-600)',
+            boxShadow: '0 2px 8px rgba(40, 99, 72, 0.2)',
+            fontWeight: 650,
+            fontSize: 14,
             padding: '12px 18px',
-            borderRadius: 12,
-            letterSpacing: '0.4px',
-            transition: 'all 0.15s ease',
+            borderRadius: 10,
+            letterSpacing: '0',
+            transition: 'background 0.15s ease',
           }}
         >
           {loading ? (

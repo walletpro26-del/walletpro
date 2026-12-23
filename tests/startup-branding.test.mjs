@@ -17,17 +17,19 @@ test('web and Android launch surfaces use matching charcoal colors', () => {
   assert.doesNotMatch(read('app/build.gradle'), /#0F172A/i)
 })
 
-test('one plain startup spinner replaces the second branded splash', () => {
+test('the launch handoff adds no web spinner or extra TWA splash', () => {
   const html = read('index.html')
   const startup = html.slice(html.indexOf('<div id="startup-loader"'), html.indexOf('<script type="module"'))
-  assert.equal((startup.match(/animation:wv-spin/g) || []).length, 1)
-  assert.doesNotMatch(startup, /<svg|<img|#6366f1|#818cf8|#a855f7|#0f172a/i)
+  assert.match(startup, /background:#202b27/)
+  assert.doesNotMatch(startup, /animation:|<svg|<img/i)
+  assert.doesNotMatch(read('app/src/main/AndroidManifest.xml'), /SPLASH_IMAGE_DRAWABLE/)
+  assert.match(read('src/components/WalletVibeLogo.jsx'), /src="\/favicon\.svg"/)
   assert.match(read('src/App.jsx'), /if \(!authReady\)\s*{\s*return null/)
   assert.match(read('src/App.jsx'), /getElementById\('startup-loader'\)\?\.remove\(\)/)
 })
 
 test('installed clients can revalidate the startup shell after deployment', () => {
   assert.match(read('src/main.jsx'), /updateViaCache: 'none'/)
-  assert.match(read('public/service-worker.js'), /walletvibe-cache-v11/)
+  assert.match(read('public/service-worker.js'), /walletvibe-cache-v(?:1[1-9]|[2-9]\d+)/)
   assert.match(read('netlify.toml'), /for = "\/manifest.json"[\s\S]*?Cache-Control = "no-cache"/)
 })
