@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom'
 import { isAdminEmail } from '../api/subscription'
 import { extractValidGeminiKeys } from '../api/pdfExtractor'
 import { checkIsPwaInstalled, checkIsStandaloneMode, useAndroidApkUrl } from './InstallBanner'
+import { findAndroidUpdate, installedAndroidVersionCode, rememberAndroidDownload } from '../utils/androidRelease'
+import { requestNotificationPermission } from '../utils/notification'
 import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { showConfirm, showAlert } from './CustomDialogModal'
 
@@ -24,6 +26,8 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   const [confirmStep, setConfirmStep] = useState(0)
   const confirmationRef = useToolDialog(() => setConfirmStep(0), confirmStep > 0)
   const [confirmInput, setConfirmInput] = useState('')
+  const [androidCheckState, setAndroidCheckState] = useState({ status: 'idle', release: null })
+  const [notifPermission, setNotifPermission] = useState(() => (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'unsupported')
 
   function handleSave() {
     localStorage.setItem('wv_theme', theme)
@@ -101,6 +105,26 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   const apk = useAndroidApkUrl(!checkIsStandaloneMode())
   const keyCount = extractValidGeminiKeys(geminiApiKey).length
 
+  async function handleCheckAndroidUpdate() {
+    if (!installedAndroidVersionCode) return
+    setAndroidCheckState({ status: 'checking', release: null })
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 6000)
+    try {
+      const release = await findAndroidUpdate(installedAndroidVersionCode, controller.signal)
+      setAndroidCheckState({ status: release ? 'available' : 'current', release })
+    } catch {
+      setAndroidCheckState({ status: 'unavailable', release: null })
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  async function handleEnableNotifications() {
+    const result = await requestNotificationPermission()
+    setNotifPermission(result)
+  }
+
   async function showInstallHelp() {
     await showAlert({
       title: 'Install WalletVibe',
@@ -170,10 +194,43 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
               <h4 id="settings-storage">Device &amp; offline data</h4>
               <div className="settings-row">
                 <span>Installation</span>
-                {apk ? <a className="settings-install-link" href={apk}>Download Android APK</a> : isInstalled
+                {installedAndroidVersionCode > 0
+                  ? <span className="settings-meta">Android app (build {installedAndroidVersionCode})</span>
+                  : apk ? <a className="settings-install-link" href={apk}>Download Android APK</a> : isInstalled
                   ? <span className="settings-meta">Installed</span>
                   : <button type="button" onClick={showInstallHelp}>Install web app</button>}
               </div>
+              {installedAndroidVersionCode > 0 && (
+                <div className="settings-row">
+                  <span>Android updates</span>
+                  {androidCheckState.status === 'available' && androidCheckState.release ? (
+                    <a
+                      className="settings-install-link"
+                      href={androidCheckState.release.download}
+                      download
+                      onClick={() => rememberAndroidDownload(androidCheckState.release.code)}
+                    >
+                      Update to v{androidCheckState.release.name}
+                    </a>
+                  ) : (
+                    <button type="button" onClick={handleCheckAndroidUpdate} disabled={androidCheckState.status === 'checking'}>
+                      {androidCheckState.status === 'checking' ? 'Checking…' : androidCheckState.status === 'current' ? 'Up to date' : androidCheckState.status === 'unavailable' ? 'Retry check' : 'Check for update'}
+                    </button>
+                  )}
+                </div>
+              )}
+              {notifPermission !== 'unsupported' && (
+                <div className="settings-row">
+                  <span>Update alerts</span>
+                  {notifPermission === 'granted' ? (
+                    <span className="settings-meta">Enabled</span>
+                  ) : notifPermission === 'denied' ? (
+                    <span className="settings-meta">Blocked in settings</span>
+                  ) : (
+                    <button type="button" onClick={handleEnableNotifications}>Enable</button>
+                  )}
+                </div>
+              )}
               <div className="settings-row">
                 <span>Cached records</span>
                 <div className="settings-action-group" role="group" aria-label="Cached records">

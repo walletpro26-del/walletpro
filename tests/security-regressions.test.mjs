@@ -81,3 +81,26 @@ test('service worker excludes authenticated endpoints and serves cached hashed a
   assert.equal(await (await response).text(), 'cached')
   assert.equal(networkCalls, 0)
 })
+
+test('service worker bypasses HTTP cache on navigations and stores shell under root', async () => {
+  const handlers = {}
+  const calls = []
+  const stored = []
+  const c = vm.createContext({
+    URL,
+    Response,
+    fetch: async (url, init) => { calls.push({ url, init }); return new Response('<html>fresh</html>', { status: 200 }) },
+    caches: { open: async () => ({ match: async () => null, put: async (key) => { stored.push(key) } }) },
+    self: { location: { origin: 'https://app.test' }, addEventListener: (name, handler) => { handlers[name] = handler } },
+  })
+  vm.runInContext(fs.readFileSync(new URL('../public/service-worker.js', import.meta.url), 'utf8'), c)
+  let response
+  handlers.fetch({
+    request: { method: 'GET', mode: 'navigate', url: 'https://app.test/?wv_r=123', headers: { has: () => false } },
+    respondWith: value => { response = value },
+  })
+  assert.equal(await (await response).text(), '<html>fresh</html>')
+  assert.equal(calls[0].init?.cache, 'no-store')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(stored, ['/'])
+})

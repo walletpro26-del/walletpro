@@ -4,16 +4,17 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v24'
+const CACHE_NAME = 'walletvibe-cache-v25'
 const VERSION_KEY = 'wv-deployed-version'
 
-// On install — cache shell assets
+// On install — cache fresh shell assets (bypassing HTTP disk cache)
 self.addEventListener('install', (event) => {
   self.skipWaiting() // activate immediately
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['/'])
-    ).catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const response = await fetch('/', { cache: 'reload' })
+      if (response && response.ok) await cache.put('/', response)
+    }).catch(() => {})
   )
 })
 
@@ -87,13 +88,15 @@ self.addEventListener('fetch', (event) => {
   if (req.mode !== 'navigate' && !/\.(png|ico|svg|webmanifest)$/.test(url.pathname)) return
 
   event.respondWith(
-    fetch(req)
+    (req.mode === 'navigate'
+      ? fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
+      : fetch(req))
       .then((res) => {
         if (res && res.ok) {
           const isSameOrigin = url.origin === self.location.origin
           if (isSameOrigin) {
             const copy = res.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {})
+            caches.open(CACHE_NAME).then((cache) => cache.put(req.mode === 'navigate' ? '/' : req, copy)).catch(() => {})
           }
         }
         return res
@@ -127,9 +130,11 @@ self.addEventListener('notificationclick', (event) => {
   )
 })
 
-// Periodic version check message from app
+// Periodic version check & immediate activation messages from app
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'CHECK_VERSION') {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  } else if (event.data?.type === 'CHECK_VERSION') {
     checkAndNotifyVersion(event.source)
   }
 })

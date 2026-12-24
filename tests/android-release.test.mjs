@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { serveAndroidRelease } from '../netlify/functions/android-release.js'
+import { markAndroidUpdateNotified, shouldNotifyAndroidUpdate } from '../src/utils/androidRelease.js'
 import manifest from '../twa-manifest.json' with { type: 'json' }
 
 const code = manifest.appVersionCode
@@ -36,4 +37,15 @@ test('website downloads serve the current and versioned APK with attachment head
   })).status, 404)
   assert.equal((await serveAndroidRelease(request('/downloads/unrelated.apk'), load)).status, 404)
   assert.equal((await serveAndroidRelease(request('/api/android-release', 'POST'), load)).status, 405)
+})
+
+test('Android update notification deduplication notifies once per versionCode', () => {
+  const data = new Map()
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }
+  assert.equal(shouldNotifyAndroidUpdate(113, storage), true)
+  markAndroidUpdateNotified(113, storage)
+  assert.equal(shouldNotifyAndroidUpdate(113, storage), false)
+  assert.equal(shouldNotifyAndroidUpdate(112, storage), false)
+  assert.equal(shouldNotifyAndroidUpdate(114, storage), true)
+  assert.equal(shouldNotifyAndroidUpdate(0, storage), false)
 })

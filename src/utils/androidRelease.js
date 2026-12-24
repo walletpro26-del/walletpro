@@ -1,5 +1,6 @@
 const installedKey = 'wv_android_version_code'
 const pendingKey = 'wv_android_pending_version_code'
+const notifiedKey = 'wv_android_notified_version_code'
 
 function versionCode(value) {
   if (typeof value !== 'number' && typeof value !== 'string') return 0
@@ -49,6 +50,23 @@ export function confirmAndroidUpdate(installed) {
     const expected = versionCode(localStorage.getItem(pendingKey))
     if (!expected || installed < expected) return false
     localStorage.removeItem(pendingKey)
+    localStorage.removeItem(notifiedKey)
     return true
   } catch { return false }
+}
+
+export function shouldNotifyAndroidUpdate(code, storage = typeof localStorage === 'undefined' ? null : localStorage) {
+  const validCode = versionCode(code)
+  if (!validCode || !storage) return false
+  try {
+    return versionCode(storage.getItem(notifiedKey)) < validCode
+  } catch {
+    return false
+  }
+}
+
+export function markAndroidUpdateNotified(code, storage = typeof localStorage === 'undefined' ? null : localStorage) {
+  const validCode = versionCode(code)
+  if (!validCode || !storage) return
+  try { storage.setItem(notifiedKey, String(validCode)) } catch {}
 }

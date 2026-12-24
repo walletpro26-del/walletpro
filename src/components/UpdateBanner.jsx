@@ -1,15 +1,77 @@
 import { useEffect, useState } from 'react'
-import { confirmAndroidUpdate, findAndroidUpdate, installedAndroidVersionCode, rememberAndroidDownload } from '../utils/androidRelease.js'
+import {
+  confirmAndroidUpdate,
+  findAndroidUpdate,
+  installedAndroidVersionCode,
+  markAndroidUpdateNotified,
+  rememberAndroidDownload,
+  shouldNotifyAndroidUpdate,
+} from '../utils/androidRelease.js'
+import { sendNativeNotification } from '../utils/notification.js'
 
 const pendingKey = 'wv_update_pending'
+const reloadParam = 'wv_r'
 const currentVersion = __WV_BUILD_VERSION__
 
 async function deployedVersion(signal) {
-  const response = await fetch('/version.json', { cache: 'no-store', signal })
+  const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store', signal })
   if (!response.ok) throw new Error('Version check failed')
   const { version } = await response.json()
   if (typeof version !== 'string' || !version) throw new Error('Missing release version')
   return version
+}
+
+function consumeReloadMarker() {
+  try {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has(reloadParam)) return false
+    url.searchParams.delete(reloadParam)
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function clearAppShellCaches() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys()
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith('walletvibe-cache-') || key === 'wv-meta')
+          .map((key) => caches.delete(key))
+      )
+    }
+  } catch {
+    // Proceeding with a cache-busted navigation still bypasses HTTP cache.
+  }
+}
+
+async function refreshServiceWorker() {
+  if (!('serviceWorker' in navigator)) return
+  try {
+    const registration = await Promise.race([
+      navigator.serviceWorker.getRegistration(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ])
+    if (!registration) return
+    await Promise.race([
+      registration.update(),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ])
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+    }
+  } catch {
+    // Ignore transient SW update errors so the fresh page load still proceeds.
+  }
+}
+
+function navigateFresh() {
+  const url = new URL(window.location.href)
+  url.searchParams.set(reloadParam, String(Date.now()))
+  window.location.replace(url.toString())
 }
 
 export default function UpdateBanner({ floating = false }) {
@@ -24,6 +86,7 @@ export default function UpdateBanner({ floating = false }) {
   useEffect(() => {
     if (import.meta.env.DEV) return
     const controller = new AbortController()
+    const reloaded = consumeReloadMarker()
     let checking = false
     try {
       const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null')
@@ -33,7 +96,12 @@ export default function UpdateBanner({ floating = false }) {
           setNotice({ text: 'WalletVibe is up to date.', tone: 'success' })
         } else {
           setAvailable(pending.to)
-          setNotice({ text: 'The update did not finish. Try again when connected.', tone: 'warning' })
+          setNotice({
+            text: reloaded
+              ? 'The update is still rolling out or blocked by cache. Please retry in a moment.'
+              : 'The update did not finish. Try again when connected.',
+            tone: 'warning',
+          })
         }
       }
     } catch {
@@ -45,7 +113,12 @@ export default function UpdateBanner({ floating = false }) {
       checking = true
       try {
         const version = await deployedVersion(controller.signal)
-        if (!controller.signal.aborted) setAvailable(version === currentVersion ? '' : version)
+        if (!controller.signal.aborted) {
+          setAvailable(version === currentVersion ? '' : version)
+          if (version === currentVersion) {
+            setNotice((prev) => (prev?.tone === 'warning' ? null : prev))
+          }
+        }
       } catch {
         // An offline background check should leave the current notice in place.
       } finally {
@@ -77,14 +150,26 @@ export default function UpdateBanner({ floating = false }) {
       setNotice({ text: 'WalletVibe for Android has been updated.', tone: 'success' })
     }
     let activeCheck
-    async function checkAndroid() {
-      if (activeCheck || document.visibilityState === 'hidden') return
+    async function checkAndroid(forceReveal = false) {
+      if (forceReveal) setDismissedAndroid(0)
+      if (activeCheck || (!forceReveal && document.visibilityState === 'hidden')) return
       const controller = new AbortController()
       activeCheck = controller
       const timeout = setTimeout(() => controller.abort(), 5000)
       try {
         const release = await findAndroidUpdate(installedAndroidVersionCode, controller.signal)
-        if (!controller.signal.aborted) setAndroidUpdate(release)
+        if (!controller.signal.aborted) {
+          setAndroidUpdate(release)
+          if (release && typeof Notification !== 'undefined' && Notification.permission === 'granted' && shouldNotifyAndroidUpdate(release.code)) {
+            const sent = await sendNativeNotification(`WalletVibe ${release.name} is ready`, {
+              body: 'Tap to download and update in place without uninstalling or losing your data.',
+              tag: 'wv-android-update',
+              url: '/?action=update',
+              requireInteraction: false,
+            })
+            if (sent) markAndroidUpdateNotified(release.code)
+          }
+        }
       } catch {
         // Keep the last release notice on temporary network failures.
       } finally {
@@ -92,15 +177,31 @@ export default function UpdateBanner({ floating = false }) {
         activeCheck = null
       }
     }
-    checkAndroid()
-    const timer = setInterval(checkAndroid, 5 * 60 * 1000)
-    window.addEventListener('online', checkAndroid)
-    document.addEventListener('visibilitychange', checkAndroid)
+
+    function handleDeepLinkCheck() {
+      checkAndroid(true)
+    }
+    function handleRoutineCheck() {
+      checkAndroid(false)
+    }
+
+    if (window.__wv_pending_android_update_check) {
+      window.__wv_pending_android_update_check = false
+      checkAndroid(true)
+    } else {
+      checkAndroid(false)
+    }
+
+    const timer = setInterval(handleRoutineCheck, 5 * 60 * 1000)
+    window.addEventListener('online', handleRoutineCheck)
+    document.addEventListener('visibilitychange', handleRoutineCheck)
+    window.addEventListener('wv-check-android-update', handleDeepLinkCheck)
     return () => {
       activeCheck?.abort()
       clearInterval(timer)
-      window.removeEventListener('online', checkAndroid)
-      document.removeEventListener('visibilitychange', checkAndroid)
+      window.removeEventListener('online', handleRoutineCheck)
+      document.removeEventListener('visibilitychange', handleRoutineCheck)
+      window.removeEventListener('wv-check-android-update', handleDeepLinkCheck)
     }
   }, [])
 
@@ -124,7 +225,8 @@ export default function UpdateBanner({ floating = false }) {
         return
       }
       try { sessionStorage.setItem(pendingKey, JSON.stringify({ from: currentVersion, to: version })) } catch {}
-      window.location.reload()
+      await Promise.all([clearAppShellCaches(), refreshServiceWorker()])
+      navigateFresh()
     } catch {
       setNotice({ text: 'Could not check for the update. Check your connection and retry.', tone: 'warning' })
     } finally {
@@ -140,8 +242,8 @@ export default function UpdateBanner({ floating = false }) {
       <div role="status" aria-live="polite" className="app-update-copy">
         <strong>Android update available</strong>
         <span>{requestedAndroid === androidUpdate.code
-          ? 'Open the APK and choose Update to keep your data.'
-          : `WalletVibe ${androidUpdate.name} is ready for Android 9 or newer.`}</span>
+          ? 'Open the downloaded APK and tap Update — your old app is replaced with all data kept.'
+          : `WalletVibe ${androidUpdate.name} is ready. Install directly over this app (Android 9+).`}</span>
       </div>
       <a className="app-update-download" href={androidUpdate.download} download onClick={() => {
         rememberAndroidDownload(androidUpdate.code)

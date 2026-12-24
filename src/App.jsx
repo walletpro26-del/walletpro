@@ -194,6 +194,9 @@ export default function App() {
           setShowBankSearch(true)
         } else if (['settings', 'config'].includes(act)) {
           setShowSettings(true)
+        } else if (['update', 'android-update'].includes(act)) {
+          window.__wv_pending_android_update_check = true
+          window.dispatchEvent(new CustomEvent('wv-check-android-update'))
         }
         // Clean query parameter after triggering action cleanly
         window.history.replaceState(window.history.state, '', window.location.pathname)
@@ -740,6 +743,7 @@ export default function App() {
         onOpenCsvImport={(mode) => setCsvImportModalType(mode)}
         onOpenRatingModal={() => setShowRatingModal(true)}
         onMergeRecords={() => setShowMergeModal(true)}
+        onAbout={() => setShowAboutModal(true)}
       >
         <div className="tab-bar-inner" role="tablist" aria-label="Primary sections">
           <button
@@ -964,29 +968,23 @@ export default function App() {
           </Suspense>
         )}
 
-        <div className="app-footer">
-          <p>© {new Date().getFullYear()} <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer">MountZoha</a> (<a href="mailto:walletpro26@gmail.com">walletpro26@gmail.com</a>)</p>
-          <div style={{ marginBottom: 6 }}>
-            <a href="#about" onClick={(e) => { e.preventDefault(); setShowAboutModal(true) }} style={{ fontWeight: 600, color: 'var(--accent-600)', fontSize: 11.5 }}>
-              About App &amp; How to Use
-            </a>
-          </div>
-          <div className="footer-legal-links" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, alignItems: 'center' }}>
-            <a href="#privacy" onClick={(e) => { e.preventDefault(); setLegalModalTab('privacy') }}>Privacy Policy</a>
-            <span className="footer-divider">•</span>
-            <a href="#terms" onClick={(e) => { e.preventDefault(); setLegalModalTab('terms') }}>Terms &amp; Conditions</a>
-            <span className="footer-divider">•</span>
-            <a href="#refund" onClick={(e) => { e.preventDefault(); setLegalModalTab('refund') }}>Refund Policy</a>
-            <span className="footer-divider">•</span>
-            <a href="#contact" onClick={(e) => { e.preventDefault(); setLegalModalTab('contact') }}>Contact Us</a>
-          </div>
-        </div>
+        <footer className="app-footer" aria-label="WalletVibe footer">
+          <span className="app-footer-copy">
+            © {new Date().getFullYear()}{' '}
+            <a href="https://nexliftech.space/" target="_blank" rel="noopener noreferrer">MountZoha</a>
+          </span>
+          <nav className="footer-legal-links" aria-label="Quick links">
+            <a href="#privacy" onClick={(e) => { e.preventDefault(); setLegalModalTab('privacy') }}>Privacy</a>
+            <a href="#terms" onClick={(e) => { e.preventDefault(); setLegalModalTab('terms') }}>Terms</a>
+            <button type="button" onClick={() => setShowAboutModal(true)}>About</button>
+          </nav>
+        </footer>
       </main>
 
       {/* Modals */}
       <Suspense fallback={<LazyLoader />}>
         {showAboutModal && (
-          <AboutModal onClose={() => setShowAboutModal(false)} />
+          <AboutModal onClose={() => setShowAboutModal(false)} onOpenLegal={(tab) => setLegalModalTab(tab)} />
         )}
         {selectedTxn && (() => {
           const activeTxnList = (selectedTxn.sheet === 'bank' || selectedTxn.bank !== undefined)

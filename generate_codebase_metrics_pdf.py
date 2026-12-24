@@ -5,7 +5,9 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 
 def generate_pdf():
-    pdf_path = os.path.join(os.path.dirname(__file__), "WalletVibe_Codebase_Metrics_And_Cost.pdf")
+    reports_dir = os.path.join(os.path.dirname(__file__), "deliverables", "Reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    pdf_path = os.path.join(reports_dir, "WalletVibe_Codebase_Metrics_And_Cost.pdf")
     
     # Page setup - 0.75 in (54 pt) margins
     doc = SimpleDocTemplate(
@@ -306,7 +308,7 @@ def generate_pdf():
     story.append(footer_text)
 
     doc.build(story)
-    print("Successfully built WalletVibe_Codebase_Metrics_And_Cost.pdf!")
+    print(f"Successfully built {pdf_path}!")
 
 if __name__ == "__main__":
     generate_pdf()

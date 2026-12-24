@@ -8,7 +8,7 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 export default function Header({
   auth, stats, activeTab, allowNonCsvImport = true,
   onLogout, onRefresh, onSettings, onBankSearch,
-  onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal, onMergeRecords,
+  onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal, onMergeRecords, onAbout,
   children,
 }) {
   const [bgTask, setBgTask] = useState(null)
@@ -35,6 +35,7 @@ export default function Header({
     ['Refresh data', onRefresh],
     ['Settings', onSettings],
     ['Ratings & reviews', onOpenRatingModal],
+    ['About', onAbout],
     ['Log out', onLogout],
   ].filter(([, action]) => action)
 

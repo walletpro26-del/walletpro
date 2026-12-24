@@ -5,6 +5,7 @@ export default function EntryOptions({
 }) {
   const list = useRef(null)
   useLayoutEffect(() => {
+    if (activeIndex < 0) return
     const container = list.current
     const option = container?.children[activeIndex]
     if (!option) return

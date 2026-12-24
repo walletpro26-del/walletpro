@@ -11,7 +11,39 @@ function canScroll(target, panel, direction) {
   return false
 }
 
-// Use the visible viewport: the layout viewport may extend behind a phone keyboard.
+// Compute floating popover coordinates in getBoundingClientRect() (layout viewport)
+// space clamped to the visible viewport so Android soft keyboards never misalign it.
+export function computeFloatingPosition({ rect, viewport, scrollerRect, minWidth, maxHeight, align = 'start' }) {
+  const left = (viewport?.offsetLeft ?? 0) + 8
+  const top = (viewport?.offsetTop ?? 0) + 8
+  const right = left + (viewport?.width ?? 1024) - 16
+  const bottom = top + (viewport?.height ?? 768) - 16
+  const clipTop = Math.max(top, scrollerRect?.top ?? top)
+  const clipBottom = Math.min(bottom, scrollerRect?.bottom ?? bottom)
+  if (rect.bottom <= clipTop || rect.top >= clipBottom) return null
+
+  const width = Math.min(Math.max(rect.width, minWidth), Math.max(120, right - left))
+  const belowStart = Math.max(top, rect.bottom + 6)
+  const aboveEnd = Math.min(bottom, rect.top - 6)
+  const below = bottom - belowStart
+  const above = aboveEnd - top
+  // Prefer opening below whenever there is usable space (~3 rows) so fields above stay visible.
+  const downwardComfortable = Math.min(maxHeight, 128)
+  const upward = below < downwardComfortable && above > below + 24
+  const space = upward ? above : below
+  if (space < 48) return null
+
+  return {
+    left: Math.max(left, Math.min(align === 'end' ? rect.right - width : rect.left, right - width)),
+    // Anchor the edge adjacent to the field via transform when upward so we never rely on window.innerHeight.
+    top: upward ? aboveEnd : belowStart,
+    bottom: undefined,
+    transform: upward ? 'translateY(-100%)' : undefined,
+    width,
+    maxHeight: Math.min(maxHeight, space),
+  }
+}
+
 export default function FloatingPanel({ open, anchorRef, onDismiss, children, className = '', minWidth = 240, maxHeight = 300, align = 'start', ...props }) {
   const panel = useRef(null)
   const dismiss = useRef(onDismiss)
@@ -28,25 +60,15 @@ export default function FloatingPanel({ open, anchorRef, onDismiss, children, cl
       frame = undefined
       const rect = anchor.getBoundingClientRect()
       const viewport = window.visualViewport
-      const left = (viewport?.offsetLeft ?? 0) + 8
-      const top = (viewport?.offsetTop ?? 0) + 8
-      const right = left + (viewport?.width ?? window.innerWidth) - 16
-      const bottom = top + (viewport?.height ?? window.innerHeight) - 16
-      const width = Math.min(Math.max(rect.width, minWidth), right - left)
-      const belowStart = Math.max(top, rect.bottom + 6)
-      const aboveEnd = Math.min(bottom, rect.top - 6)
-      const below = bottom - belowStart
-      const above = aboveEnd - top
-      const upward = below < Math.min(maxHeight, 180) && above > below
-      const next = {
-        left: Math.max(left, Math.min(align === 'end' ? rect.right - width : rect.left, right - width)),
-        // Anchor the edge by the field. Filtering should never reposition that edge.
-        top: upward ? undefined : belowStart,
-        bottom: upward ? window.innerHeight - aboveEnd : undefined,
-        width,
-        maxHeight: Math.max(32, Math.min(maxHeight, upward ? above : below)),
-      }
-      setPosition(previous => previous && Object.keys(next).every(key => next[key] === previous[key]) ? previous : next)
+        ? { offsetLeft: window.visualViewport.offsetLeft, offsetTop: window.visualViewport.offsetTop, width: window.visualViewport.width, height: window.visualViewport.height }
+        : { offsetLeft: 0, offsetTop: 0, width: window.innerWidth, height: window.innerHeight }
+      const scrollerRect = anchor.closest('.entry-form-fields')?.getBoundingClientRect()
+      const next = computeFloatingPosition({ rect, viewport, scrollerRect, minWidth, maxHeight, align })
+      setPosition(previous => {
+        if (!next) return null
+        if (previous && Object.keys(next).every(key => next[key] === previous[key])) return previous
+        return next
+      })
     }
     const update = event => {
       if (event?.type === 'scroll' && event.target instanceof Node && surface.contains(event.target)) return
@@ -76,6 +98,9 @@ export default function FloatingPanel({ open, anchorRef, onDismiss, children, cl
     }
     const observer = new ResizeObserver(update)
     observer.observe(anchor)
+    const dialog = anchor.closest('[data-active-drawer]')
+    if (dialog) observer.observe(dialog)
+    dialog?.addEventListener('animationend', update)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     window.visualViewport?.addEventListener('resize', update)
@@ -89,6 +114,7 @@ export default function FloatingPanel({ open, anchorRef, onDismiss, children, cl
     measure()
     return () => {
       cancelAnimationFrame(frame); observer.disconnect()
+      dialog?.removeEventListener('animationend', update)
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
       window.visualViewport?.removeEventListener('resize', update)

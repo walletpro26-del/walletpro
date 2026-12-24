@@ -47,7 +47,7 @@ export default function ExpenseDetailsField({
 
   function choose(text) {
     onChange(text)
-    input.current?.focus()
+    input.current?.focus({ preventScroll: true })
     close()
   }
 
@@ -93,17 +93,22 @@ export default function ExpenseDetailsField({
         />
         <label id={id + '-label'} htmlFor={id} className="entry-float-label">Details</label>
         {(value || canOpen) && <div className="entry-field-actions">
-          {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label="Clear details" onClick={() => { onChange(''); input.current?.focus(); close() }}>×</button>}
+          {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label="Clear details"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => { onChange(''); input.current?.focus({ preventScroll: true }); close() }}>×</button>}
           {canOpen && <button type="button" className="combobox-icon-button dropdown-toggle"
             aria-label={showPanel ? 'Close details dropdown' : 'Show details suggestions'}
             aria-expanded={showPanel} aria-controls={showPanel ? listId : undefined}
-            onClick={() => { if (showPanel) close(); else { input.current?.focus(); setBrowse(true); setOpen(true) } }}>
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => { if (showPanel) close(); else { input.current?.focus({ preventScroll: true }); setBrowse(true); setOpen(true) } }}>
             <DropdownToggleIcon open={showPanel} />
           </button>}
         </div>}
       </div>
-      {reference && <button type="button" className="details-text-action details-reference" onClick={() => {
-        input.current?.focus()
+      {reference && <button type="button" className="details-text-action details-reference"
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => {
+        input.current?.focus({ preventScroll: true })
         input.current?.setSelectionRange(reference.start, reference.end)
       }}>Edit reference</button>}
       {showPanel && <FloatingPanel open={showPanel} anchorRef={editor} onDismiss={close} className="entry-options-panel" maxHeight={248}>

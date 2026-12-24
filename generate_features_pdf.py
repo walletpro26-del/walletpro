@@ -7,8 +7,9 @@ from reportlab.lib import colors
 
 def generate_pdf():
     pdf_filename = "WalletVibe_Pro_Features.pdf"
-    pdf_path = os.path.join(os.path.dirname(__file__), pdf_filename)
-    public_pdf_path = os.path.join(os.path.dirname(__file__), "public", pdf_filename)
+    public_dir = os.path.join(os.path.dirname(__file__), "public")
+    os.makedirs(public_dir, exist_ok=True)
+    pdf_path = os.path.join(public_dir, pdf_filename)
     
     # Page setup - 0.75 in (54 pt) margins (504 pt available width)
     doc = SimpleDocTemplate(
@@ -195,13 +196,7 @@ def generate_pdf():
     story.append(footer_text)
     
     doc.build(story)
-    
-    # Copy to public folder
-    if os.path.exists(os.path.dirname(public_pdf_path)):
-        shutil.copyfile(pdf_path, public_pdf_path)
-        print(f"Copied {pdf_filename} to public directory.")
-        
-    print(f"Successfully generated {pdf_filename}!")
+    print(f"Successfully generated {pdf_path}!")
 
 if __name__ == "__main__":
     generate_pdf()

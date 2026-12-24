@@ -7,8 +7,9 @@ from reportlab.lib import colors
 
 def generate_pdf():
     pdf_filename = "WalletVibe_Play_Store_And_Multiplatform_Deployment_Guide.pdf"
-    pdf_path = os.path.join(os.path.dirname(__file__), pdf_filename)
-    public_pdf_path = os.path.join(os.path.dirname(__file__), "public", pdf_filename)
+    guides_dir = os.path.join(os.path.dirname(__file__), "deliverables", "Guides")
+    os.makedirs(guides_dir, exist_ok=True)
+    pdf_path = os.path.join(guides_dir, pdf_filename)
 
     doc = SimpleDocTemplate(
         pdf_path,
@@ -164,7 +165,6 @@ def generate_pdf():
     story.append(Paragraph(rules_text, body_style))
 
     doc.build(story)
-    shutil.copy(pdf_path, public_pdf_path)
     print(f"Generated PDF: {pdf_path}")
 
 if __name__ == '__main__':

@@ -19,7 +19,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
   ))], [allowMulti, suggestions])
   const search = query.trim()
   const normalized = search.toLowerCase()
-  const available = multiple ? [...new Set([...selected, ...choices])] : choices
+  const available = multiple ? [...new Set([...choices, ...selected])] : choices
   const matches = useMemo(() => {
     const ranked = available.map(item => {
       const text = item.toLowerCase()
@@ -47,7 +47,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
   }
 
   function choose(item) {
-    inputRef.current?.focus()
+    inputRef.current?.focus({ preventScroll: true })
     if (multiple) {
       onChange((selected.includes(item) ? selected.filter(current => current !== item) : [...selected, item]).join('|||'))
       setQuery('')
@@ -105,38 +105,49 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
         <label className="entry-float-label" htmlFor={id}>{label}</label>
         {(value || canOpen) && (
           <div className="entry-field-actions">
-            {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label={'Clear ' + label} onClick={() => {
+            {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label={'Clear ' + label}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
               onChange('')
               setQuery('')
               setActiveIndex(-1)
-              inputRef.current?.focus()
+              inputRef.current?.focus({ preventScroll: true })
             }}>×</button>}
             {canOpen && <button type="button" className="combobox-icon-button dropdown-toggle"
               aria-label={showPanel ? 'Close ' + label + ' dropdown' : 'Show ' + label + ' suggestions'}
               aria-expanded={showPanel} aria-controls={showPanel ? listId : undefined}
+              onMouseDown={event => event.preventDefault()}
               onKeyDown={event => {
                 if (event.key === 'Tab' && !event.shiftKey && showPanel && multipleButton.current) {
                   event.preventDefault()
                   multipleButton.current.focus()
                 }
               }}
-              onClick={() => { if (showPanel) close(); else { showAll(); inputRef.current?.focus() } }}>
+              onClick={() => { if (showPanel) close(); else { showAll(); inputRef.current?.focus({ preventScroll: true }) } }}>
               <DropdownToggleIcon open={showPanel} />
             </button>}
           </div>
         )}
       </div>
       {showPanel && (
-        <FloatingPanel open={showPanel} anchorRef={inputWrap} onDismiss={close} className="entry-options-panel" minWidth={allowMulti ? 220 : 184} maxHeight={248}>
+        <FloatingPanel open={showPanel} anchorRef={inputWrap} onDismiss={close} className="entry-options-panel" minWidth={allowMulti ? 244 : 184} maxHeight={248}>
           {allowMulti && <div className="combobox-toolbar entry-options-toolbar">
-            <button ref={multipleButton} type="button" aria-pressed={multiple} onClick={() => {
+            <button ref={multipleButton} type="button" aria-pressed={multiple} onMouseDown={event => event.preventDefault()} onClick={() => {
               setMultiple(!multiple)
               setQuery('')
               setActiveIndex(-1)
-              inputRef.current?.focus()
-            }}>Select multiple</button>
-            {multiple && <span>{selected.length} selected</span>}
-            {multiple && matches.length > 0 && <button type="button" onClick={() => onChange([...new Set([...selected, ...matches])].join('|||'))}>Select all</button>}
+              inputRef.current?.focus({ preventScroll: true })
+            }}>{multiple ? 'Multi on' : 'Select multiple'}</button>
+            {multiple && <span className="entry-options-count">{selected.length} selected</span>}
+            {multiple && (
+              <div className="entry-options-toolbar-actions">
+                {matches.length > 0 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => onChange([...new Set([...selected, ...matches])].join('|||'))}>All</button>}
+                <button type="button" className="entry-options-done" onMouseDown={event => event.preventDefault()} onClick={() => {
+                  close()
+                  inputRef.current?.focus({ preventScroll: true })
+                }}>Done</button>
+              </div>
+            )}
           </div>}
           <EntryOptions id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
             selected={selected} multiple={multiple} onSelect={choose} customOption={custom}
