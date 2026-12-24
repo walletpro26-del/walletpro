@@ -2974,81 +2974,153 @@ select:has(option[value=""]:checked):not(:focus) {
 .view-loading-spinner { display: block; width: 28px; height: 28px; border: 2px solid var(--border-color); border-top-color: var(--accent-500); border-radius: 50%; animation: spin .9s linear infinite; }
 
 
-/* Application chrome */
+/* Application chrome — fixed tab header with smooth stats strip underneath */
 .app-header {
+  position: relative;
+  z-index: 40;
+  padding: 0 6px 0 4px;
+  background: var(--primary-gradient);
+}
+.app-header-nav {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  background: var(--primary-gradient);
+  gap: 4px;
+  min-height: 46px;
 }
 .header-tools { position: relative; flex: 0 0 auto; }
 .tools-trigger {
   display: grid;
   place-items: center;
-  width: 38px;
-  min-height: 38px;
+  width: 34px;
+  min-height: 34px;
   padding: 0;
-  border: 1px solid var(--border-color);
+  border: 1px solid rgb(255 255 255 / .16);
   border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--text-secondary);
+  background: rgb(255 255 255 / .08);
+  color: #fff;
   cursor: pointer;
 }
-.tools-trigger:hover, .tools-trigger[aria-expanded="true"] { background: var(--bg-subtle); }
-.app-header .tools-trigger { background: rgb(255 255 255 / .08); color: #fff; border-color: rgb(255 255 255 / .18); }
-.app-header .tools-trigger:hover, .app-header .tools-trigger[aria-expanded="true"] { background: rgb(255 255 255 / .16); }
-.app-header .stats-grid {
-  margin: 0;
-  gap: 0;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid rgb(255 255 255 / .15);
-  border-radius: 8px;
-}
-.app-header .stat-card {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 4px 3px;
-  cursor: inherit;
-  transform: none;
-}
-.app-header .stat-card + .stat-card { border-inline-start: 1px solid rgb(255 255 255 / .15); }
-.app-header .stat-card-primary { background: rgb(255 255 255 / .09); border-start-start-radius: 7px; border-end-start-radius: 7px; }
-.app-header .stat-label { margin-bottom: 1px; font-size: 9px; }
-.app-header .stat-value { margin: 0; font-size: clamp(11px, 3.25vw, 13px); white-space: normal; overflow-wrap: anywhere; }
+.tools-trigger:hover, .tools-trigger[aria-expanded="true"] { background: rgb(255 255 255 / .16); }
 
-.tab-bar { margin: 0; align-items: center; }
-.tab-bar:has(> .header-tools) { background: var(--bg-card); border-bottom: 1px solid var(--border-color); }
-.tab-bar > .header-tools { margin-inline: 1px 6px; }
-.tab-bar > .header-tools .tools-trigger { min-height: 34px; width: 34px; }
-.tab-bar:has(> .header-tools) > .tab-bar-inner { border-bottom: 0; min-width: 0; }
+.tab-bar { margin: 0; align-items: center; min-width: 0; }
 .tab-bar .tab-bar-inner {
-  padding: 0 6px;
-  gap: 2px;
+  padding: 0;
+  gap: 0;
   border: 0;
-  border-bottom: 1px solid var(--border-color);
   border-radius: 0;
   box-shadow: none;
-  background: var(--bg-card);
+  background: transparent;
 }
 .tab-bar .tab-btn {
-  min-height: 42px;
-  padding: 4px 2px;
-  border-bottom: 2px solid transparent;
+  flex: 1 1 auto;
+  min-height: 46px;
+  padding: 4px 5px;
+  border-bottom: 2.5px solid transparent;
   border-radius: 0;
-  font-size: clamp(10px, 3.35vw, 13px);
+  background: transparent;
+  color: rgba(224, 234, 228, 0.78);
+  font-size: clamp(10.5px, 3vw, 12.5px);
+  font-weight: 550;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.tab-bar .tab-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
 }
 .tab-bar .tab-btn.active {
   background: transparent;
-  border-bottom-color: var(--accent-500);
-  color: var(--text-primary);
+  border-bottom-color: #9dd4b5;
+  color: #ffffff;
   font-weight: 700;
+  box-shadow: none;
 }
 .tab-bar .tab-btn i { display: none; }
 .tab-bar .tab-btn:focus-visible { outline-offset: -3px; }
-.content-area { padding: 10px 10px calc(14px + env(safe-area-inset-bottom, 0px)); }
+
+/* Collapsible stats strip directly beneath the pinned tab bar */
+.stats-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s ease, opacity 0.18s ease;
+  background: var(--bg-subtle);
+}
+.stats-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  border-bottom: 1px solid var(--border-color);
+}
+.stats-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.stats-grid.stats-strip {
+  margin: 0;
+  padding: 6px 10px;
+  gap: 0;
+  min-height: 54px;
+  align-items: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 0;
+  background: var(--bg-subtle);
+  box-sizing: border-box;
+  animation: statsFadeIn 0.18s ease;
+}
+@keyframes statsFadeIn {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+.stats-strip .stat-card {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 3px 6px;
+  text-align: center;
+  cursor: default;
+  transform: none;
+}
+.stats-strip .stat-card:hover,
+.stats-strip .stat-card:active {
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+.stats-strip .stat-card + .stat-card {
+  border-inline-start: 1px solid var(--border-color);
+}
+.stats-strip .stat-card-primary {
+  background: var(--bg-card);
+  border-radius: 7px;
+}
+.stats-strip .stat-card-primary + .stat-card {
+  border-inline-start: 0;
+}
+.stats-strip .stat-label {
+  margin-bottom: 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.stats-strip .stat-value {
+  margin: 2px 0 0;
+  font-size: clamp(11.5px, 3.2vw, 13.5px);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stats-collapse, .stats-grid.stats-strip, .tab-bar .tab-btn { transition: none; animation: none; }
+}
+.content-area { --content-pad-x: 10px; --content-pad-top: 10px; padding: var(--content-pad-top) var(--content-pad-x) calc(14px + env(safe-area-inset-bottom, 0px)); }
 .content-area .app-footer { padding: 14px 0 4px; }
 
 /* Expense and lending entry */
@@ -3129,7 +3201,7 @@ select:has(option[value=""]:checked):not(:focus) {
 
 @media screen and (min-width: 641px) {
   .app-shell { --app-shell-width: 690px; max-width: var(--app-shell-width); margin: 12px auto; min-height: calc(100dvh - 24px); border-radius: 14px; }
-  .content-area { padding-inline: 14px; }
+  .content-area { --content-pad-x: 14px; }
 }
 
 @media screen and (min-width: 920px) {

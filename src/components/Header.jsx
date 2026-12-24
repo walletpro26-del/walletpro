@@ -103,20 +103,28 @@ export default function Header({
         </div>
       )}
 
-      {sectionStats && (
+      {(children || sectionStats) && (
         <header className="app-header">
-          <dl className="stats-grid" aria-label={activeTab === 'lending' ? 'Outstanding lending balances' : 'Expense summary'}>
-            {Object.entries(statLabels).map(([key, label]) => (
-              <div className={`stat-card${key === 'month' ? ' stat-card-primary' : ''}`} key={key}>
-                <dt className="stat-label">{label}</dt>
-                <dd className="stat-value">{rupees.format(Number(sectionStats[key]) || 0)}</dd>
-              </div>
-            ))}
-          </dl>
-          {tools}
+          <div className="app-header-nav">
+            <div className="tab-bar">{children}</div>
+            {tools}
+          </div>
         </header>
       )}
-      {(children || !sectionStats) && <div className="tab-bar">{children}{!sectionStats && tools}</div>}
+      <div className={`stats-collapse${sectionStats ? ' is-open' : ''}`} aria-hidden={!sectionStats}>
+        <div className="stats-collapse-inner">
+          {sectionStats && (
+            <dl className="stats-grid stats-strip" aria-label={activeTab === 'lending' ? 'Outstanding lending balances' : 'Expense summary'}>
+              {Object.entries(statLabels).map(([key, label]) => (
+                <div className={`stat-card${key === 'month' || key === 'net' ? ' stat-card-primary' : ''}`} key={key}>
+                  <dt className="stat-label">{label}</dt>
+                  <dd className="stat-value">{rupees.format(Number(sectionStats[key]) || 0)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      </div>
     </>
   )
 }

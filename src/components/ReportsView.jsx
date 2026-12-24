@@ -933,6 +933,46 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
 
   return (
     <div className="reports-view animate-fade-in">
+      {/* Report Summary Stats directly below header tabs */}
+      {reportType === 'expense' ? (
+        <div className="report-summary">
+          <div className="report-stat">
+            <div className="label">Total Spent</div>
+            <div className="value">₹{expenseReport.total.toLocaleString('en-IN')}</div>
+          </div>
+          <div className="report-stat">
+            <div className="label">Transactions</div>
+            <div className="value">{expenseReport.items.length.toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+      ) : reportType === 'lending' ? (
+        <div className="report-summary">
+          <div className="report-stat">
+            <div className="label">Receivable</div>
+            <div className="value" style={{ color: 'var(--fin-positive)' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
+          </div>
+          <div className="report-stat">
+            <div className="label">Payable</div>
+            <div className="value" style={{ color: 'var(--fin-negative)' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+      ) : (
+        <div className="report-summary">
+          <div className="report-stat">
+            <div className="label">Total Debits</div>
+            <div className="value negative" style={{ color: 'var(--fin-negative)' }}>₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+          </div>
+          <div className="report-stat">
+            <div className="label">Total Credits</div>
+            <div className="value positive" style={{ color: 'var(--fin-positive)' }}>₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+          </div>
+          <div className="report-stat">
+            <div className="label">Transactions</div>
+            <div className="value">{bankStats.count.toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+      )}
+
       <div className="report-card report-toolbar">
         <div className="report-header-actions report-actions-row" role="group" aria-label="Report controls">
           <button
@@ -1205,17 +1245,6 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       {/* Results */}
       {reportType === 'expense' ? (
         <div>
-          <div className="report-summary">
-            <div className="report-stat">
-              <div className="label">Total Spent</div>
-              <div className="value">₹{expenseReport.total.toLocaleString('en-IN')}</div>
-            </div>
-            <div className="report-stat">
-              <div className="label">Transactions</div>
-              <div className="value">{expenseReport.items.length.toLocaleString('en-IN')}</div>
-            </div>
-          </div>
-
           <div className="report-breakdown-toolbar">
             {/* Search Filter Input */}
             <div className="report-search-wrap">
@@ -1370,17 +1399,6 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         </div>
       ) : reportType === 'lending' ? (
         <div>
-          <div className="report-summary">
-            <div className="report-stat">
-              <div className="label">Receivable</div>
-              <div className="value" style={{ color: 'var(--fin-positive)' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
-            </div>
-            <div className="report-stat">
-              <div className="label">Payable</div>
-              <div className="value" style={{ color: 'var(--fin-negative)' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
-            </div>
-          </div>
-
           {/* Search & Title */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
             <div className="section-title" style={{ margin: 0 }}>By Person</div>
@@ -1504,21 +1522,6 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       ) : (
         <div style={{ marginTop: 14, width: '100%', boxSizing: 'border-box' }}>
           {/* BANK HISTORY VIEW */}
-          <div className="report-summary">
-            <div className="report-stat">
-              <div className="label">Total Debits</div>
-              <div className="value negative" style={{ color: 'var(--fin-negative)' }}>₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
-            </div>
-            <div className="report-stat">
-              <div className="label">Total Credits</div>
-              <div className="value positive" style={{ color: 'var(--fin-positive)' }}>₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
-            </div>
-            <div className="report-stat">
-              <div className="label">Transactions</div>
-              <div className="value">{bankStats.count.toLocaleString('en-IN')}</div>
-            </div>
-          </div>
-
           {!filteredBankTxns.length ? (
             <div style={{ textAlign: 'center', padding: '36px 16px', background: 'var(--slate-50)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
               <i className="fas fa-university" style={{ fontSize: 24, color: 'var(--accent-400)', marginBottom: 8 }} />

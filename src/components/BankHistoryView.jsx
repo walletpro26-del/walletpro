@@ -610,6 +610,27 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
           document.body
         )}
 
+        {allRecords.length > 0 && (
+          <section className="bank-summary-card" aria-label="Summary of matching bank transactions">
+            <dl className="bank-summary-values">
+              <div className="bank-summary-col">
+                <dt className="bank-summary-label">Money in</dt>
+                <dd className="bank-summary-amount">₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
+              </div>
+              <div className="bank-summary-col">
+                <dt className="bank-summary-label">Money out</dt>
+                <dd className="bank-summary-amount">₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
+              </div>
+              <div className="bank-summary-col bank-summary-result">
+                <dt className="bank-summary-label">Net movement</dt>
+                <dd className={`bank-summary-amount ${metrics.net > 0 ? 'is-positive' : metrics.net < 0 ? 'is-negative' : ''}`}>
+                  {metrics.net > 0 ? '+' : metrics.net < 0 ? '−' : ''}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        )}
+
         {/* Search and bank statement tools */}
         <div className="bank-search-filter-row">
           <div className="bank-search-wrap">
@@ -720,28 +741,6 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
             )}
           </div>
         </div>
-
-        {filtered.length > 0 && (
-          <section className="bank-summary-card" aria-label="Summary of matching bank transactions">
-            <dl className="bank-summary-values">
-              <div className="bank-summary-col">
-                <dt className="bank-summary-label">Money in</dt>
-                <dd className="bank-summary-amount">₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
-              </div>
-              <div className="bank-summary-col">
-                <dt className="bank-summary-label">Money out</dt>
-                <dd className="bank-summary-amount">₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
-              </div>
-              <div className="bank-summary-col bank-summary-result">
-                <dt className="bank-summary-label">Net movement</dt>
-                <dd className={`bank-summary-amount ${metrics.net > 0 ? 'is-positive' : metrics.net < 0 ? 'is-negative' : ''}`}>
-                  {metrics.net > 0 ? '+' : metrics.net < 0 ? '−' : ''}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                </dd>
-              </div>
-            </dl>
-            <p className="bank-summary-note">Money in minus money out for {filtered.length.toLocaleString('en-IN')} matching {filtered.length === 1 ? 'transaction' : 'transactions'}.</p>
-          </section>
-        )}
       </div>
 
 

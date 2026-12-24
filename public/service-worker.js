@@ -4,7 +4,7 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v25'
+const CACHE_NAME = 'walletvibe-cache-v26'
 const VERSION_KEY = 'wv-deployed-version'
 
 // On install — cache fresh shell assets (bypassing HTTP disk cache)
