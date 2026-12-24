@@ -26,7 +26,6 @@ export default function AboutModal({ onClose, onOpenLegal }) {
 
   function openLegal(tab) {
     if (onOpenLegal) {
-      onClose()
       onOpenLegal(tab)
     } else {
       window.location.hash = '#' + tab

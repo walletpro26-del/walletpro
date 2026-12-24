@@ -223,7 +223,7 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
   }
 
   return createPortal(
-    <div className="modal-overlay drawer-overlay">
+    <div className="modal-overlay drawer-overlay" style={{ zIndex: 160 }}>
       <div className="modal-backdrop" onClick={status === 'running' ? undefined : onClose}></div>
       <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import Google Apps Script data" className="modal-container" style={{ maxWidth: 480 }}>
         <div className="modal-header">

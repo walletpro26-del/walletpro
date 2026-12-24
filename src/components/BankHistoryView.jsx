@@ -10,6 +10,8 @@ import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { downloadBankCsvTemplate } from '../utils/csvTemplate'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
+import StatDetailDrawer from './StatDetailDrawer'
+import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
 import './record-views.css'
 import { showConfirm, showAlert } from './CustomDialogModal'
 
@@ -375,12 +377,13 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
   }, [filtered, visibleCount])
 
   // Summary metrics for current filtered view
+  const [statFocus, setStatFocus] = useState(null)
   const metrics = useMemo(() => {
     let totalDebit = 0
     let totalCredit = 0
     filtered.forEach((r) => {
-      totalDebit += parseFloat(r.debit || 0)
-      totalCredit += parseFloat(r.credit || 0)
+      totalDebit += Math.max(0, safeAmount(r.debit))
+      totalCredit += Math.max(0, safeAmount(r.credit))
     })
     return {
       totalDebit,
@@ -388,6 +391,14 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
       net: totalCredit - totalDebit,
     }
   }, [filtered])
+  const bankDetail = useMemo(() => {
+    if (!statFocus) return null
+    const scopeParts = []
+    if (selectedBanks.length === 1) scopeParts.push(selectedBanks[0])
+    else if (selectedBanks.length > 1) scopeParts.push(`${selectedBanks.length} banks`)
+    if (searchTerm.trim()) scopeParts.push(`"${searchTerm.trim()}"`)
+    return buildBankStatDetail(statFocus, filtered, { scopeLabel: scopeParts.join(' · ') })
+  }, [statFocus, filtered, selectedBanks, searchTerm])
 
   async function handleDelete(r) {
     if (!r || !r.id) return
@@ -612,24 +623,46 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
         {allRecords.length > 0 && (
           <section className="bank-summary-card" aria-label="Summary of matching bank transactions">
-            <dl className="bank-summary-values">
-              <div className="bank-summary-col">
-                <dt className="bank-summary-label">Money in</dt>
-                <dd className="bank-summary-amount">₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
-              </div>
-              <div className="bank-summary-col">
-                <dt className="bank-summary-label">Money out</dt>
-                <dd className="bank-summary-amount">₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
-              </div>
-              <div className="bank-summary-col bank-summary-result">
-                <dt className="bank-summary-label">Net movement</dt>
-                <dd className={`bank-summary-amount ${metrics.net > 0 ? 'is-positive' : metrics.net < 0 ? 'is-negative' : ''}`}>
+            <div className="bank-summary-values" role="group" aria-label="Bank totals">
+              <button
+                type="button"
+                className="bank-summary-col bank-summary-btn"
+                aria-haspopup="dialog"
+                aria-label={`Money in: ₹${metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. View details`}
+                onClick={() => setStatFocus('credit')}
+              >
+                <span className="bank-summary-label">Money in</span>
+                <span className="bank-summary-amount">₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+              </button>
+              <button
+                type="button"
+                className="bank-summary-col bank-summary-btn"
+                aria-haspopup="dialog"
+                aria-label={`Money out: ₹${metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. View details`}
+                onClick={() => setStatFocus('debit')}
+              >
+                <span className="bank-summary-label">Money out</span>
+                <span className="bank-summary-amount">₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+              </button>
+              <button
+                type="button"
+                className="bank-summary-col bank-summary-result bank-summary-btn"
+                aria-haspopup="dialog"
+                aria-label={`Net movement: ${metrics.net > 0 ? '+' : metrics.net < 0 ? '−' : ''}₹${Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}. View details`}
+                onClick={() => setStatFocus('net')}
+              >
+                <span className="bank-summary-label">Net movement</span>
+                <span className={`bank-summary-amount ${metrics.net > 0 ? 'is-positive' : metrics.net < 0 ? 'is-negative' : ''}`}>
                   {metrics.net > 0 ? '+' : metrics.net < 0 ? '−' : ''}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                </dd>
-              </div>
-            </dl>
+                </span>
+              </button>
+            </div>
           </section>
         )}
+        <StatDetailDrawer
+          detail={bankDetail}
+          onClose={() => setStatFocus(null)}
+        />
 
         {/* Search and bank statement tools */}
         <div className="bank-search-filter-row">

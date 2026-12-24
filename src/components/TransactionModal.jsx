@@ -90,7 +90,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
   return createPortal(
     <>
-      <div className="modal-overlay drawer-overlay" style={{ zIndex: 100 }}>
+      <div className="modal-overlay drawer-overlay" style={{ zIndex: 155 }}>
         <div className="modal-backdrop" onClick={onClose}></div>
         <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container transaction-details-drawer">
           <div className="modal-header">
@@ -436,7 +436,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
       {/* Fullscreen Attachment */}
       {fullscreen && attachmentData && (
-        <div ref={attachmentDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Attachment preview" className="modal-overlay" style={{ zIndex: 110 }}>
+        <div ref={attachmentDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Attachment preview" className="modal-overlay" style={{ zIndex: 165 }}>
           <div className="modal-backdrop" style={{ background: 'rgba(15,23,42,0.95)' }} onClick={() => setFullscreen(false)}></div>
           <button
             className="modal-close"

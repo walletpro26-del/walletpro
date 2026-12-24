@@ -444,10 +444,11 @@ export function computeExpenseStatsLocally(all) {
 
   let today = 0, month = 0, total = 0
   for (const e of all) {
-    const amt = parseFloat(e.amount) || 0
-    const d = e.dateObj || new Date(e.date)
+    const amt = parseFloat(e?.amount) || 0
+    const raw = e?.dateObj ?? e?.date
+    const d = raw instanceof Date ? raw : new Date(raw)
     total += amt
-    if (d.getFullYear() === currY && d.getMonth() === currM) {
+    if (!Number.isNaN(d.getTime()) && d.getFullYear() === currY && d.getMonth() === currM) {
       month += amt
       if (d.getDate() === currD) today += amt
     }

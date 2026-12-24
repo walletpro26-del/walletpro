@@ -12,6 +12,13 @@ import { splitExpenseRecipients } from '../utils/personContacts'
 import './record-views.css'
 import { showAlert } from './CustomDialogModal'
 import useToolDialog from './useToolDialog'
+import StatDetailDrawer from './StatDetailDrawer'
+import {
+  buildExpenseStatDetail,
+  buildLendingStatDetail,
+  buildBankStatDetail,
+  safeAmount,
+} from '../utils/overviewStats'
 
 const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
@@ -38,6 +45,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
   const [expenseSearchTerm, setExpenseSearchTerm] = useState('')
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
+  const [reportStatStack, setReportStatStack] = useState([])
 
   useEffect(() => {
     setBankVisibleCount(40)
@@ -824,8 +832,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       }
       if (selectedBanks.length && !selectedBanks.includes(b.bank)) return false
       if (selectedBankTypes.length) {
-        const isDebit = parseFloat(b.debit || 0) > 0
-        const isCredit = parseFloat(b.credit || 0) > 0
+        const isDebit = safeAmount(b.debit) > 0
+        const isCredit = safeAmount(b.credit) > 0
         const matchDebit = selectedBankTypes.includes('Debit') && isDebit
         const matchCredit = selectedBankTypes.includes('Credit') && isCredit
         if (!matchDebit && !matchCredit) return false
@@ -838,8 +846,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     let debit = 0
     let credit = 0
     filteredBankTxns.forEach((b) => {
-      debit += parseFloat(b.debit || 0)
-      credit += parseFloat(b.credit || 0)
+      debit += Math.max(0, safeAmount(b.debit))
+      credit += Math.max(0, safeAmount(b.credit))
     })
     return { debit, credit, net: credit - debit, count: filteredBankTxns.length }
   }, [filteredBankTxns])
@@ -916,6 +924,20 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const appliedFilters = [periodNames[activeRange], ...moduleFilters[reportType]].filter(Boolean)
   const activeFilterCount = appliedFilters.length
   const filterPreview = appliedFilters.slice(0, 2).join(' · ')
+  const reportScopeLabel = appliedFilters.length ? appliedFilters.join(' · ') : 'All time'
+
+  const reportStatDetails = useMemo(() => reportStatStack.map((focus) => {
+    if (focus.module === 'expense') {
+      return buildExpenseStatDetail(focus.kind, expenseReport.items, { scopeLabel: reportScopeLabel })
+    }
+    if (focus.module === 'lending') {
+      return buildLendingStatDetail(focus.kind, lendingReport.items, {
+        scopeLabel: reportScopeLabel,
+        person: focus.person,
+      })
+    }
+    return buildBankStatDetail(focus.kind, filteredBankTxns, { scopeLabel: reportScopeLabel })
+  }), [reportStatStack, expenseReport.items, lendingReport.items, filteredBankTxns, reportScopeLabel])
 
   function clearActiveModuleFilters() {
     applyQuickRange('allTime')
@@ -935,43 +957,106 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     <div className="reports-view animate-fade-in">
       {/* Report Summary Stats directly below header tabs */}
       {reportType === 'expense' ? (
-        <div className="report-summary">
-          <div className="report-stat">
-            <div className="label">Total Spent</div>
-            <div className="value">₹{expenseReport.total.toLocaleString('en-IN')}</div>
-          </div>
-          <div className="report-stat">
-            <div className="label">Transactions</div>
-            <div className="value">{expenseReport.items.length.toLocaleString('en-IN')}</div>
-          </div>
+        <div className="report-summary" role="group" aria-label="Expense report summary">
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Total Spent: ₹${expenseReport.total.toLocaleString('en-IN')}. View details`}
+            onClick={() => setReportStatStack([{ module: 'expense', kind: 'filtered' }])}
+          >
+            <span className="label">Total Spent</span>
+            <span className="value">₹{expenseReport.total.toLocaleString('en-IN')}</span>
+          </button>
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Transactions: ${expenseReport.items.length.toLocaleString('en-IN')}. View details`}
+            onClick={() => setReportStatStack([{ module: 'expense', kind: 'transactions' }])}
+          >
+            <span className="label">Transactions</span>
+            <span className="value">{expenseReport.items.length.toLocaleString('en-IN')}</span>
+          </button>
         </div>
       ) : reportType === 'lending' ? (
-        <div className="report-summary">
-          <div className="report-stat">
-            <div className="label">Receivable</div>
-            <div className="value" style={{ color: 'var(--fin-positive)' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
-          </div>
-          <div className="report-stat">
-            <div className="label">Payable</div>
-            <div className="value" style={{ color: 'var(--fin-negative)' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
-          </div>
+        <div className="report-summary" role="group" aria-label="Lending report summary">
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Receivable: ₹${lendingReport.receivable.toLocaleString('en-IN')}. View details`}
+            onClick={() => setReportStatStack([{ module: 'lending', kind: 'receivable' }])}
+          >
+            <span className="label">Receivable</span>
+            <span className="value" style={{ color: 'var(--fin-positive)' }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</span>
+          </button>
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Payable: ₹${lendingReport.payable.toLocaleString('en-IN')}. View details`}
+            onClick={() => setReportStatStack([{ module: 'lending', kind: 'payable' }])}
+          >
+            <span className="label">Payable</span>
+            <span className="value" style={{ color: 'var(--fin-negative)' }}>₹{lendingReport.payable.toLocaleString('en-IN')}</span>
+          </button>
         </div>
       ) : (
-        <div className="report-summary">
-          <div className="report-stat">
-            <div className="label">Total Debits</div>
-            <div className="value negative" style={{ color: 'var(--fin-negative)' }}>₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
-          </div>
-          <div className="report-stat">
-            <div className="label">Total Credits</div>
-            <div className="value positive" style={{ color: 'var(--fin-positive)' }}>₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
-          </div>
-          <div className="report-stat">
-            <div className="label">Transactions</div>
-            <div className="value">{bankStats.count.toLocaleString('en-IN')}</div>
-          </div>
+        <div className="report-summary" role="group" aria-label="Bank report summary">
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Total Debits: ₹${bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. View details`}
+            onClick={() => setReportStatStack([{ module: 'bank', kind: 'debit' }])}
+          >
+            <span className="label">Total Debits</span>
+            <span className="value negative" style={{ color: 'var(--fin-negative)' }}>₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+          </button>
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Total Credits: ₹${bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. View details`}
+            onClick={() => setReportStatStack([{ module: 'bank', kind: 'credit' }])}
+          >
+            <span className="label">Total Credits</span>
+            <span className="value positive" style={{ color: 'var(--fin-positive)' }}>₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+          </button>
+          <button
+            type="button"
+            className="report-stat report-stat-btn"
+            aria-haspopup="dialog"
+            aria-label={`Transactions: ${bankStats.count.toLocaleString('en-IN')}. View details`}
+            onClick={() => setReportStatStack([{ module: 'bank', kind: 'count' }])}
+          >
+            <span className="label">Transactions</span>
+            <span className="value">{bankStats.count.toLocaleString('en-IN')}</span>
+          </button>
         </div>
       )}
+      {reportStatDetails.map((detail, idx) => {
+        const focus = reportStatStack[idx]
+        return (
+          <StatDetailDrawer
+            key={`${focus?.module}-${focus?.kind}-${focus?.person || idx}`}
+            detail={detail}
+            isSubView={idx > 0}
+            covered={idx < reportStatDetails.length - 1}
+            zIndex={140 + idx}
+            onClose={() => setReportStatStack((prev) => prev.slice(0, idx))}
+            onBreakdownAction={(action) => {
+              if (action?.type === 'person') {
+                setReportStatStack((prev) => [...prev, { module: 'lending', kind: 'person', person: action.person }])
+              }
+            }}
+            onSelectRow={focus?.module !== 'bank' && onSelectTxn ? (raw) => {
+              onSelectTxn(raw)
+            } : undefined}
+          />
+        )
+      })}
 
       <div className="report-card report-toolbar">
         <div className="report-header-actions report-actions-row" role="group" aria-label="Report controls">

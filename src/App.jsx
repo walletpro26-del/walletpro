@@ -25,6 +25,9 @@ import EntryDrawer from './components/EntryDrawer'
 import ExpenseForm from './components/ExpenseForm'
 import LendingForm from './components/LendingForm'
 import TransactionList from './components/TransactionList'
+import OverviewStats from './components/OverviewStats'
+import StatDetailDrawer from './components/StatDetailDrawer'
+import { buildExpenseStatDetail, buildLendingStatDetail } from './utils/overviewStats'
 import TransactionModal from './components/TransactionModal'
 import TransactionSearch from './components/TransactionSearch'
 import { showAlert } from './components/CustomDialogModal'
@@ -65,10 +68,14 @@ export default function App() {
   const startScreen = localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense'
   const [activeTab, setActiveTabState] = useState(savedLastTab || startScreen)
   const [newEntryOpen, setNewEntryOpen] = useState(false)
+  const [statDetailStack, setStatDetailStack] = useState([])
   const entryDefaults = useRef({})
 
   function setActiveTab(tab) {
-    if (tab !== activeTab) setNewEntryOpen(false)
+    if (tab !== activeTab) {
+      setNewEntryOpen(false)
+      setStatDetailStack([])
+    }
     setActiveTabState(tab)
     try {
       localStorage.setItem('wv_last_active_tab', tab)
@@ -102,11 +109,19 @@ export default function App() {
   })
   const [recentExpenses, setRecentExpenses] = useState(() => {
     const cached = loadSnapshot('expenses') || []
-    return cached.slice(0, 20).map((e) => ({ ...e, dateObj: parseSafeDate(e.dateObj || e.date) }))
+    return cached.map((e) => ({
+      ...e,
+      dateObj: parseSafeDate(e.dateObj || e.date),
+      amount: parseFloat(e.amount) || 0,
+    })).sort((a, b) => b.dateObj - a.dateObj).slice(0, 20)
   })
   const [recentLending, setRecentLending] = useState(() => {
     const cached = loadSnapshot('lending') || []
-    return cached.slice(0, 20).map((l) => ({ ...l, dateObj: parseSafeDate(l.dateObj || l.date) }))
+    return cached.map((l) => ({
+      ...l,
+      dateObj: parseSafeDate(l.dateObj || l.date),
+      amount: parseFloat(l.amount) || 0,
+    })).sort((a, b) => b.dateObj - a.dateObj).slice(0, 20)
   })
   const [bankRecords, setBankRecords] = useState(() => {
     const cachedBank = loadSnapshot('bank') || []
@@ -471,8 +486,9 @@ export default function App() {
 
     if (isUpdate) {
       const updatedDate = parseSafeDate(data.date)
+      const numericAmount = parseFloat(data.amount) || 0
       setAllExpenses((prev) => {
-        const updated = prev.map((e) => (e.id === data.id ? { ...e, ...data, dateObj: updatedDate } : e))
+        const updated = prev.map((e) => (e.id === data.id ? { ...e, ...data, amount: numericAmount, dateObj: updatedDate } : e))
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentExpenses(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, expense: computeExpenseStatsLocally(updated) }))
@@ -550,8 +566,9 @@ export default function App() {
 
     if (isUpdate) {
       const updatedDate = parseSafeDate(data.date)
+      const numericAmount = parseFloat(data.amount) || 0
       setAllLending((prev) => {
-        const updated = prev.map((l) => (l.id === data.id ? { ...l, ...data, dateObj: updatedDate } : l))
+        const updated = prev.map((l) => (l.id === data.id ? { ...l, ...data, amount: numericAmount, dateObj: updatedDate } : l))
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentLending(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, lending: computeLendingStatsLocally(updated) }))
@@ -626,6 +643,7 @@ export default function App() {
   // Edit from modal
   function handleEdit(item) {
     setSelectedTxn(null)
+    setStatDetailStack([])
     const isLend = Boolean(item.sheet === 'lending' || item.isLend || item.person || item.formType === 'lending')
     const isBank = Boolean(item.sheet === 'bank' || item.bank)
 
@@ -703,6 +721,12 @@ export default function App() {
     localStorage.removeItem('wv_pending_queue')
   }
 
+  const activeStatDetails = useMemo(() => statDetailStack.map((query) => (
+    query.mode === 'expense'
+      ? buildExpenseStatDetail(query.kind, allExpenses, query)
+      : buildLendingStatDetail(query.kind, allLending, query)
+  )), [statDetailStack, allExpenses, allLending])
+
   // The launch background stays visible until authentication resolves.
   if (!authReady) {
     return null
@@ -744,6 +768,11 @@ export default function App() {
         onOpenRatingModal={() => setShowRatingModal(true)}
         onMergeRecords={() => setShowMergeModal(true)}
         onAbout={() => setShowAboutModal(true)}
+        onSelectStat={(key) => {
+          if (activeTab === 'expense' || activeTab === 'lending') {
+            setStatDetailStack([{ mode: activeTab, kind: key }])
+          }
+        }}
       >
         <div className="tab-bar-inner" role="tablist" aria-label="Primary sections">
           <button
@@ -914,13 +943,19 @@ export default function App() {
         </div>
         {isEntryTab && (
           <>
+            <OverviewStats
+              key={`overview-${activeTab}`}
+              mode={isExpenseTab ? 'expense' : 'lending'}
+              items={isExpenseTab ? allExpenses : allLending}
+              onSelectDetail={(query) => setStatDetailStack([query])}
+            />
             <TransactionList
               items={isExpenseTab ? recentExpenses : recentLending}
               allLending={isExpenseTab ? undefined : allLending}
               title={isExpenseTab ? 'Recent Expenses' : 'Recent Lend / Borrow'}
               onSelect={(item) => setSelectedTxn(item)}
             />
-            <EntryDrawer key={activeTab} open={newEntryOpen || Boolean(editingEntry)}
+            <EntryDrawer key={`drawer-${activeTab}`} open={newEntryOpen || Boolean(editingEntry)}
               title={`${editingEntry ? 'Edit' : 'Add'} ${entryName}`}
               onClose={() => {
                 setNewEntryOpen(false)
@@ -981,6 +1016,26 @@ export default function App() {
         </footer>
       </main>
 
+      {/* Stat / Overview Detail Drawer stack */}
+      {activeStatDetails.map((detail, idx) => (
+        <StatDetailDrawer
+          key={`${statDetailStack[idx]?.mode}-${statDetailStack[idx]?.kind}-${statDetailStack[idx]?.person || statDetailStack[idx]?.category || statDetailStack[idx]?.monthKey || idx}`}
+          detail={detail}
+          isSubView={idx > 0}
+          covered={idx < activeStatDetails.length - 1 || Boolean(selectedTxn)}
+          zIndex={140 + idx}
+          onClose={() => setStatDetailStack((prev) => prev.slice(0, idx))}
+          onBreakdownAction={(action) => {
+            if (action?.type === 'person') {
+              setStatDetailStack((prev) => [...prev, { mode: 'lending', kind: 'person', person: action.person }])
+            }
+          }}
+          onSelectRow={(raw) => {
+            setSelectedTxn(raw)
+          }}
+        />
+      ))}
+
       {/* Modals */}
       <Suspense fallback={<LazyLoader />}>
         {showAboutModal && (
@@ -1017,7 +1072,6 @@ export default function App() {
             onSave={() => {}}
             onMigrate={(url) => {
               setMigrationUrl(url)
-              setShowSettings(false)
               setShowMigration(true)
             }}
           />

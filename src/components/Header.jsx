@@ -9,6 +9,7 @@ export default function Header({
   auth, stats, activeTab, allowNonCsvImport = true,
   onLogout, onRefresh, onSettings, onBankSearch,
   onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal, onMergeRecords, onAbout,
+  onSelectStat,
   children,
 }) {
   const [bgTask, setBgTask] = useState(null)
@@ -114,14 +115,30 @@ export default function Header({
       <div className={`stats-collapse${sectionStats ? ' is-open' : ''}`} aria-hidden={!sectionStats}>
         <div className="stats-collapse-inner">
           {sectionStats && (
-            <dl className="stats-grid stats-strip" aria-label={activeTab === 'lending' ? 'Outstanding lending balances' : 'Expense summary'}>
-              {Object.entries(statLabels).map(([key, label]) => (
-                <div className={`stat-card${key === 'month' || key === 'net' ? ' stat-card-primary' : ''}`} key={key}>
-                  <dt className="stat-label">{label}</dt>
-                  <dd className="stat-value">{rupees.format(Number(sectionStats[key]) || 0)}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="stats-grid stats-strip" role="group" aria-label={activeTab === 'lending' ? 'Outstanding lending balances' : 'Expense summary'}>
+              {Object.entries(statLabels).map(([key, label]) => {
+                const valueText = rupees.format(Number(sectionStats[key]) || 0)
+                const isPrimary = key === 'month' || key === 'net'
+                return onSelectStat ? (
+                  <button
+                    type="button"
+                    className={`stat-card stat-card-btn${isPrimary ? ' stat-card-primary' : ''}`}
+                    key={key}
+                    onClick={() => onSelectStat(key)}
+                    aria-label={`${label}: ${valueText}. View details`}
+                    aria-haspopup="dialog"
+                  >
+                    <span className="stat-label">{label}</span>
+                    <span className="stat-value">{valueText}</span>
+                  </button>
+                ) : (
+                  <div className={`stat-card${isPrimary ? ' stat-card-primary' : ''}`} key={key}>
+                    <span className="stat-label">{label}</span>
+                    <span className="stat-value">{valueText}</span>
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
       </div>
