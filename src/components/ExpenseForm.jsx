@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachments'
 import MultiSelectCombobox from './MultiSelectCombobox'
 import { normalizePersonName } from '../api/entityNormalizer'
@@ -27,6 +27,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   const [attachmentError, setAttachmentError] = useState('')
   const [attachmentSuccess, setAttachmentSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const rowTrayRef = useRef(null)
   const detailSuggestions = useMemo(() => getDetailSuggestions(suggestions?.detailPatterns, form.category, form.forWhom), [suggestions?.detailPatterns, form.category, form.forWhom])
 
   function changeContext(key, value) {
@@ -243,6 +244,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
             value={form.forWhom}
             onChange={value => changeContext('forWhom', value)}
             suggestions={suggestions?.forWhom || []}
+            inlineContainer={rowTrayRef}
           />
           <MultiSelectCombobox
             label="Category"
@@ -250,6 +252,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
             value={form.category}
             onChange={value => changeContext('category', value)}
             allowMulti={false}
+            inlineContainer={rowTrayRef}
             suggestions={Array.from(new Set([
               'Food & Dining', 'Health & Medical', 'Education', 'Electricity & Utilities',
               'Groceries', 'Shopping', 'Travel & Fuel', 'Rent & Housing', 'Entertainment',
@@ -257,6 +260,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
             ]))}
           />
         </div>
+        <div ref={rowTrayRef} className="entry-inline-tray" />
 
         {/* Details */}
         <ExpenseDetailsField

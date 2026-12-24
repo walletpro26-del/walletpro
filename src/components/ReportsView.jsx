@@ -1614,7 +1614,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
               <div style={{ fontSize: 11, marginTop: 4 }}>Upload CSV statements in Bank Sync to view records here.</div>
             </div>
           ) : (
-            <div className="ledger-card" style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
+            <div className="ledger-card" style={{ borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
               <div className="ledger-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
                   Bank Records ({filteredBankTxns.length.toLocaleString('en-IN')})

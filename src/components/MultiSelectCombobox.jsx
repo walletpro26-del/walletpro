@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState, useId } from 'react'
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import EntryOptions from './EntryOptions.jsx'
-import FloatingPanel from './FloatingPanel.jsx'
+import InlineOptionsPanel from './InlineOptionsPanel.jsx'
 
-export default function MultiSelectCombobox({ label, value, onChange, suggestions = [], placeholder, allowMulti = true }) {
+export default function MultiSelectCombobox({ label, value, onChange, suggestions = [], placeholder, allowMulti = true, inlineContainer }) {
   const id = useId()
   const listId = id + '-options'
   const inputWrap = useRef(null)
@@ -130,7 +130,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
         )}
       </div>
       {showPanel && (
-        <FloatingPanel open={showPanel} anchorRef={inputWrap} onDismiss={close} className="entry-options-panel" minWidth={allowMulti ? 244 : 184} maxHeight={248}>
+        <InlineOptionsPanel open={showPanel} anchorRef={inputWrap} containerRef={inlineContainer} onDismiss={close} className="entry-options-panel">
           {allowMulti && <div className="combobox-toolbar entry-options-toolbar">
             <button ref={multipleButton} type="button" aria-pressed={multiple} onMouseDown={event => event.preventDefault()} onClick={() => {
               setMultiple(!multiple)
@@ -152,7 +152,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
           <EntryOptions id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
             selected={selected} multiple={multiple} onSelect={choose} customOption={custom}
             emptyText={search ? 'No matching suggestions' : 'Type a name to get started'} />
-        </FloatingPanel>
+        </InlineOptionsPanel>
       )}
     </div>
   )

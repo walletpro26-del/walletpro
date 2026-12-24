@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachments'
 import { getPersonContactMap } from '../utils/commUtils'
 import MultiSelectCombobox from './MultiSelectCombobox'
@@ -32,6 +32,7 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [editingContact, setEditingContact] = useState(false)
   const [contactDirty, setContactDirty] = useState(false)
+  const rowTrayRef = useRef(null)
   const personContacts = useMemo(() => getPersonContactMap(allLending), [allLending])
   const savedContact = personContacts[normalizePersonName(form.person || '').trim().toLowerCase()]
   const hasSavedContact = !!(savedContact?.mobileNo || savedContact?.email || (editData?.person === form.person && (editData?.mobileNo || editData?.phone || editData?.email)))
@@ -258,12 +259,14 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
             value={form.person}
             onChange={changePerson}
             allowMulti={false}
+            inlineContainer={rowTrayRef}
             suggestions={Array.from(new Set([
               'Father', 'Mother', 'Brother', 'Sister', 'Friend', 'Colleague', 'Spouse', 'Relative',
               ...(suggestions?.persons || [])
             ]))}
           />
         </div>
+        <div ref={rowTrayRef} className="entry-inline-tray" />
 
         {form.person.trim() && <div className="lending-contact-heading"><span>{hasSavedContact ? 'Contact saved' : 'Contact details (optional)'}</span>{hasSavedContact && <button type="button" className="details-text-action" aria-expanded={editingContact} onClick={() => setEditingContact(!editingContact)}>{editingContact ? 'Done' : 'Edit contact'}</button>}</div>}
         {showContactFields && (

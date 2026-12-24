@@ -3,7 +3,7 @@ import { findReferenceRange, searchDetails } from '../utils/expenseDetailSuggest
 import DropdownToggleIcon from './DropdownToggleIcon'
 import EntryOptions from './EntryOptions'
 import EntrySelect from './EntrySelect'
-import FloatingPanel from './FloatingPanel'
+import InlineOptionsPanel from './InlineOptionsPanel'
 
 export default function ExpenseDetailsField({
   value, onChange, suggestions = [], allDetails = [], paymentMode, onPaymentModeChange,
@@ -111,9 +111,9 @@ export default function ExpenseDetailsField({
         input.current?.focus({ preventScroll: true })
         input.current?.setSelectionRange(reference.start, reference.end)
       }}>Edit reference</button>}
-      {showPanel && <FloatingPanel open={showPanel} anchorRef={editor} onDismiss={close} className="entry-options-panel" maxHeight={248}>
+      {showPanel && <InlineOptionsPanel open={showPanel} anchorRef={editor} onDismiss={close} className="entry-options-panel">
         <EntryOptions id={listId} label="Details suggestions" options={options} activeIndex={activeIndex} onSelect={choose} emptyText="No matching suggestions" />
-      </FloatingPanel>}
+      </InlineOptionsPanel>}
     </section>
   )
 }
