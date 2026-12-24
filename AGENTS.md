@@ -30,7 +30,7 @@ Whenever **any** feature, bug fix, UI change, or pipeline update is made to the 
    - Run `npm run build` and `npm test` (`node --test tests/*.test.mjs`). Fix any failure before packaging.
 4. **Automatically Build & Sign Android Packages (`.aab` + `.apk`)**:
    - Run `npm run build:android` (executes `.\build-android-packages.ps1 -SkipWebBuild` if `dist/` is already fresh, or full build otherwise).
-   - The script auto-detects JDK 17 and Android SDK (`%LOCALAPPDATA%\Android\Sdk`), builds `bundlePlayRelease assembleDirectRelease`, and signs and verifies both packages. It uses separate local keystores for direct APK signing and Play uploads. The direct APK uses Android's v3 signing lineage to preserve data during in-place upgrades on Android 9 or newer.
+   - The script auto-detects JDK 17 and Android SDK (`%LOCALAPPDATA%\Android\Sdk`), builds `bundlePlayRelease assembleDirectRelease`, and signs and verifies both packages. It uses separate local keystores for direct APK signing and Play uploads. The direct APK signs directly with `android-direct.keystore` (v2+v3, **without** `--lineage` so legacy `GET_SIGNATURES` checks never expose the old compromised root key or fall back to the Chrome Custom Tab URL bar).
      - `android-releases/WalletVibe-PlayStore.aab` (Google Play Console — **mandatory `.aab` format; APKs are prohibited on Play Store**)
      - `android-releases/WalletVibe-Direct.apk` (direct sideload/testing APK)
    - If Android build fails due to missing SDK/JDK or offline/loopback environment restrictions, report the exact failure reason clearly and do not claim new packages were built.

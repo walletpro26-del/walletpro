@@ -1,4 +1,4 @@
-# WalletVibe — Android Release Build & Sign Script (TWA .aab + Direct .apk)
+﻿# WalletVibe — Android Release Build & Sign Script (TWA .aab + Direct .apk)
 
 param(
     [switch]$SkipWebBuild
@@ -54,9 +54,8 @@ Set-Content -LiteralPath (Join-Path $projectRoot "local.properties") -Value "sdk
 # Keep direct Android signing separate from the Google Play upload key.
 $directKey = Join-Path $projectRoot "android-direct.keystore"
 $playKey = Join-Path $projectRoot "android-play-upload.keystore"
-$lineage = Join-Path $projectRoot "android-signing.lineage"
 $ksPropsPath = Join-Path $projectRoot "keystore.properties"
-foreach ($file in @($directKey, $playKey, $lineage, $ksPropsPath)) {
+foreach ($file in @($directKey, $playKey, $ksPropsPath)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing local Android signing file: $file" }
 }
 $signing = Get-Content -LiteralPath $ksPropsPath -Raw | ConvertFrom-StringData
@@ -94,8 +93,8 @@ if ($LASTEXITCODE -ne 0) { throw "zipalign failed with exit code $LASTEXITCODE" 
 $env:WV_DIRECT_RELEASE_SECRET = $signing.directStorePassword
 $env:WV_PLAY_UPLOAD_SECRET = $signing.playStorePassword
 try {
-    Write-Host "=== 4. Signing the direct APK with the rotated key and installed-data lineage ===" -ForegroundColor Cyan
-    & "$buildTools\apksigner.bat" sign --ks $directKey --ks-key-alias $signing.directKeyAlias --ks-pass env:WV_DIRECT_RELEASE_SECRET --lineage $lineage --rotation-min-sdk-version 28 --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true --v4-signing-enabled false --out $tempApk $tempAlignedApk
+    Write-Host "=== 4. Signing the direct APK with the single rotated key (v2+v3, no legacy lineage) ===" -ForegroundColor Cyan
+    & "$buildTools\apksigner.bat" sign --ks $directKey --ks-key-alias $signing.directKeyAlias --ks-pass env:WV_DIRECT_RELEASE_SECRET --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $tempApk $tempAlignedApk
     if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed with exit code $LASTEXITCODE" }
 
     Write-Host "=== 5. Signing the Play bundle with its separate upload key ===" -ForegroundColor Cyan
