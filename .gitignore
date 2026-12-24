@@ -1,5 +1,12 @@
 node_modules/
+**/node_modules/
 dist/
+**/dist/
+build/
+app/build/
+.gradle/
+android-releases/
+local.properties
 .env
 .env.*
 .DS_Store
@@ -9,8 +16,21 @@ coverage/
 desktop.ini
 **/desktop.ini
 
-# Local Netlify folder
-.netlify
+# Local tool caches & secrets
+.netlify/
+backup, api/
+rzp-key.csv
+keystore.properties
+*.keystore
+*.jks
 
+# Built mobile binaries & temp signing artifacts
+*.apk
+*.aab
+*.idsig
+
+# Personal financial documents & legacy dumps
 appssccriptwebpage/
-.gradle/
+scratch/
+deliverables/
+**/deliverables/
