@@ -13,7 +13,7 @@
 .bank-search-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
 .bank-search-wrap { position: relative; min-width: 0; }
 .bank-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
-.bank-search-wrap input { width: 100%; min-height: 36px; padding: 5px 26px 5px 29px; font: inherit; font-size: 12px; font-weight: 450; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.bank-search-wrap input { width: 100%; min-height: 36px; padding: 5px 26px 5px 29px; font: inherit; font-size: 12px; font-weight: 450; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 .bank-search-wrap input:focus { border-color: var(--accent-400); box-shadow: 0 0 0 3px var(--focus-ring); }
 .bank-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--bg-elevated); color: var(--text-secondary); cursor: pointer; font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 
@@ -135,7 +135,7 @@
 .report-breakdown-group input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-600); }
 .reports-view .report-search-wrap { position: relative; flex: 1; min-width: 0; }
 .reports-view .report-search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
-.reports-view .report-search-wrap input { width: 100%; min-height: 34px; padding: 6px 26px 6px 30px; font: inherit; font-size: 12px; border: 1px solid var(--border-color); border-radius: 99px; background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; }
+.reports-view .report-search-wrap input { width: 100%; min-height: 34px; padding: 6px 26px 6px 30px; font: inherit; font-size: 12px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; }
 .reports-view .report-search-wrap input:focus { border-color: var(--accent-400); box-shadow: 0 0 0 3px var(--focus-ring); }
 
 .reports-view .breakdown-list { border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); overflow: hidden; }

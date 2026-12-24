@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 const stack = []
-let previousOverflow
+let scrollPosition
 let drawerEntry = null
 let nextEntry = Date.now()
 let returningFromDrawer = false
@@ -37,16 +37,19 @@ export default function useToolDialog(onClose, open = true) {
   const ref = useRef(null)
   const close = useRef(onClose)
   close.current = onClose
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     if (!open || !dialog) return
     const previous = document.activeElement
     if (!stack.length) {
-      previousOverflow = document.body.style.overflow
-      document.body.style.overflow = 'hidden'
+      scrollPosition = { x: window.scrollX, y: window.scrollY }
+      document.body.style.setProperty('--drawer-scroll-top', `-${scrollPosition.y}px`)
+      document.documentElement.classList.add('drawer-scroll-locked')
     }
     const entry = { element: dialog, close }
+    stack.at(-1)?.element.removeAttribute('data-active-drawer')
     stack.push(entry)
+    dialog.setAttribute('data-active-drawer', '')
     if (!watchingHistory) {
       window.addEventListener('popstate', handleBrowserBack, true)
       watchingHistory = true
@@ -70,10 +73,14 @@ export default function useToolDialog(onClose, open = true) {
     document.addEventListener('keydown', keyboard)
     return () => {
       document.removeEventListener('keydown', keyboard)
+      dialog.removeAttribute('data-active-drawer')
       stack.splice(stack.indexOf(entry), 1)
       const activeDialog = stack.at(-1)?.element
+      activeDialog?.setAttribute('data-active-drawer', '')
       if (!activeDialog) {
-        document.body.style.overflow = previousOverflow
+        document.documentElement.classList.remove('drawer-scroll-locked')
+        document.body.style.removeProperty('--drawer-scroll-top')
+        window.scrollTo({ left: scrollPosition.x, top: scrollPosition.y, behavior: 'instant' })
         // React can swap one drawer for another in the same commit.
         queueMicrotask(() => {
           if (stack.length || !drawerEntry || window.history.state?.walletVibeDrawer !== drawerEntry) return

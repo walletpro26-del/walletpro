@@ -3,10 +3,11 @@ import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachme
 import MultiSelectCombobox from './MultiSelectCombobox'
 import { normalizePersonName } from '../api/entityNormalizer'
 import ExpenseDetailsField from './ExpenseDetailsField'
+import EntryForm from './EntryForm'
 import { getDetailSuggestions } from '../utils/expenseDetailSuggestions'
 import { splitExpenseRecipients } from '../utils/personContacts'
 
-export default function ExpenseForm({ suggestions, onSave, loading, editData, onCancelEdit }) {
+export default function ExpenseForm({ suggestions, onSave, loading, editData, onCancelEdit, defaultPaymentMode = 'Online/UPI' }) {
   const today = new Date().toISOString().split('T')[0]
   const [form, setForm] = useState({
     date: editData?.date?.split('T')[0] || today,
@@ -14,7 +15,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
     category: editData?.category || '',
     details: editData?.details || '',
     amount: editData?.amount || '',
-    paymentMode: editData?.paymentMode || 'Online/UPI',
+    paymentMode: editData?.paymentMode || defaultPaymentMode,
     remarks: editData?.remarks || '',
     fileData: null,
     fileName: '',
@@ -131,15 +132,16 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   }
 
   return (
-    <div className="expense-entry animate-fade-in" style={{ position: 'relative', zIndex: 10 }}>
-      {editData && (
+    <div className="expense-entry">
+      {editData && onCancelEdit && (
         <div className="edit-banner">
           <span><i className="fas fa-edit"></i> Editing Record</span>
           <button className="btn-outline" onClick={onCancelEdit} style={{ padding: '4px 12px', fontSize: 11 }}>Cancel</button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit}>
+      <EntryForm onSubmit={handleSubmit} submitLabel={editData ? 'Update Expense' : 'Save Expense'}
+        loading={loading} isSubmitting={isSubmitting} editing={Boolean(editData)}>
         {/* Date + Amount + Attach */}
         <div className="expense-amount-row">
           <div className="compact-input-block entry-compact-block date-input-block">
@@ -266,32 +268,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
           onPaymentModeChange={value => set('paymentMode', value)}
         />
 
-        <button
-          type="submit"
-          className="btn-primary expense-save-button"
-          disabled={loading}
-          style={{
-            background: 'var(--accent-600)',
-            boxShadow: '0 2px 8px rgba(40, 99, 72, 0.2)',
-            fontWeight: 650,
-            fontSize: 14,
-            padding: '12px 18px',
-            borderRadius: 10,
-            letterSpacing: '0',
-            transition: 'background 0.15s ease',
-          }}
-        >
-          {loading ? (
-            isSubmitting ? (
-              <><i className="fas fa-circle-notch fa-spin" style={{ marginRight: 6 }} /> {editData ? 'Updating...' : 'Saving...'}</>
-            ) : (
-              <><i className="fas fa-circle-notch fa-spin" style={{ marginRight: 6 }} /> Loading...</>
-            )
-          ) : (
-            editData ? 'Update Expense' : 'Save Expense'
-          )}
-        </button>
-      </form>
+      </EntryForm>
     </div>
   )
 }

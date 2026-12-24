@@ -19,7 +19,8 @@ export default function ExpenseDetailsField({
   const history = useMemo(() => [...new Set([...suggestions.map(item => item.details), ...allDetails])].filter(Boolean), [suggestions, allDetails])
   const browseOptions = history.filter(item => item !== value).slice(0, 7)
   const options = browse || !value.trim() ? browseOptions : searchDetails(history, value).filter(item => item !== value)
-  const showPanel = open && options.length > 0
+  const canOpen = browseOptions.length > 0
+  const showPanel = open && canOpen
 
   useLayoutEffect(() => {
     const field = input.current
@@ -71,7 +72,6 @@ export default function ExpenseDetailsField({
   return (
     <section className="expense-details-field" aria-labelledby={id + '-label'}>
       <div className="details-field-heading">
-        <label id={id + '-label'} htmlFor={id} className="entry-field-label">Details</label>
         <EntrySelect label="Payment mode" value={paymentMode} onChange={onPaymentModeChange} inline>
           <option value="Online/UPI">Online/UPI</option>
           <option value="Cash">Cash</option>
@@ -79,7 +79,7 @@ export default function ExpenseDetailsField({
           <option value="Card">Card</option>
         </EntrySelect>
       </div>
-      <div ref={editor} className="entry-input-wrap details-editor-wrap">
+      <div ref={editor} className="entry-input-wrap entry-float-field details-editor-wrap">
         <textarea id={id} ref={input} className="entry-control details-editor" rows={2}
           value={value} onKeyDown={handleKeyDown} placeholder="Shop, item or reference"
           aria-autocomplete="list" aria-controls={showPanel ? listId : undefined}
@@ -91,9 +91,10 @@ export default function ExpenseDetailsField({
             setActiveIndex(-1)
           }}
         />
-        {(value || browseOptions.length > 0) && <div className="entry-field-actions">
+        <label id={id + '-label'} htmlFor={id} className="entry-float-label">Details</label>
+        {(value || canOpen) && <div className="entry-field-actions">
           {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label="Clear details" onClick={() => { onChange(''); input.current?.focus(); close() }}>×</button>}
-          {browseOptions.length > 0 && <button type="button" className="combobox-icon-button dropdown-toggle"
+          {canOpen && <button type="button" className="combobox-icon-button dropdown-toggle"
             aria-label={showPanel ? 'Close details dropdown' : 'Show details suggestions'}
             aria-expanded={showPanel} aria-controls={showPanel ? listId : undefined}
             onClick={() => { if (showPanel) close(); else { input.current?.focus(); setBrowse(true); setOpen(true) } }}>
@@ -106,7 +107,7 @@ export default function ExpenseDetailsField({
         input.current?.setSelectionRange(reference.start, reference.end)
       }}>Edit reference</button>}
       {showPanel && <FloatingPanel open={showPanel} anchorRef={editor} onDismiss={close} className="entry-options-panel" maxHeight={248}>
-        <EntryOptions id={listId} label="Details suggestions" options={options} activeIndex={activeIndex} onSelect={choose} />
+        <EntryOptions id={listId} label="Details suggestions" options={options} activeIndex={activeIndex} onSelect={choose} emptyText="No matching suggestions" />
       </FloatingPanel>}
     </section>
   )

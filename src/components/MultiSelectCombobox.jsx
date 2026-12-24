@@ -29,8 +29,8 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
   }, [available, normalized])
   const custom = multiple && search && !available.some(item => item.toLowerCase() === normalized) ? search : undefined
   const options = custom ? [...matches, custom] : matches
-  const showPanel = open && (allowMulti || options.length > 0)
   const canOpen = choices.length > 0 || allowMulti
+  const showPanel = open && canOpen
 
   function close() {
     setOpen(false)
@@ -85,10 +85,9 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
 
   return (
     <div className="entry-field">
-      <label className="entry-field-label" htmlFor={id}>{label}</label>
-      <div className="entry-input-wrap" ref={inputWrap}>
+      <div className="entry-input-wrap entry-float-field" ref={inputWrap}>
         <input id={id} ref={inputRef} type="text" className="entry-control"
-          placeholder={multiple ? 'Find or add' : placeholder}
+          placeholder={multiple ? 'Find or add' : placeholder || ' '}
           value={multiple ? query : selected.length > 1 ? selected.join(', ') : value || ''}
           role="combobox" aria-autocomplete="list" aria-expanded={showPanel}
           aria-controls={showPanel ? listId : undefined}
@@ -103,6 +102,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
           onClick={() => { if (!open && canOpen) showAll() }}
           onKeyDown={handleKeyDown}
         />
+        <label className="entry-float-label" htmlFor={id}>{label}</label>
         {(value || canOpen) && (
           <div className="entry-field-actions">
             {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label={'Clear ' + label} onClick={() => {

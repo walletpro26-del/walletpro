@@ -2,14 +2,15 @@ import { useState, useEffect, useMemo } from 'react'
 import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachments'
 import { getPersonContactMap } from '../utils/commUtils'
 import MultiSelectCombobox from './MultiSelectCombobox'
+import EntryForm from './EntryForm'
 import EntrySelect from './EntrySelect'
 import { normalizePersonName } from '../api/entityNormalizer'
 import { getLendingRemarkSuggestions } from '../utils/personContacts'
 
-export default function LendingForm({ suggestions, allLending = [], onSave, loading, editData, onCancelEdit }) {
+export default function LendingForm({ suggestions, allLending = [], onSave, loading, editData, onCancelEdit, defaultType = 'Lend' }) {
   const today = new Date().toISOString().split('T')[0]
   const [transactionType, setTransactionType] = useState(
-    ['Lend', 'They Return', 'Borrow', 'I Return', 'Forgive'].includes(editData?.type) ? editData.type : 'Lend'
+    ['Lend', 'They Return', 'Borrow', 'I Return', 'Forgive'].includes(editData?.type) ? editData.type : defaultType
   )
 
   const [form, setForm] = useState({
@@ -148,15 +149,16 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
   }
 
   return (
-    <div className="lending-entry animate-fade-in" style={{ position: 'relative', zIndex: 10 }}>
-      {editData && (
+    <div className="lending-entry">
+      {editData && onCancelEdit && (
         <div className="edit-banner">
           <span><i className="fas fa-edit"></i> Editing Record</span>
           <button className="btn-outline" onClick={onCancelEdit} style={{ padding: '4px 12px', fontSize: 11 }}>Cancel</button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit}>
+      <EntryForm onSubmit={handleSubmit} submitLabel={editData ? 'Update Record' : 'Save Record'}
+        loading={loading} isSubmitting={isSubmitting} editing={Boolean(editData)}>
         {/* Attachment Preview & Status */}
         {(form.fileData || existingAttachmentPreview || loadingAttachment || attachmentError) && (
           <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
@@ -266,15 +268,15 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
         {form.person.trim() && <div className="lending-contact-heading"><span>{hasSavedContact ? 'Contact saved' : 'Contact details (optional)'}</span>{hasSavedContact && <button type="button" className="details-text-action" aria-expanded={editingContact} onClick={() => setEditingContact(!editingContact)}>{editingContact ? 'Done' : 'Edit contact'}</button>}</div>}
         {showContactFields && (
           <div className="entry-field-row">
-            <label className="entry-field">
-              <span className="entry-field-label">Mobile number</span>
-              <input type="tel" className="entry-control" value={form.mobileNo}
+            <label className="entry-field entry-float-field">
+              <input type="tel" className="entry-control" placeholder="e.g. 98765 43210" value={form.mobileNo}
                 onChange={event => { setContactDirty(true); set('mobileNo', event.target.value) }} />
+              <span className="entry-float-label">Mobile number</span>
             </label>
-            <label className="entry-field">
-              <span className="entry-field-label">Email</span>
-              <input type="email" className="entry-control" value={form.email}
+            <label className="entry-field entry-float-field">
+              <input type="email" className="entry-control" placeholder="name@example.com" value={form.email}
                 onChange={event => { setContactDirty(true); set('email', event.target.value) }} />
+              <span className="entry-float-label">Email</span>
             </label>
           </div>
         )}
@@ -282,31 +284,7 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
         {/* Remarks */}
         <MultiSelectCombobox label="Remarks" placeholder="Write or reuse a remark" value={form.remarks} onChange={value => set('remarks', value)} suggestions={remarkSuggestions} allowMulti={false} />
 
-        <button
-          type="submit"
-          className="btn-primary emerald"
-          disabled={loading}
-          style={{
-            background: 'var(--accent-600)',
-            boxShadow: '0 2px 8px rgba(40, 99, 72, 0.2)',
-            fontWeight: 650,
-            fontSize: 14,
-            padding: '12px 18px',
-            borderRadius: 10,
-            letterSpacing: '0',
-          }}
-        >
-          {loading ? (
-            isSubmitting ? (
-              <><i className="fas fa-circle-notch fa-spin" style={{ marginRight: 6 }} /> {editData ? 'Updating...' : 'Saving...'}</>
-            ) : (
-              <><i className="fas fa-circle-notch fa-spin" style={{ marginRight: 6 }} /> Loading...</>
-            )
-          ) : (
-            editData ? 'Update Record' : 'Save Record'
-          )}
-        </button>
-      </form>
+      </EntryForm>
     </div>
   )
 }

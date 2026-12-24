@@ -1,9 +1,11 @@
 import useToolDialog from './useToolDialog'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import EntryDrawer from './EntryDrawer'
+import FloatingPanel from './FloatingPanel'
 import { db, auth } from '../firebase'
 import { collection, getDocs, query, where, writeBatch, doc, addDoc, Timestamp, deleteDoc } from 'firebase/firestore'
-import { saveSnapshot, loadSnapshot } from '../api/localCache'
+import { saveSnapshot, loadSnapshot, invalidateSnapshot } from '../api/localCache'
 import { showConfirm } from './CustomDialogModal'
 import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, parseSafeDate } from '../api/bankTransactions'
 
@@ -105,7 +107,16 @@ function getNormalizedBankName(rawBank) {
 export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImport = true, onClose, onMergeComplete }) {
   const [searchTerm, setSearchTerm] = useState('')
   const [allRecords, setAllRecords] = useState(null)
-  const [filtered, setFiltered] = useState([])
+  const filtered = useMemo(() => {
+    const records = allRecords || []
+    const query = searchTerm.trim().toLowerCase()
+    if (!query) return records.slice(0, 50)
+    const terms = query.split(/\s+/)
+    return records.filter(record => terms.every(term => record.searchStr.includes(term))).slice(0, 100)
+  }, [allRecords, searchTerm])
+  const [bankToolsOpen, setBankToolsOpen] = useState(false)
+  const toolsAnchor = useRef(null)
+  const toolsId = useId()
   const [loading, setLoading] = useState(false)
   const [aiParsing, setAiParsing] = useState(false)
   const [aiProgress, setAiProgress] = useState({ status: '', percent: 0 })
@@ -236,7 +247,6 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       const updatedAll = (allRecords || []).filter((r) => !deletedIds.has(r.id))
 
       setAllRecords(updatedAll)
-      setFiltered((prev) => prev.filter((r) => !deletedIds.has(r.id)))
       saveSnapshot('bank', updatedAll, currentUid)
 
       setShowDupScanner(false)
@@ -290,9 +300,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
     }
   }, [])
 
-  async function loadRecords() {
-    if (allRecords) return allRecords
-    
+  useEffect(() => {
+    let active = true
     const currentUid = uid || auth?.currentUser?.uid || ''
 
     // Check local cache first for instant display
@@ -305,46 +314,17 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       }))
       setAllRecords(rehydrated)
     } else {
+      setAllRecords(null)
       setLoading(true)
     }
 
     setError('')
-    try {
-      const records = await fetchBankTransactionsFromFirestore(currentUid, isAdmin)
-      setAllRecords(records)
-      setLoading(false)
-      return records
-    } catch (err) {
-      console.warn('[BankSearchModal] loadRecords fallback error:', err?.message)
-      const cached2 = loadSnapshot('bank', currentUid) || loadSnapshot('bank')
-      const rehydrated = (cached2 || []).map((r) => ({
-        ...r,
-        date: parseSafeDate(r.dateObj || r.date),
-        searchStr: `${parseSafeDate(r.dateObj || r.date).toLocaleDateString('en-IN')} ${r.description || ''} ${r.bank || ''} ${r.debit || ''} ${r.credit || ''} ${r.balance || ''}`.toLowerCase(),
-      }))
-      setAllRecords(rehydrated)
-      setLoading(false)
-      return rehydrated
-    }
-  }
-
-  useEffect(() => {
-    let active = true
-    async function doSearch() {
-      const records = await loadRecords()
-      if (!active) return
-      
-      if (!searchTerm.trim()) {
-        setFiltered(records.slice(0, 50))
-        return
-      }
-      const terms = searchTerm.toLowerCase().split(/\s+/)
-      const results = records.filter((r) => terms.every((t) => r.searchStr.includes(t)))
-      setFiltered(results.slice(0, 100))
-    }
-    doSearch()
+    fetchBankTransactionsFromFirestore(currentUid, isAdmin)
+      .then(records => { if (active) setAllRecords(records) })
+      .catch(err => console.warn('[BankSearchModal] loadRecords fallback error:', err?.message))
+      .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [searchTerm, uid])
+  }, [isAdmin, uid])
 
   function downloadCsvTemplate() {
     const sampleCsv = `Date,Bank,Description,Debit,Credit,Balance
@@ -671,7 +651,6 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         const combined = [...newRecords, ...(allRecords || [])].sort((a, b) => b.date - a.date)
         setAllRecords(combined)
         saveSnapshot('bank', combined, currentUid)
-        setFiltered(combined.slice(0, 50))
         setCsvPreviewData(null)
         setImportSuccess(`✔ Successfully imported ${selectedItems.length} bank transactions!`)
         return combined
@@ -695,7 +674,6 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       await deleteDoc(doc(db, 'bankTransactions', id))
       const updated = (allRecords || []).filter((r) => r.id !== id)
       setAllRecords(updated)
-      setFiltered((prev) => prev.filter((r) => r.id !== id))
       saveSnapshot('bank', updated)
       setImportSuccess('✔ Bank transaction deleted.')
       setTimeout(() => setImportSuccess(''), 3000)
@@ -773,7 +751,6 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       saveSnapshot('bank', updatedRecords, currentUid)
       invalidateSnapshot('bank', currentUid)
       onMergeComplete?.()
-      setFiltered(updatedRecords.slice(0, 50))
       setShowMergeModal(false)
       setImportSuccess(`🎉 Successfully merged ${matching.length} records from "${src}" into "${target}" across Firebase!`)
       setTimeout(() => setImportSuccess(''), 4000)
@@ -792,100 +769,35 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   const selectedPreviewCount = csvPreviewData ? csvPreviewData.items.filter((i) => i.selected).length : 0
   const allSelected = csvPreviewData && csvPreviewData.items.every((i) => i.selected)
 
-  const latestByBank = (allRecords || []).reduce((acc, r) => {
-    const b = (r.bank || 'Bank').trim()
-    if (!acc[b] || r.date > acc[b]) {
-      acc[b] = r.date
-    }
-    return acc
-  }, {})
+  const latestByBank = useMemo(() => (allRecords || []).reduce((dates, record) => {
+    const bank = (record.bank || 'Bank').trim()
+    if (!dates[bank] || record.date > dates[bank]) dates[bank] = record.date
+    return dates
+  }, Object.create(null)), [allRecords])
+  const bankNames = Object.keys(latestByBank)
 
   const dialogRef = useToolDialog(onClose)
 
   return createPortal(
     <div className="modal-overlay drawer-overlay" style={{ zIndex: 120 }}>
       <div className="modal-backdrop" onClick={onClose}></div>
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import bank statements" className="modal-container" style={{ maxWidth: 560, maxHeight: '90vh', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden', borderRadius: 18 }}>
-
-        {/* ── Header ── */}
-        <div style={{
-          background: 'var(--primary-gradient)',
-          padding: '14px 16px 12px',
-          position: 'relative',
-          overflow: 'hidden',
-          flexShrink: 0,
-        }}>
-          {/* Decorative orbs */}
-          <div style={{ position: 'absolute', top: -20, right: -20, width: 80, height: 80, borderRadius: '50%', background: 'rgba(255,255,255,0.06)' }} />
-          <div style={{ position: 'absolute', bottom: -30, left: -10, width: 100, height: 100, borderRadius: '50%', background: 'rgba(255,255,255,0.04)' }} />
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(255,255,255,0.15)', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <i className="fas fa-university" style={{ fontSize: 14, color: '#fff' }}></i>
-              </div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 800, color: '#fff', lineHeight: 1.2 }}>
-                  {csvPreviewData ? 'CSV Import Preview' : 'Bank History'}
-                </div>
-                {!csvPreviewData && allRecords && (
-                  <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.65)', fontWeight: 600, marginTop: 1 }}>
-                    {allRecords.length.toLocaleString('en-IN')} transactions
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              {!csvPreviewData && (
-                <>
-                  <button
-                    type="button"
-                    onClick={downloadCsvTemplate}
-                    title="Download Standard CSV Template"
-                    style={{
-                      height: 32, padding: '0 12px', fontSize: 11, fontWeight: 800,
-                      background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff',
-                      border: 'none', borderRadius: 8,
-                      cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
-                      boxShadow: '0 2px 8px rgba(16,185,129,0.4)',
-                    }}
-                  >
-                    <i className="fas fa-file-csv" style={{ fontSize: 12 }} /> Download CSV Template
-                  </button>
-                  <label
-                    title={isAdmin || allowNonCsvImport ? 'Import CSV or PDF bank statement' : 'Import CSV bank statement'}
-                    style={{
-                      height: 32, padding: '0 12px', fontSize: 11, fontWeight: 800,
-                      background: aiParsing ? 'rgba(255,255,255,0.15)' : '#ffffff',
-                      color: aiParsing ? '#fff' : '#202b27',
-                      border: 'none', borderRadius: 8,
-                      cursor: aiParsing ? 'wait' : 'pointer',
-                      display: 'inline-flex', alignItems: 'center', gap: 5,
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
-                    }}
-                  >
-                    <i className={`fas ${aiParsing ? 'fa-brain fa-spin' : 'fa-file-upload'}`} style={{ fontSize: 11 }} />
-                    {aiParsing ? 'Processing…' : (isAdmin || allowNonCsvImport ? 'Import' : 'Import CSV')}
-                    <input
-                      type="file"
-                      accept={isAdmin || allowNonCsvImport ? '.pdf,.csv,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,image/*' : '.csv,text/csv'}
-                      disabled={aiParsing}
-                      style={{ display: 'none' }}
-                      onChange={handleCsvFileSelect}
-                    />
-                  </label>
-                </>
-              )}
-              <button
-                onClick={onClose}
-                style={{ width: 30, height: 30, borderRadius: 8, background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', cursor: 'pointer', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <i className="fas fa-times"></i>
-              </button>
-            </div>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="bank-drawer-title"
+        className="modal-container bank-tools-drawer">
+        <header className="tool-dialog-header bank-tools-header">
+          <div className="bank-tools-title">
+            <h3 id="bank-drawer-title">{csvPreviewData ? 'CSV import preview' : 'Bank history'}</h3>
+            {!csvPreviewData && allRecords && <span>{allRecords.length.toLocaleString('en-IN')} transactions</span>}
           </div>
-        </div>
+          {!csvPreviewData && (
+            <label className="bank-tools-import">
+              {aiParsing ? 'Processing…' : (isAdmin || allowNonCsvImport ? 'Import' : 'Import CSV')}
+              <input type="file" aria-label="Import bank statement"
+                accept={isAdmin || allowNonCsvImport ? '.pdf,.csv,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,image/*' : '.csv,text/csv'}
+                disabled={aiParsing} onChange={handleCsvFileSelect} />
+            </label>
+          )}
+          <button type="button" className="modal-close" aria-label="Close bank history" onClick={onClose}>×</button>
+        </header>
 
         {/* ── AI Progress Banner ── */}
         {aiParsing && (
@@ -1189,106 +1101,61 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             </div>
           </div>
         ) : (
-          /* ── Main Search View ── */
           <>
-            {/* ── Bank Summary Pills Card ── */}
-            {Object.keys(latestByBank).length > 0 && (
-              <div style={{ margin: '10px 14px 0', padding: '10px 12px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', borderRadius: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.8, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <i className="fas fa-calendar-check" style={{ color: 'var(--accent-500)', fontSize: 10 }} />
-                    Latest Synced
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-muted)' }}>
-                      {allRecords.length.toLocaleString('en-IN')} records
-                    </span>
-                    <button
-                      type="button"
-                      onClick={scanForBankDuplicates}
-                      disabled={scanningDups}
-                      style={{
-                        height: 22, padding: '0 8px', fontSize: 10, fontWeight: 700,
-                        background: scanningDups ? 'rgba(239,68,68,0.1)' : 'linear-gradient(135deg, rgba(239,68,68,0.12), rgba(245,158,11,0.12))',
-                        color: '#dc2626', border: '1px solid rgba(239,68,68,0.25)',
-                        borderRadius: 6, cursor: scanningDups ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: 4,
-                      }}
-                      title="Scan and clean duplicate bank transactions"
-                    >
-                      <i className={`fas ${scanningDups ? 'fa-spinner fa-spin' : 'fa-copy'}`} style={{ fontSize: 9 }} />
-                      {scanningDups ? 'Scanning…' : 'Clean Duplicates'}
+            <div className="bank-tools-search">
+              <input type="search" className="entry-control" aria-label="Search bank history"
+                placeholder="Search amount, date or description" value={searchTerm}
+                onChange={event => setSearchTerm(event.target.value)} />
+              <div ref={toolsAnchor} className="bank-tools-anchor">
+                <button type="button" className="btn-outline" aria-label="Bank actions" aria-haspopup="menu"
+                  aria-expanded={bankToolsOpen} aria-controls={bankToolsOpen ? toolsId : undefined}
+                  onClick={() => setBankToolsOpen(previous => !previous)}
+                  onKeyDown={event => {
+                    if (event.key !== 'ArrowDown' && (event.key !== 'Tab' || event.shiftKey || !bankToolsOpen)) return
+                    event.preventDefault()
+                    setBankToolsOpen(true)
+                    requestAnimationFrame(() => document.getElementById(toolsId)?.querySelector('[role="menuitem"]')?.focus())
+                  }}>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="5" r="1.65" /><circle cx="12" cy="12" r="1.65" /><circle cx="12" cy="19" r="1.65" />
+                  </svg>
+                </button>
+                <FloatingPanel id={toolsId} open={bankToolsOpen} anchorRef={toolsAnchor} onDismiss={() => setBankToolsOpen(false)}
+                  align="end" minWidth={194} maxHeight={180} className="tools-menu" role="menu" aria-label="Bank actions"
+                  onKeyDown={event => {
+                    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                    event.preventDefault()
+                    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+                    const index = items.indexOf(document.activeElement)
+                    items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length]?.focus()
+                  }}>
+                  <button type="button" role="menuitem" onClick={() => { setBankToolsOpen(false); downloadCsvTemplate() }}>
+                    Download CSV template
+                  </button>
+                  {bankNames.length > 0 && <>
+                    <button type="button" role="menuitem" disabled={scanningDups}
+                      onClick={() => { setBankToolsOpen(false); scanForBankDuplicates() }}>
+                      {scanningDups ? 'Scanning…' : 'Find duplicates'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const banks = Object.keys(latestByBank)
-                        setMergeSourceBank(banks[0] || '')
-                        setMergeTargetBank(banks[1] || banks[0] || '')
-                        setCustomTargetBank('')
-                        setShowMergeModal(true)
-                      }}
-                      style={{
-                        height: 22, padding: '0 8px', fontSize: 10, fontWeight: 700,
-                        background: 'var(--accent-50)',
-                        color: 'var(--accent-700)', border: '1px solid var(--accent-200)',
-                        borderRadius: 6, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4,
-                      }}
-                      title="Merge similar bank names into one"
-                    >
-                      <i className="fas fa-code-merge" style={{ fontSize: 9 }} /> Merge Banks
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {Object.entries(latestByBank).map(([bName, dt]) => (
-                    <div
-                      key={bName}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 5,
-                        padding: '3px 8px', borderRadius: 20,
-                        background: 'var(--bg-card)', border: '1px solid var(--border-color)',
-                        boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
-                      }}
-                    >
-                      <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--accent-600)', textTransform: 'uppercase', letterSpacing: 0.3 }}>{bName}</span>
-                      <span style={{ width: 3, height: 3, borderRadius: '50%', background: 'var(--border-color)', display: 'inline-block' }} />
-                      <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-primary)' }}>{formatDate(dt)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* ── Search Bar ── */}
-            <div style={{ padding: '10px 14px 6px' }}>
-              <div style={{ position: 'relative' }}>
-                <i className="fas fa-search" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: 12, pointerEvents: 'none' }}></i>
-                <input
-                  type="text"
-                  placeholder="Search by amount, date, description…"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  style={{
-                    width: '100%', padding: '9px 36px 9px 34px',
-                    border: '1.5px solid var(--border-color)', borderRadius: 10,
-                    fontSize: 12, fontWeight: 500, fontFamily: 'var(--font-body)',
-                    color: 'var(--text-primary)', background: 'var(--bg-subtle)', outline: 'none',
-                    boxSizing: 'border-box', transition: 'border-color 0.2s',
-                  }}
-                  onFocus={(e) => e.target.style.borderColor = 'var(--accent-400)'}
-                  onBlur={(e) => e.target.style.borderColor = 'var(--border-color)'}
-                />
-                {searchTerm && (
-                  <button
-                    onClick={() => setSearchTerm('')}
-                    style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 11, padding: 0 }}
-                  >✕</button>
-                )}
+                    <button type="button" role="menuitem" onClick={() => {
+                      setBankToolsOpen(false)
+                      setMergeSourceBank(bankNames[0])
+                      setMergeTargetBank(bankNames[1] || bankNames[0])
+                      setCustomTargetBank('')
+                      setShowMergeModal(true)
+                    }}>Merge bank names</button>
+                  </>}
+                </FloatingPanel>
               </div>
             </div>
-
-            {/* ── Transaction List ── */}
-            <div className="custom-scrollbar" style={{ flex: 1, overflow: 'auto', padding: '0 14px 14px' }}>
+            {bankNames.length > 0 && (
+              <div className="bank-tools-latest custom-scrollbar" role="group" aria-label="Latest statement dates">
+                {bankNames.map(bank => (
+                  <span key={bank}><strong>{bank}</strong> · {formatDate(latestByBank[bank])}</span>
+                ))}
+              </div>
+            )}
+            <div className="bank-tools-records custom-scrollbar" aria-busy={loading}>
               {loading && (
                 <div className="loader-wrap">
                   <div className="loader-spinner"></div>
@@ -1296,86 +1163,33 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                 </div>
               )}
               {!loading && filtered.length === 0 && !error && (
-                <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text-muted)' }}>
-                  <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'var(--bg-card)', boxShadow: 'var(--shadow-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px', color: 'var(--accent-200)' }}>
-                    <i className="fas fa-search-dollar" style={{ fontSize: 22 }}></i>
-                  </div>
-                  <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 4px' }}>No transactions yet</p>
-                  <p style={{ fontSize: 11, fontWeight: 500, margin: 0 }}>Import a CSV bank statement to get started.</p>
-                </div>
+                <p className="bank-tools-empty">
+                  {searchTerm.trim() ? 'No matching transactions.' : 'Import a bank statement to see transactions.'}
+                </p>
               )}
-              {filtered.map((r, i) => {
-                const isCredit = r.credit > 0
+              {filtered.map((record, index) => {
+                const isCredit = record.credit > 0
+                const amount = Number(isCredit ? record.credit : record.debit) || 0
                 return (
-                  <div
-                    key={r.id || i}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10,
-                      padding: '9px 10px', marginBottom: 5,
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: 10,
-                      transition: 'box-shadow 0.15s',
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.boxShadow = 'var(--shadow-sm)'}
-                    onMouseLeave={(e) => e.currentTarget.style.boxShadow = 'none'}
-                  >
-                    {/* Icon */}
-                    <div style={{
-                      width: 34, height: 34, borderRadius: 9, flexShrink: 0,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      background: isCredit ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)',
-                      color: isCredit ? '#10b981' : '#ef4444',
-                    }}>
-                      <i className={`fas ${isCredit ? 'fa-arrow-down' : 'fa-arrow-up'}`} style={{ fontSize: 13 }}></i>
+                  <div key={record.id || index} className="bank-tools-record">
+                    <span className={'bank-tools-direction ' + (isCredit ? 'is-credit' : 'is-debit')} aria-hidden="true">
+                      {isCredit ? '↓' : '↑'}
+                    </span>
+                    <div className="bank-tools-description">
+                      <strong title={record.description || undefined}>{record.description || '—'}</strong>
+                      <span>
+                        {[record.bank, formatDate(record.date), record.balance > 0 ? 'Bal ₹' + record.balance.toLocaleString('en-IN') : ''].filter(Boolean).join(' · ')}
+                      </span>
                     </div>
-
-                    {/* Date + Description */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 2 }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 170 }}>
-                          {r.description || '—'}
-                        </span>
-                        {r.bank && (
-                          <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 10, background: 'var(--accent-50)', color: 'var(--accent-700)', border: '1px solid var(--accent-200)', flexShrink: 0, textTransform: 'uppercase', letterSpacing: 0.3 }}>
-                            {r.bank}
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <i className="fas fa-calendar" style={{ fontSize: 8 }} />
-                        {formatDate(r.date)}
-                        {r.balance > 0 && (
-                          <span style={{ marginLeft: 4, color: 'var(--text-muted)' }}>· Bal: ₹{r.balance.toLocaleString('en-IN')}</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Amount */}
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 800, color: isCredit ? '#10b981' : '#ef4444' }}>
-                        {isCredit ? '+' : '-'}₹{(isCredit ? r.credit : r.debit).toLocaleString('en-IN')}
-                      </div>
-                    </div>
-
-                    {/* Delete button */}
-                    {r.id && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRecord(r.id)}
-                        style={{
-                          width: 28, height: 28, background: 'none', border: 'none',
-                          color: 'var(--slate-300)', cursor: 'pointer', flexShrink: 0,
-                          borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 12, transition: 'all 0.15s',
-                        }}
-                        title="Delete bank record"
-                        onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239,68,68,0.08)'; e.currentTarget.style.color = '#ef4444' }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--slate-300)' }}
-                      >
-                        <i className="fas fa-trash-alt" />
-                      </button>
-                    )}
+                    <span className={'bank-tools-amount ' + (isCredit ? 'is-credit' : 'is-debit')}>
+                      {isCredit ? '+' : '−'}₹{amount.toLocaleString('en-IN')}
+                    </span>
+                    {record.id && <button type="button" className="bank-tools-delete" aria-label="Delete bank record"
+                      title="Delete bank record" onClick={() => handleDeleteRecord(record.id)}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                        <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+                      </svg>
+                    </button>}
                   </div>
                 )
               })}
@@ -1384,39 +1198,10 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         )}
       </div>
 
-      {/* Bank Name Merge Dialog Overlay */}
-      {showMergeModal && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.75)',
-            backdropFilter: 'blur(6px)', zIndex: 130, display: 'flex',
-            alignItems: 'center', justifyContent: 'center', padding: 16
-          }}
-          onClick={() => setShowMergeModal(false)}
-        >
-          <div
-            style={{
-              width: '100%', maxWidth: 440, background: 'var(--bg-card, #ffffff)',
-              borderRadius: 16, border: '1px solid var(--border-color)', boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
-              padding: 20, zIndex: 131
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--text-primary)' }}>
-                ✏️ Merge &amp; Rename Bank Names
-              </h4>
-              <button
-                type="button"
-                style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer', color: 'var(--text-muted)' }}
-                onClick={() => setShowMergeModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <p style={{ margin: '0 0 14px', fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-              Merge bank records formatted under different names (e.g. <b>J&amp;K</b> and <b>J&amp;K BANK</b>) into a single unified bank name across Firebase.
+      <EntryDrawer open={showMergeModal} title="Merge bank names" closeLabel="Close bank merge" onClose={() => setShowMergeModal(false)}>
+        <div className="export-sheet-body bank-merge-fields custom-scrollbar">
+            <p>
+              Move transactions from one bank name to another.
             </p>
 
             {/* Source Bank Select */}
@@ -1433,7 +1218,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                   const cnt = (allRecords || []).filter((r) => r.bank.toLowerCase() === b.toLowerCase()).length
                   return (
                     <option key={b} value={b}>
-                      {b} ({cnt} records)
+                      {b} ({cnt})
                     </option>
                   )
                 })}
@@ -1500,9 +1285,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                 {isMerging ? <><i className="fas fa-spinner fa-spin" /> Merging...</> : <><i className="fas fa-check" /> Merge &amp; Update Firebase</>}
               </button>
             </div>
-          </div>
         </div>
-      )}
+      </EntryDrawer>
     </div>,
     document.body
   )

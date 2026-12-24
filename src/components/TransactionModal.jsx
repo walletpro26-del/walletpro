@@ -71,9 +71,8 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
     } catch { return '' }
   }
 
-  const iconCls = isBank ? 'bank' : isLending ? 'lend' : 'expense'
-  const iconName = isBank ? 'fa-university' : isLending ? 'fa-exchange-alt' : 'fa-receipt'
   const typeLabel = isBank ? `${item.bank || 'Bank'} Entry` : isLending ? (item.label || item.type) : (item.category || 'Expense')
+  const recipient = item.forWhom?.replaceAll('|||', ', ') || 'Self'
 
   function handleShare() {
     const lines = [
@@ -93,27 +92,24 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
     <>
       <div className="modal-overlay drawer-overlay" style={{ zIndex: 100 }}>
         <div className="modal-backdrop" onClick={onClose}></div>
-        <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container">
+        <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container transaction-details-drawer">
           <div className="modal-header">
             <div className="modal-header-info">
-              <div className={`modal-header-icon txn-icon ${iconCls}`}>
-                <i className={`fas ${iconName}`}></i>
-              </div>
               <div>
                 <h3>{typeLabel}</h3>
                 <div className="modal-date">{formatDate(item.dateObj || item.date)}</div>
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="transaction-drawer-navigation">
               {onPrev && (
                 <button
                   type="button"
                   className="btn-outline"
                   onClick={onPrev}
-                  style={{ padding: '4px 10px', fontSize: 11, fontWeight: 700, borderRadius: 6 }}
                   title="Previous Transaction"
+                  aria-label="Previous transaction"
                 >
-                  <i className="fas fa-chevron-left" /> Back
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
                 </button>
               )}
               {onNext && (
@@ -121,49 +117,45 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   type="button"
                   className="btn-outline"
                   onClick={onNext}
-                  style={{ padding: '4px 10px', fontSize: 11, fontWeight: 700, borderRadius: 6 }}
                   title="Next Transaction"
+                  aria-label="Next transaction"
                 >
-                  Next <i className="fas fa-chevron-right" />
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                 </button>
               )}
               <button type="button" className="modal-close" aria-label="Close transaction" onClick={onClose}>
-                <i className="fas fa-times"></i>
+                <span aria-hidden="true">×</span>
               </button>
             </div>
           </div>
 
           <div className="modal-body custom-scrollbar">
             <div className="amount-display">
+              <span className="amount-type">Amount</span>
               <div className="amount-value" style={{ color: isBank ? (item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)') : undefined }}>
                 {isBank ? (item.debit ? `-₹${parseFloat(item.debit).toLocaleString('en-IN')}` : `+₹${parseFloat(item.credit || 0).toLocaleString('en-IN')}`) : `₹${(item.amount || 0).toLocaleString('en-IN')}`}
               </div>
-              <div className="amount-type">{typeLabel}</div>
             </div>
 
             <div className="detail-grid">
               {isBank ? (
                 <>
                   <div className="detail-item">
-                    <label>Bank Name</label>
-                    <span style={{ fontWeight: 700 }}>{item.bank || '—'}</span>
-                  </div>
-                  <div className="detail-item">
                     <label>Transaction Type</label>
                     <span style={{ fontWeight: 650, color: item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
                       {item.debit ? 'Debit (Withdrawal)' : 'Credit (Deposit)'}
                     </span>
                   </div>
-                  <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
-                    <label>Description / Narration</label>
-                    <span>{item.description || item.details || '—'}</span>
-                  </div>
-                  {item.balance && (
+                  {item.balance != null && item.balance !== '' && (
                     <div className="detail-item">
                       <label>Balance After Txn</label>
                       <span>₹{parseFloat(item.balance).toLocaleString('en-IN')}</span>
                     </div>
                   )}
+                  <div className="detail-item transaction-detail-wide">
+                    <label>Description</label>
+                    <span>{item.description || item.details || '—'}</span>
+                  </div>
                 </>
               ) : isLending ? (
                 <>
@@ -171,10 +163,10 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                     <label>Person</label>
                     <span>{item.person || '—'}</span>
                   </div>
-                  <div className="detail-item">
+                  {item.type && item.type !== typeLabel && <div className="detail-item">
                     <label>Type</label>
-                    <span>{item.type || '—'}</span>
-                  </div>
+                    <span>{item.type}</span>
+                  </div>}
                   {(item.mobileNo || item.phone) && (
                     <div className="detail-item">
                       <label>Mobile (WhatsApp)</label>
@@ -193,31 +185,27 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                       </span>
                     </div>
                   )}
-                  <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                  {item.remarks && <div className="detail-item transaction-detail-wide">
                     <label>Remarks</label>
-                    <span>{item.remarks || '—'}</span>
-                  </div>
+                    <span>{item.remarks}</span>
+                  </div>}
                 </>
               ) : (
                 <>
                   <div className="detail-item">
                     <label>For Whom</label>
-                    <span>{item.forWhom ? (item.forWhom.includes('|||') ? item.forWhom.split('|||').join(', ') : item.forWhom) : 'Self'}</span>
-                  </div>
-                  <div className="detail-item">
-                    <label>Category</label>
-                    <span>{item.category || '—'}</span>
+                    <span>{recipient}</span>
                   </div>
                   <div className="detail-item">
                     <label>Payment</label>
                     <span>{item.paymentMode || '—'}</span>
                   </div>
-                  <div className="detail-item">
+                  {item.details && <div className="detail-item transaction-detail-wide">
                     <label>Details</label>
-                    <span>{item.details || '—'}</span>
-                  </div>
+                    <span>{item.details}</span>
+                  </div>}
                   {item.remarks && (
-                    <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                    <div className="detail-item transaction-detail-wide">
                       <label>Remarks</label>
                       <span>{item.remarks}</span>
                     </div>
@@ -379,14 +367,10 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                   </button>
                 )}
               </div>
-            ) : (
-              <div style={{ marginTop: 14, fontSize: 11, color: 'var(--text-muted)', background: 'var(--bg-subtle)', padding: '9px 12px', borderRadius: 9, border: '1px dashed var(--border-color)' }}>
-                No matching bank statement entry found for this record.
-              </div>
-            )}
+            ) : !isBank && <p className="transaction-bank-status">No matching bank entry</p>}
           </div>
 
-          <div className="modal-footer" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+          <div className="modal-footer">
             <button className="btn-outline" onClick={() => onEdit?.(item)} style={{ flex: 1 }}>
               Edit
             </button>
@@ -411,25 +395,30 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
             <button
               type="button"
-              className="btn-outline"
-              style={{ color: 'var(--fin-positive)', borderColor: 'var(--border-color)', background: 'var(--bg-card)', flex: 'none', padding: '10px 12px' }}
+              className="btn-outline transaction-share-action"
+              style={{ color: 'var(--fin-positive)' }}
               onClick={() => setShareModal({ open: true, channel: 'whatsapp', contact: item.mobileNo || item.phone || '' })}
               title="Send entry details via WhatsApp (Text / PDF)"
               aria-label="Share via WhatsApp"
             >
-              <i className="fab fa-whatsapp" style={{ fontSize: 15 }}></i>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 11.5a9 9 0 0 1-9 9 8.9 8.9 0 0 1-4.1-1l-4.4 1.1 1.2-4.2A9 9 0 1 1 21 11.5Z" />
+                <path d="M9 7.5 11 10l-1 1.2a7.3 7.3 0 0 0 2.9 2.8L14 13l2.5 2a2 2 0 0 1-2.1 1.2c-2.7-.3-6.2-3.8-6.6-6.5A2 2 0 0 1 9 7.5Z" />
+              </svg>
             </button>
 
             {(item.email || isLending) && (
               <button
                 type="button"
-                className="btn-outline"
-                style={{ color: 'var(--text-secondary)', borderColor: 'var(--border-color)', background: 'var(--bg-card)', flex: 'none', padding: '10px 12px' }}
+                className="btn-outline transaction-share-action"
                 onClick={() => setShareModal({ open: true, channel: 'email', contact: item.email || '' })}
                 title="Send entry details via Email (Text / PDF)"
                 aria-label="Share via Email"
               >
-                <i className="fas fa-envelope" style={{ fontSize: 13 }}></i>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <path d="m4 7 8 6 8-6" />
+                </svg>
               </button>
             )}
           </div>

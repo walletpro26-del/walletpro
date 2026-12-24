@@ -4,11 +4,11 @@ export default function EntrySelect({ label, value, onChange, inline = false, ch
   const id = useId()
   return (
     <div className={`entry-field${inline ? ' entry-field-inline' : ''}`}>
-      <label className="entry-field-label" htmlFor={id}>{label}</label>
-      <span className="entry-select-wrap">
+      <span className="entry-select-wrap entry-float-field">
         <select id={id} className="entry-control" value={value} onChange={event => onChange(event.target.value)}>
           {children}
         </select>
+        <label className="entry-float-label" htmlFor={id}>{label}</label>
       </span>
     </div>
   )

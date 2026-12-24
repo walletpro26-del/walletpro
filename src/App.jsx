@@ -21,10 +21,12 @@ import InstallBanner from './components/InstallBanner'
 import UpdateBanner from './components/UpdateBanner'
 import OfflineSyncBanner from './components/OfflineSyncBanner'
 import Header from './components/Header'
+import EntryDrawer from './components/EntryDrawer'
 import ExpenseForm from './components/ExpenseForm'
 import LendingForm from './components/LendingForm'
 import TransactionList from './components/TransactionList'
 import TransactionModal from './components/TransactionModal'
+import TransactionSearch from './components/TransactionSearch'
 import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
 
@@ -62,8 +64,11 @@ export default function App() {
   const savedLastTab = localStorage.getItem('wv_last_active_tab')
   const startScreen = localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense'
   const [activeTab, setActiveTabState] = useState(savedLastTab || startScreen)
+  const [newEntryOpen, setNewEntryOpen] = useState(false)
+  const entryDefaults = useRef({})
 
   function setActiveTab(tab) {
+    if (tab !== activeTab) setNewEntryOpen(false)
     setActiveTabState(tab)
     try {
       localStorage.setItem('wv_last_active_tab', tab)
@@ -221,6 +226,8 @@ export default function App() {
       setSelectedTxn(null)
       setEditExpense(null)
       setEditLending(null)
+      setNewEntryOpen(false)
+      entryDefaults.current = {}
       setShowAdminPanel(false)
       setAllExpenses([])
       setAllLending([])
@@ -453,6 +460,8 @@ export default function App() {
 
   // Instant 0ms Optimistic Expense Save
   async function handleSaveExpense(data) {
+    setNewEntryOpen(false)
+    if (!data.id) entryDefaults.current.paymentMode = data.paymentMode
     setError('')
     const isUpdate = Boolean(data.id)
     const activeUid = authState.uid || auth?.currentUser?.uid || ''
@@ -530,6 +539,8 @@ export default function App() {
 
   // Instant 0ms Optimistic Lending Save
   async function handleSaveLending(data) {
+    setNewEntryOpen(false)
+    if (!data.id) entryDefaults.current.lendingType = data.type
     setError('')
     const isUpdate = Boolean(data.id)
     const activeUid = authState.uid || auth?.currentUser?.uid || ''
@@ -703,6 +714,10 @@ export default function App() {
   }
 
   const isEntryTab = activeTab === 'expense' || activeTab === 'lending'
+  const isExpenseTab = activeTab === 'expense'
+  const editingEntry = isExpenseTab ? editExpense : editLending
+  const entryName = isExpenseTab ? 'expense' : 'lending record'
+  const canOpenAdministration = isAdminEmail(authState.email)
 
   return (
     <div className="app-shell">
@@ -715,23 +730,17 @@ export default function App() {
         auth={authState}
         stats={stats}
         activeTab={activeTab}
-        searchIndex={searchIndex}
-        subscription={subscriptionState}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
         onLogout={handleLogout}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
         onBankSearch={() => setShowBankSearch(true)}
-        onSearchSelect={(item) => setSelectedTxn(item)}
         onManageSubscription={() => setShowSubscriptionModal(true)}
-        onAdminPanel={() => setShowAdminPanel(true)}
+        onAdminPanel={canOpenAdministration ? () => setShowAdminPanel(true) : undefined}
         onOpenCsvImport={(mode) => setCsvImportModalType(mode)}
         onOpenRatingModal={() => setShowRatingModal(true)}
         onMergeRecords={() => setShowMergeModal(true)}
-      />
-
-      {/* Tab Bar */}
-      <div className="tab-bar">
+      >
         <div className="tab-bar-inner" role="tablist" aria-label="Primary sections">
           <button
             type="button"
@@ -774,7 +783,7 @@ export default function App() {
             Reports
           </button>
         </div>
-      </div>
+      </Header>
 
       {/* Global App Announcement Banner (Rendered below Tab Bar for clean un-cropped view) */}
       {appConfig?.announcement && (
@@ -785,7 +794,7 @@ export default function App() {
               setShowSubscriptionModal(true)
             } else if (text.includes('bank') || text.includes('ifsc')) {
               setShowBankSearch(true)
-            } else if (text.includes('admin')) {
+            } else if (text.includes('admin') && canOpenAdministration) {
               setShowAdminPanel(true)
             }
           }}
@@ -890,42 +899,41 @@ export default function App() {
       {error && <div className="error-banner">{error}</div>}
 
       {/* Content */}
-      <main className={`content-area custom-scrollbar${isEntryTab ? ' entry-workspace' : ''}`}>
-        {activeTab === 'expense' && (
+      <main className="content-area custom-scrollbar" aria-label="WalletVibe">
+        <div className="entry-toolbar" role="group" aria-label="Transaction actions">
+          <TransactionSearch searchIndex={searchIndex} onSelect={setSelectedTxn} />
+          {isEntryTab && (
+            <button type="button" className="btn-primary" aria-haspopup="dialog" onClick={() => setNewEntryOpen(true)}>
+              <span aria-hidden="true">+</span> Add {entryName}
+            </button>
+          )}
+        </div>
+        {isEntryTab && (
           <>
-            <ExpenseForm
-              key={editExpense?.id || 'new'}
-              suggestions={suggestions}
-              onSave={handleSaveExpense}
-              loading={loading}
-              editData={editExpense}
-              onCancelEdit={() => setEditExpense(null)}
-            />
             <TransactionList
-              items={recentExpenses}
-              title="Recent Expenses"
+              items={isExpenseTab ? recentExpenses : recentLending}
+              allLending={isExpenseTab ? undefined : allLending}
+              title={isExpenseTab ? 'Recent Expenses' : 'Recent Lend / Borrow'}
               onSelect={(item) => setSelectedTxn(item)}
             />
-          </>
-        )}
-
-        {activeTab === 'lending' && (
-          <>
-            <LendingForm
-              key={editLending?.id || 'new'}
-              suggestions={{ persons: [...new Set(allLending.map((l) => l.person).filter(Boolean))] }}
-              allLending={allLending}
-              onSave={handleSaveLending}
-              loading={loading}
-              editData={editLending}
-              onCancelEdit={() => setEditLending(null)}
-            />
-            <TransactionList
-              items={recentLending}
-              allLending={allLending}
-              title="Recent Lend / Borrow"
-              onSelect={(item) => setSelectedTxn(item)}
-            />
+            <EntryDrawer key={activeTab} open={newEntryOpen || Boolean(editingEntry)}
+              title={`${editingEntry ? 'Edit' : 'Add'} ${entryName}`}
+              onClose={() => {
+                setNewEntryOpen(false)
+                if (isExpenseTab) setEditExpense(null)
+                else setEditLending(null)
+              }}>
+              {isExpenseTab ? (
+                <ExpenseForm key={editExpense?.id || 'new'} suggestions={suggestions}
+                  onSave={handleSaveExpense} loading={loading} editData={editExpense}
+                  defaultPaymentMode={entryDefaults.current.paymentMode} />
+              ) : (
+                <LendingForm key={editLending?.id || 'new'} allLending={allLending}
+                  suggestions={{ persons: [...new Set(allLending.map(record => record.person).filter(Boolean))] }}
+                  onSave={handleSaveLending} loading={loading} editData={editLending}
+                  defaultType={entryDefaults.current.lendingType} />
+              )}
+            </EntryDrawer>
           </>
         )}
 
@@ -1046,7 +1054,7 @@ export default function App() {
             }}
           />
         )}
-        {showAdminPanel && (
+        {canOpenAdministration && showAdminPanel && (
           <AdminPanel
             auth={authState}
             onClose={() => setShowAdminPanel(false)}

@@ -1,6 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+function canScroll(target, panel, direction) {
+  for (let element = target instanceof HTMLElement ? target : target.parentElement; element; element = element.parentElement) {
+    const max = element.scrollHeight - element.clientHeight
+    if (max > 1 && /auto|scroll/.test(getComputedStyle(element).overflowY)
+      && (direction < 0 ? element.scrollTop > 1 : element.scrollTop < max - 1)) return true
+    if (element === panel) break
+  }
+  return false
+}
+
 // Use the visible viewport: the layout viewport may extend behind a phone keyboard.
 export default function FloatingPanel({ open, anchorRef, onDismiss, children, className = '', minWidth = 240, maxHeight = 300, align = 'start', ...props }) {
   const panel = useRef(null)
@@ -9,53 +19,74 @@ export default function FloatingPanel({ open, anchorRef, onDismiss, children, cl
   const [position, setPosition] = useState(null)
   useLayoutEffect(() => {
     if (!open) { setPosition(null); return }
+    const anchor = anchorRef.current
+    const surface = panel.current
+    if (!anchor || !surface) return
     let frame
-    const update = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        if (!anchorRef.current || !panel.current) return
-        let rect = anchorRef.current.getBoundingClientRect()
-        const viewport = window.visualViewport
-        const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0
-        const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight
-        if (anchorRef.current.contains(document.activeElement) && height < window.innerHeight - 100 && (rect.bottom > top + height - 60 || rect.top < top + 8)) {
-          const delta = rect.bottom > top + height - 60 ? rect.bottom - (top + height - 100) : rect.top - top - 12
-          let parent = anchorRef.current.parentElement
-          while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement
-          if (parent) parent.scrollTop += delta
-          else window.scrollBy(0, delta)
-          rect = anchorRef.current.getBoundingClientRect()
-        }
-        const panelWidth = Math.min(Math.max(rect.width, minWidth), width - 16)
-        const below = top + height - rect.bottom - 14, above = rect.top - top - 14
-        const upward = below < Math.min(maxHeight, 180) && above > below
-        const available = Math.max(48, Math.min(maxHeight, upward ? above : below, height - 16))
-        const panelHeight = Math.min(panel.current.scrollHeight, available)
-        const x = align === 'end' ? rect.right - panelWidth : rect.left
-        const next = {
-          left: Math.max(left + 8, Math.min(x, left + width - panelWidth - 8)),
-          top: Math.max(top + 8, Math.min(upward ? rect.top - panelHeight - 6 : rect.bottom + 6, top + height - panelHeight - 8)),
-          width: panelWidth, maxHeight: available,
-        }
-        setPosition(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
-      })
+    let touchY
+    const measure = () => {
+      frame = undefined
+      const rect = anchor.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const left = (viewport?.offsetLeft ?? 0) + 8
+      const top = (viewport?.offsetTop ?? 0) + 8
+      const right = left + (viewport?.width ?? window.innerWidth) - 16
+      const bottom = top + (viewport?.height ?? window.innerHeight) - 16
+      const width = Math.min(Math.max(rect.width, minWidth), right - left)
+      const belowStart = Math.max(top, rect.bottom + 6)
+      const aboveEnd = Math.min(bottom, rect.top - 6)
+      const below = bottom - belowStart
+      const above = aboveEnd - top
+      const upward = below < Math.min(maxHeight, 180) && above > below
+      const next = {
+        left: Math.max(left, Math.min(align === 'end' ? rect.right - width : rect.left, right - width)),
+        // Anchor the edge by the field. Filtering should never reposition that edge.
+        top: upward ? undefined : belowStart,
+        bottom: upward ? window.innerHeight - aboveEnd : undefined,
+        width,
+        maxHeight: Math.max(32, Math.min(maxHeight, upward ? above : below)),
+      }
+      setPosition(previous => previous && Object.keys(next).every(key => next[key] === previous[key]) ? previous : next)
     }
-    const inside = target => anchorRef.current?.contains(target) || panel.current?.contains(target)
+    const update = event => {
+      if (event?.type === 'scroll' && event.target instanceof Node && surface.contains(event.target)) return
+      if (frame === undefined) frame = requestAnimationFrame(measure)
+    }
+    const inside = target => anchor.contains(target) || surface.contains(target)
     const outside = event => { if (!inside(event.target)) dismiss.current?.() }
     const keyboard = event => {
-      if (event.key === 'Escape' && inside(event.target)) { event.preventDefault(); event.stopPropagation(); dismiss.current?.() }
+      if (event.key !== 'Escape' || !inside(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (surface.contains(event.target)) anchor.querySelector('[aria-expanded="true"], input, button')?.focus({ preventScroll: true })
+      dismiss.current?.()
+    }
+    const wheel = event => {
+      if (!event.ctrlKey && event.deltaY && !canScroll(event.target, surface, event.deltaY)) event.preventDefault()
+    }
+    const touchStart = event => {
+      touchY = event.touches.length === 1 ? event.touches[0].clientY : undefined
+    }
+    const touchMove = event => {
+      if (touchY === undefined || event.touches.length !== 1) return
+      const nextY = event.touches[0].clientY
+      const direction = touchY - nextY
+      touchY = nextY
+      if (direction && event.cancelable && !canScroll(event.target, surface, direction)) event.preventDefault()
     }
     const observer = new ResizeObserver(update)
-    observer.observe(anchorRef.current)
-    observer.observe(panel.current)
+    observer.observe(anchor)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     window.visualViewport?.addEventListener('resize', update)
     window.visualViewport?.addEventListener('scroll', update)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside)
-    document.addEventListener('keydown', keyboard)
-    update()
+    document.addEventListener('keydown', keyboard, true)
+    surface.addEventListener('wheel', wheel, { passive: false })
+    surface.addEventListener('touchstart', touchStart, { passive: true })
+    surface.addEventListener('touchmove', touchMove, { passive: false })
+    measure()
     return () => {
       cancelAnimationFrame(frame); observer.disconnect()
       window.removeEventListener('resize', update)
@@ -64,8 +95,11 @@ export default function FloatingPanel({ open, anchorRef, onDismiss, children, cl
       window.visualViewport?.removeEventListener('scroll', update)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
-      document.removeEventListener('keydown', keyboard)
+      document.removeEventListener('keydown', keyboard, true)
+      surface.removeEventListener('wheel', wheel)
+      surface.removeEventListener('touchstart', touchStart)
+      surface.removeEventListener('touchmove', touchMove)
     }
   }, [open, anchorRef, minWidth, maxHeight, align])
-  return open ? createPortal(<div ref={panel} {...props} className={`floating-panel ${className}`} style={{ position: 'fixed', zIndex: 2147483000, ...position, visibility: position ? 'visible' : 'hidden' }}>{children}</div>, document.body) : null
+  return open ? createPortal(<div ref={panel} {...props} data-positioned={position ? '' : undefined} className={`floating-panel ${className}`} style={position ?? undefined}>{children}</div>, document.body) : null
 }
