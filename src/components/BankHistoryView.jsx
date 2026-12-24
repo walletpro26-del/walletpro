@@ -1,6 +1,7 @@
 import useToolDialog from './useToolDialog'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
 import { auth } from '../firebase'
 import { loadSnapshot, saveSnapshot } from '../api/localCache'
@@ -433,9 +434,6 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     })
   }
 
-  const totalVolume = metrics.totalDebit + metrics.totalCredit
-  const creditRatio = totalVolume > 0 ? Math.min(100, Math.max(0, (metrics.totalCredit / totalVolume) * 100)) : 50
-
   return (
     <div className="bank-history-view" style={{ paddingBottom: 16 }}>
       {/* Automatic Bank Transaction Sync Card */}
@@ -660,10 +658,10 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
               <div className="bank-dropdown-anchor" ref={bankFilterRef}>
                 <button
                   type="button"
-                  className={`bank-dropdown-trigger${selectedBanks.length > 0 ? ' is-active' : ''}`}
+                  className={`bank-dropdown-trigger dropdown-toggle${selectedBanks.length > 0 ? ' is-active' : ''}`}
                   aria-haspopup="listbox"
                   aria-expanded={bankFilterOpen}
-                  aria-label="Filter by bank"
+                  aria-label={bankFilterOpen ? 'Close bank filter' : 'Filter by bank'}
                   onClick={() => setBankFilterOpen((prev) => !prev)}
                 >
                   <span className="bank-dropdown-label">
@@ -673,7 +671,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                       ? selectedBanks[0]
                       : `${selectedBanks.length} banks`}
                   </span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  <DropdownToggleIcon open={bankFilterOpen} />
                 </button>
 
                 <FloatingPanel
@@ -685,15 +683,6 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                   maxHeight={280}
                   className="combobox-panel bank-filter-panel"
                 >
-                  <div className="combobox-toolbar">
-                    <span>Filter banks</span>
-                    <div>
-                      {selectedBanks.length > 0 && (
-                        <button type="button" onClick={() => setSelectedBanks([])}>Clear</button>
-                      )}
-                      <button type="button" onClick={() => setBankFilterOpen(false)}>Done</button>
-                    </div>
-                  </div>
                   <div className="combobox-options custom-scrollbar" role="listbox" aria-label="Banks" aria-multiselectable="true">
                     <label className="bank-checkbox-option">
                       <input
@@ -732,32 +721,26 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
           </div>
         </div>
 
-        {/* Two-tier Cashflow Summary Card */}
         {filtered.length > 0 && (
-          <div className="bank-summary-card">
-            <div className="bank-summary-top">
-              <div>
-                <div className="bank-summary-label">Net Cash Flow</div>
-                <div className={`bank-summary-net ${metrics.net >= 0 ? 'is-positive' : 'is-negative'}`}>
-                  {metrics.net >= 0 ? '+' : '-'}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                </div>
-              </div>
-              <span className="bank-summary-count">{filtered.length.toLocaleString('en-IN')} txns</span>
-            </div>
-            <div className="bank-ratio-bar" aria-hidden="true">
-              <div className="bank-ratio-credit" style={{ width: `${creditRatio}%` }} />
-            </div>
-            <div className="bank-summary-split">
+          <section className="bank-summary-card" aria-label="Summary of matching bank transactions">
+            <dl className="bank-summary-values">
               <div className="bank-summary-col">
-                <div className="bank-summary-label">Debits</div>
-                <div className="bank-summary-amount is-negative">-₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+                <dt className="bank-summary-label">Money in</dt>
+                <dd className="bank-summary-amount">₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
               </div>
               <div className="bank-summary-col">
-                <div className="bank-summary-label">Credits</div>
-                <div className="bank-summary-amount is-positive">+₹{metrics.totalCredit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+                <dt className="bank-summary-label">Money out</dt>
+                <dd className="bank-summary-amount">₹{metrics.totalDebit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</dd>
               </div>
-            </div>
-          </div>
+              <div className="bank-summary-col bank-summary-result">
+                <dt className="bank-summary-label">Net movement</dt>
+                <dd className={`bank-summary-amount ${metrics.net > 0 ? 'is-positive' : metrics.net < 0 ? 'is-negative' : ''}`}>
+                  {metrics.net > 0 ? '+' : metrics.net < 0 ? '−' : ''}₹{Math.abs(metrics.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                </dd>
+              </div>
+            </dl>
+            <p className="bank-summary-note">Money in minus money out for {filtered.length.toLocaleString('en-IN')} matching {filtered.length === 1 ? 'transaction' : 'transactions'}.</p>
+          </section>
         )}
       </div>
 

@@ -1,6 +1,11 @@
 const keyFor = person => String(person || '').trim().replace(/\s+/g, ' ').toLowerCase()
 const timestamp = value => value?.toDate ? value.toDate().getTime() : (new Date(value).getTime() || 0)
 
+export function splitExpenseRecipients(value) {
+  const names = String(value || '').split('|||').map(name => name.trim()).filter(Boolean)
+  return names.length ? names : ['Self']
+}
+
 export function buildPersonContactMap(records = []) {
   const map = Object.create(null)
   const edited = new Map()

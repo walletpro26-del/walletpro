@@ -1,20 +1,22 @@
+import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
 import { normalizeLendingType } from '../api/lending'
 import { loadSnapshot, saveSnapshot } from '../api/localCache'
 import { parseSafeDate, fetchBankTransactionsFromFirestore } from '../api/bankTransactions'
 import { openWhatsApp, openEmail, getPersonContactMap, openWhatsAppPerson, openEmailPerson } from '../utils/commUtils'
-import ShareFormatModal from './ShareFormatModal'
 import { normalizePersonName } from '../api/entityNormalizer'
-import { jsPDF } from 'jspdf'
-import autoTable from 'jspdf-autotable'
+import { splitExpenseRecipients } from '../utils/personContacts'
 import './record-views.css'
 import { showAlert } from './CustomDialogModal'
 import useToolDialog from './useToolDialog'
 
 const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
+const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
+const expenseRecipients = value => [...new Set(splitExpenseRecipients(value).map(normalizePersonName))]
+const expenseRecipientGroup = value => expenseRecipients(value).sort((a, b) => a.localeCompare(b)).join(', ')
 
 export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false }) {
   const [reportType, setReportType] = useState('expense') // 'expense' | 'lending' | 'bank'
@@ -336,9 +338,10 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
   }
-  const handleDownloadPDF = (targetModule = 'range') => {
+  const handleDownloadPDF = async (targetModule = 'range') => {
     setDownloading(true)
     try {
+      const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
       const doc = new jsPDF()
 
       const activeModule = (targetModule === 'expense' || targetModule === 'lending' || targetModule === 'bank') ? targetModule : reportType
@@ -683,6 +686,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
 
       const outName = isFullDoc ? 'Full_Database' : activeModule.toUpperCase()
       doc.save(`WalletVibe_${outName}_Report_${new Date().toISOString().split('T')[0]}.pdf`);
+      return true
     } catch (err) {
       console.error('PDF generation error:', err);
       showAlert({
@@ -691,6 +695,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         icon: '⚠️',
         variant: 'warning',
       });
+      return false
     } finally {
       setDownloading(false)
     }
@@ -764,7 +769,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
 
   // Available filter options (sorted alphabetically for fast searching)
   const catOptions = useMemo(() => [...new Set(allExpenses.map((e) => e.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [allExpenses])
-  const whomOptions = useMemo(() => [...new Set(allExpenses.map((e) => e.forWhom).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [allExpenses])
+  const whomOptions = useMemo(() => [...new Set(allExpenses.flatMap(e => expenseRecipients(e.forWhom)))].sort((a, b) => a.localeCompare(b)), [allExpenses])
   const personOptions = useMemo(() => [...new Set(allLending.map((l) => l.person).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [allLending])
   const typeOptions = ['Lend', 'Borrow', 'They Return', 'I Return', 'Forgive']
   const bankOptions = useMemo(() => [...new Set((bankRecords || []).map((b) => b.bank).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [bankRecords])
@@ -782,7 +787,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         if (d < start || d > end) return false
       }
       if (selectedCats.length && !selectedCats.includes(e.category)) return false
-      if (selectedWhom.length && !selectedWhom.includes(e.forWhom)) return false
+      if (selectedWhom.length && !expenseRecipients(e.forWhom).some(person => selectedWhom.includes(person))) return false
       return true
     })
   }, [allExpenses, isAllTime, startDate, endDate, selectedCats, selectedWhom])
@@ -846,7 +851,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     const byWhom = {}
     for (const e of filteredExpenses) {
       total += e.amount
-      const normWhom = normalizePersonName(e.forWhom || 'Self')
+      const normWhom = expenseRecipientGroup(e.forWhom)
       byCat[e.category || 'Uncategorized'] = (byCat[e.category || 'Uncategorized'] || 0) + e.amount
       byWhom[normWhom] = (byWhom[normWhom] || 0) + e.amount
     }
@@ -984,7 +989,9 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                 </label>
                 <div className="export-btn-pair" role="group" aria-label="Download format">
                   <button type="button" className="export-action-btn is-csv" onClick={() => { setExportMenuOpen(false); exportToExcelCSV(exportScope) }}>Download CSV</button>
-                  <button type="button" className="export-action-btn is-pdf" disabled={downloading} onClick={() => { setExportMenuOpen(false); handleDownloadPDF(exportScope) }}>Download PDF</button>
+                  <button type="button" className="export-action-btn is-pdf" disabled={downloading} onClick={async () => {
+                    if (await handleDownloadPDF(exportScope)) setExportMenuOpen(false)
+                  }}>{downloading ? 'Preparing PDF…' : 'Download PDF'}</button>
                 </div>
 
                 <div className="export-section-label">Share &amp; Print</div>
@@ -1332,7 +1339,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                       </div>
                       {isOpen && (
                         <div style={{ padding: '4px 12px 10px', background: 'var(--bg-subtle)' }}>
-                          {expenseReport.items.filter((e) => (e.forWhom || 'Self') === whom).map((e, i) => (
+                          {expenseReport.items.filter(e => expenseRecipientGroup(e.forWhom) === whom).map((e, i) => (
                             <div
                               key={i}
                               onClick={() => onSelectTxn?.(e)}
@@ -1796,7 +1803,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       </div>
 
       {/* Share Format Selection Modal */}
-      <ShareFormatModal
+      {shareModal.open && <Suspense fallback={null}><ShareFormatModal
         isOpen={shareModal.open}
         onClose={() => setShareModal({ ...shareModal, open: false })}
         channel={shareModal.channel}
@@ -1804,7 +1811,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         person={shareModal.person}
         personData={shareModal.personData}
         normalizeFn={normalizeLendingType}
-      />
+      /></Suspense>}
     </div>
   )
 }
@@ -1822,14 +1829,12 @@ function MultiSelect({ label, options, selected, onChange, open, setOpen }) {
   }
   return <div className="multi-select" ref={containerRef}>
     <div className="multi-select-label">{label}</div>
-    <button type="button" className="multi-select-trigger" aria-label={`${label} filter`} aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen(!open)}>
+    <button type="button" className="multi-select-trigger dropdown-toggle" aria-label={open ? `Close ${label} filter` : `${label} filter`} aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen(!open)}>
       <span className={selected.length ? undefined : 'filter-placeholder'}>{selected.length ? selected.length === 1 ? selected[0] : `${selected.length} selected` : `All ${plural}`}</span>
-      <span className="report-select-chevron" style={{ position: 'static', flexShrink: 0 }} aria-hidden="true">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
-      </span>
+      <DropdownToggleIcon open={open} />
     </button>
     <FloatingPanel open={open} anchorRef={containerRef} onDismiss={() => setOpen(false)} className="combobox-panel report-filter-panel">
-      <div className="combobox-toolbar"><span>{label}</span><div><button type="button" aria-pressed={multiMode} onClick={() => setMultiMode(!multiMode)}>{multiMode ? 'Single select' : 'Select multiple'}</button><button type="button" onClick={() => setOpen(false)}>Done</button></div></div>
+      <div className="combobox-toolbar entry-options-toolbar"><button type="button" aria-pressed={multiMode} onClick={() => setMultiMode(!multiMode)}>{multiMode ? 'Single select' : 'Select multiple'}</button></div>
       <input className="report-filter-search" aria-label={`Search ${plural}`} placeholder="Search options" value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && filtered.length === 1) { event.preventDefault(); choose(filtered[0]) } }} />
       <div className="combobox-options" role="listbox" aria-label={`${label} options`} aria-multiselectable={multiMode || undefined}>
         {!search && <button type="button" role="option" aria-selected={!selected.length} className="combobox-option" onClick={() => { onChange([]); setOpen(false) }}>All {plural}</button>}

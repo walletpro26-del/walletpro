@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { isAdminEmail } from '../api/subscription'
 import { extractValidGeminiKeys } from '../api/pdfExtractor'
-import { checkIsPwaInstalled } from './InstallBanner'
+import { checkIsPwaInstalled, checkIsStandaloneMode, useAndroidApkUrl } from './InstallBanner'
 import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { showConfirm, showAlert } from './CustomDialogModal'
 
@@ -98,14 +98,13 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   }
 
   const isInstalled = checkIsPwaInstalled()
+  const apk = useAndroidApkUrl(!checkIsStandaloneMode())
   const keyCount = extractValidGeminiKeys(geminiApiKey).length
 
   async function showInstallHelp() {
-    localStorage.removeItem('wv_install_banner_dismissed')
-    localStorage.removeItem('wv_standalone_banner_shown')
     await showAlert({
       title: 'Install WalletVibe',
-      message: 'Choose Install App when the banner appears, or use Add to Home Screen from the browser menu.',
+      message: 'Use Install app or Add to Home Screen from your browser menu.',
       icon: 'fa-download',
     })
     onClose()
@@ -171,7 +170,9 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
               <h4 id="settings-storage">Device &amp; offline data</h4>
               <div className="settings-row">
                 <span>Installation</span>
-                {isInstalled ? <span className="settings-meta">Installed</span> : <button type="button" onClick={showInstallHelp}>Install app</button>}
+                {apk ? <a className="settings-install-link" href={apk}>Download Android APK</a> : isInstalled
+                  ? <span className="settings-meta">Installed</span>
+                  : <button type="button" onClick={showInstallHelp}>Install web app</button>}
               </div>
               <div className="settings-row">
                 <span>Cached records</span>
@@ -209,7 +210,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
 
       {/* Nested Confirmations */}
       {confirmStep > 0 && (
-        <div className="modal-overlay" style={{ zIndex: 200 }}>
+        <div className="modal-overlay drawer-overlay" style={{ zIndex: 200 }}>
           <div className="modal-backdrop" onClick={() => setConfirmStep(0)}></div>
           <div ref={confirmationRef} tabIndex={-1} role="alertdialog" aria-modal="true" aria-label="Confirm migration" className="modal-container" style={{ maxWidth: 360, padding: 16 }}>
             {confirmStep === 1 && (

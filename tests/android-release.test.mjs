@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { serveAndroidRelease } from '../netlify/functions/android-release.js'
+import manifest from '../twa-manifest.json' with { type: 'json' }
+
+const code = manifest.appVersionCode
+const payload = new Uint8Array([80, 75, 3, 4, 255, 0])
+const load = async (version, method) => version === code || version === code - 1
+  ? new Response(method === 'HEAD' ? null : payload)
+  : new Response(null, { status: 404 })
+const request = (path, method) => new Request('https://walletvibe.netlify.app' + path, { method })
+
+test('Android update metadata is advertised only when the signed APK is available', async () => {
+  const missing = await serveAndroidRelease(request('/api/android-release'), async () => new Response(null, { status: 404 }))
+  assert.equal(missing.status, 404)
+  const ready = await serveAndroidRelease(request('/api/android-release'), load)
+  assert.equal(ready.headers.get('Cache-Control'), 'no-store')
+  assert.deepEqual(await ready.json(), { versionCode: code, versionName: manifest.appVersionName })
+})
+
+test('website downloads serve the current and versioned APK with attachment headers', async () => {
+  for (const name of ['Direct', String(code), String(code - 1)]) {
+    const path = '/downloads/WalletVibe-' + name + '.apk'
+    const download = await serveAndroidRelease(request(path), load)
+    assert.equal(download.status, 200)
+    assert.equal(download.headers.get('Content-Type'), 'application/vnd.android.package-archive')
+    assert.match(download.headers.get('Content-Disposition'), /^attachment;/)
+    assert.deepEqual(new Uint8Array(await download.arrayBuffer()), payload)
+    const head = await serveAndroidRelease(request(path, 'HEAD'), load)
+    assert.equal(head.status, 200)
+    assert.equal(head.body, null)
+  }
+  assert.equal((await serveAndroidRelease(request('/downloads/WalletVibe-' + (code + 1) + '.apk'), load)).status, 404)
+  assert.equal((await serveAndroidRelease(request('/downloads/unrelated.apk'), load)).status, 404)
+  assert.equal((await serveAndroidRelease(request('/api/android-release', 'POST'), load)).status, 405)
+})

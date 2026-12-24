@@ -1,98 +1,167 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState } from 'react'
+import { confirmAndroidUpdate, findAndroidUpdate, installedAndroidVersionCode, rememberAndroidDownload } from '../utils/androidRelease.js'
 
-export default function UpdateBanner() {
-  const [showUpdate, setShowUpdate] = useState(false)
-  const [newVersion, setNewVersion] = useState('')
-  const currentVersionRef = useRef('')
+const pendingKey = 'wv_update_pending'
+const currentVersion = __WV_BUILD_VERSION__
+
+async function deployedVersion(signal) {
+  const response = await fetch('/version.json', { cache: 'no-store', signal })
+  if (!response.ok) throw new Error('Version check failed')
+  const { version } = await response.json()
+  if (typeof version !== 'string' || !version) throw new Error('Missing release version')
+  return version
+}
+
+export default function UpdateBanner({ floating = false }) {
+  const [available, setAvailable] = useState('')
+  const [dismissed, setDismissed] = useState('')
+  const [notice, setNotice] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [androidUpdate, setAndroidUpdate] = useState(null)
+  const [dismissedAndroid, setDismissedAndroid] = useState(0)
+  const [requestedAndroid, setRequestedAndroid] = useState(0)
 
   useEffect(() => {
-    // In development mode, bypass update banners entirely
     if (import.meta.env.DEV) return
-
-    let isMounted = true
-
-    // Fetch the version active when this session started
-    fetch('/version.json?t=' + Date.now(), { cache: 'no-store' })
-      .then((r) => r.json())
-      .then(({ version }) => {
-        if (!isMounted || !version) return
-        currentVersionRef.current = version
-        localStorage.setItem('wv_app_version', version)
-      })
-      .catch(() => {})
-
-    // Listen for messages from the service worker (only APP_UPDATED, never SW_ACTIVATED)
-    function handleSWMessage(event) {
-      if (event.data?.type === 'APP_UPDATED' && event.data?.version) {
-        const incomingVersion = event.data.version
-        const activeVersion = currentVersionRef.current || localStorage.getItem('wv_app_version')
-        if (activeVersion && incomingVersion !== activeVersion) {
-          setShowUpdate(true)
-          setNewVersion(incomingVersion)
+    const controller = new AbortController()
+    let checking = false
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null')
+      if (pending?.from) {
+        sessionStorage.removeItem(pendingKey)
+        if (pending.to === currentVersion) {
+          setNotice({ text: 'WalletVibe is up to date.', tone: 'success' })
+        } else {
+          setAvailable(pending.to)
+          setNotice({ text: 'The update did not finish. Try again when connected.', tone: 'warning' })
         }
       }
+    } catch {
+      // Version detection also works without access to session storage.
     }
-    navigator.serviceWorker?.addEventListener('message', handleSWMessage)
 
-    // Periodically poll version.json (every 10 minutes) during an extended active session
-    const interval = setInterval(async () => {
+    async function check() {
+      if (checking || controller.signal.aborted || document.visibilityState === 'hidden') return
+      checking = true
       try {
-        const res = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' })
-        if (!res.ok) return
-        const { version } = await res.json()
-        const activeVersion = currentVersionRef.current || localStorage.getItem('wv_app_version')
-        if (activeVersion && version && version !== activeVersion) {
-          setShowUpdate(true)
-          setNewVersion(version)
-        }
-      } catch (_) {}
-    }, 10 * 60 * 1000)
-
-    // Ping SW to check version
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: 'CHECK_VERSION' })
+        const version = await deployedVersion(controller.signal)
+        if (!controller.signal.aborted) setAvailable(version === currentVersion ? '' : version)
+      } catch {
+        // An offline background check should leave the current notice in place.
+      } finally {
+        checking = false
+      }
     }
 
+    function handleWorker(event) {
+      if (['APP_UPDATED', 'SW_ACTIVATED'].includes(event.data?.type)) check()
+    }
+
+    check()
+    const timer = setInterval(check, 5 * 60 * 1000)
+    window.addEventListener('online', check)
+    document.addEventListener('visibilitychange', check)
+    navigator.serviceWorker?.addEventListener('message', handleWorker)
     return () => {
-      isMounted = false
-      navigator.serviceWorker?.removeEventListener('message', handleSWMessage)
-      clearInterval(interval)
+      controller.abort()
+      clearInterval(timer)
+      window.removeEventListener('online', check)
+      document.removeEventListener('visibilitychange', check)
+      navigator.serviceWorker?.removeEventListener('message', handleWorker)
     }
   }, [])
 
-  function handleReload() {
-    if (newVersion) localStorage.setItem('wv_app_version', newVersion)
-    window.location.reload()
+  useEffect(() => {
+    if (import.meta.env.DEV || !installedAndroidVersionCode) return
+    if (confirmAndroidUpdate(installedAndroidVersionCode)) {
+      setNotice({ text: 'WalletVibe for Android has been updated.', tone: 'success' })
+    }
+    let activeCheck
+    async function checkAndroid() {
+      if (activeCheck || document.visibilityState === 'hidden') return
+      const controller = new AbortController()
+      activeCheck = controller
+      const timeout = setTimeout(() => controller.abort(), 5000)
+      try {
+        const release = await findAndroidUpdate(installedAndroidVersionCode, controller.signal)
+        if (!controller.signal.aborted) setAndroidUpdate(release)
+      } catch {
+        // Keep the last release notice on temporary network failures.
+      } finally {
+        clearTimeout(timeout)
+        activeCheck = null
+      }
+    }
+    checkAndroid()
+    const timer = setInterval(checkAndroid, 5 * 60 * 1000)
+    window.addEventListener('online', checkAndroid)
+    document.addEventListener('visibilitychange', checkAndroid)
+    return () => {
+      activeCheck?.abort()
+      clearInterval(timer)
+      window.removeEventListener('online', checkAndroid)
+      document.removeEventListener('visibilitychange', checkAndroid)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (notice?.tone !== 'success') return
+    const timeout = setTimeout(() => setNotice(null), 7000)
+    return () => clearTimeout(timeout)
+  }, [notice])
+
+  async function update() {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 5000)
+    try {
+      const version = await deployedVersion(controller.signal)
+      if (version === currentVersion) {
+        setAvailable('')
+        setNotice({ text: 'WalletVibe is already up to date.', tone: 'success' })
+        return
+      }
+      try { sessionStorage.setItem(pendingKey, JSON.stringify({ from: currentVersion, to: version })) } catch {}
+      window.location.reload()
+    } catch {
+      setNotice({ text: 'Could not check for the update. Check your connection and retry.', tone: 'warning' })
+    } finally {
+      clearTimeout(timeout)
+      setBusy(false)
+    }
   }
 
-  function handleDismiss() {
-    if (newVersion) localStorage.setItem('wv_app_version', newVersion)
-    setShowUpdate(false)
-  }
-
-  if (!showUpdate) return null
+  const showUpdate = !!available && available !== dismissed
+  const showAndroid = androidUpdate && androidUpdate.code !== dismissedAndroid
+  if (!showUpdate && !notice && showAndroid) return (
+    <div className={`app-update${floating ? ' app-update-floating' : ''}`}>
+      <div role="status" aria-live="polite" className="app-update-copy">
+        <strong>Android update available</strong>
+        <span>{requestedAndroid === androidUpdate.code
+          ? 'Open the downloaded APK to finish installing.'
+          : `WalletVibe ${androidUpdate.name} is ready to download.`}</span>
+      </div>
+      <a className="app-update-download" href={androidUpdate.download} download onClick={() => {
+        rememberAndroidDownload(androidUpdate.code)
+        setRequestedAndroid(androidUpdate.code)
+      }}>Download APK</a>
+      <button type="button" className="app-update-close" aria-label="Remind me later about the Android update"
+        onClick={() => setDismissedAndroid(androidUpdate.code)}>×</button>
+    </div>
+  )
+  if (!showUpdate && !notice) return null
 
   return (
-    <div className="update-banner" role="alert" aria-live="polite">
-      <div className="update-banner-inner">
-        <div className="update-banner-icon-box">
-          <i className="fas fa-sparkles update-banner-icon" />
-          <span className="update-banner-pulse" />
-        </div>
-        <div className="update-banner-text">
-          <span className="update-banner-title">Update Available</span>
-          <span className="update-banner-desc">A newer version of WalletVibe is ready.</span>
-        </div>
-        <div className="update-banner-actions">
-          <button type="button" className="update-btn-reload" onClick={handleReload}>
-            <i className="fas fa-arrow-rotate-right" /> Update Now
-          </button>
-          <button type="button" className="update-btn-dismiss" onClick={handleDismiss} aria-label="Dismiss">
-            ✕
-          </button>
-        </div>
+    <div className={`app-update${floating ? ' app-update-floating' : ''}${notice ? ' is-' + notice.tone : ''}`}>
+      <div role="status" aria-live="polite" className="app-update-copy">
+        <strong>{busy ? 'Checking for update…' : showUpdate ? 'Update available' : notice.text}</strong>
+        {showUpdate && notice && <span>{notice.text}</span>}
       </div>
+      {showUpdate && <button type="button" onClick={update} disabled={busy}>{notice?.tone === 'warning' ? 'Retry' : 'Update now'}</button>}
+      <button type="button" className="app-update-close" aria-label={showUpdate ? 'Remind me later' : 'Dismiss update notification'} disabled={busy}
+        onClick={() => { setDismissed(available); setNotice(null) }}>×</button>
     </div>
   )
 }
-

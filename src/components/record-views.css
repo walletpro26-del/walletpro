@@ -38,19 +38,15 @@
 .bank-checkbox-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-checkbox-count { font-size: 10.5px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
-.bank-summary-card { padding: 12px 14px; border-radius: 14px; background: var(--bg-subtle); border: 1px solid var(--border-color); }
-.bank-summary-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.bank-summary-label { font-size: 10px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
-.bank-summary-net { font-size: 19px; font-weight: 750; letter-spacing: -0.4px; font-variant-numeric: tabular-nums; margin-top: 2px; line-height: 1.2; }
-.bank-summary-net.is-positive, .bank-summary-amount.is-positive { color: var(--fin-positive); }
-.bank-summary-net.is-negative, .bank-summary-amount.is-negative { color: var(--fin-negative); }
-.bank-summary-count { font-size: 10.5px; font-weight: 600; color: var(--text-muted); background: var(--bg-card); border: 1px solid var(--border-color); padding: 2px 8px; border-radius: 99px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
-.bank-ratio-bar { width: 100%; height: 4px; border-radius: 99px; background: var(--fin-negative-border); overflow: hidden; margin: 10px 0; }
-.bank-ratio-credit { height: 100%; background: var(--fin-positive); border-radius: 99px; transition: width 0.25s ease; }
-.bank-summary-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); }
-.bank-summary-col { min-width: 0; }
-.bank-summary-col + .bank-summary-col { padding-left: 12px; border-left: 1px solid var(--border-color); }
-.bank-summary-amount { font-size: clamp(12px, 3.2vw, 13.5px); font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bank-summary-card { padding: 8px 9px 6px; border-radius: 9px; background: var(--bg-subtle); border: 1px solid var(--border-color); }
+.bank-summary-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.bank-summary-col { min-width: 0; padding-inline: 5px; }
+.bank-summary-col + .bank-summary-col { border-inline-start: 1px solid var(--border-color); }
+.bank-summary-label { color: var(--text-muted); font-size: 11px; font-weight: 550; }
+.bank-summary-amount { margin: 1px 0 0; color: var(--text-primary); font-size: clamp(11px, 3.2vw, 14px); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bank-summary-amount.is-positive { color: var(--fin-positive); }
+.bank-summary-amount.is-negative { color: var(--fin-negative); }
+.bank-summary-note { margin: 5px 5px 0; color: var(--text-muted); font-size: 10.5px; }
 
 .bank-record-row { display: flex; flex-direction: column; gap: 5px; padding: 11px 12px; border-bottom: 1px solid var(--border-color); transition: background 0.12s ease; }
 .bank-record-row:hover { background: var(--bg-subtle); }

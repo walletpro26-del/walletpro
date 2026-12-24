@@ -4,7 +4,7 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v17'
+const CACHE_NAME = 'walletvibe-cache-v20'
 const VERSION_KEY = 'wv-deployed-version'
 
 // On install — cache shell assets
@@ -65,6 +65,9 @@ self.addEventListener('fetch', (event) => {
   // Browser loads them natively according to style-src, font-src, img-src, etc.
   if (url.origin !== self.location.origin) return
 
+  // Release checks and Android installers must come from the website.
+  if (url.pathname === '/version.json' || url.pathname.startsWith('/downloads/')) return
+
   // Authenticated endpoints must never enter a shared browser cache.
   if (url.pathname.startsWith('/.netlify/') || url.pathname.startsWith('/api/') || req.headers.has('Authorization')) return
 
@@ -82,12 +85,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (req.mode !== 'navigate' && !/\.(png|ico|svg|webmanifest)$/.test(url.pathname)) return
-
-  // Don't cache version.json (always fresh)
-  if (url.pathname === '/version.json') {
-    event.respondWith(fetch(req).catch(() => new Response('{}', { headers: { 'Content-Type': 'application/json' } })))
-    return
-  }
 
   event.respondWith(
     fetch(req)

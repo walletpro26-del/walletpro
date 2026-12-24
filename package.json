@@ -1,12 +1,14 @@
 {
-  "name": "walletvibe-react",
+  "name": "walletvibe",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs",
+    "build:android": "powershell -ExecutionPolicy Bypass -File ./build-android-packages.ps1",
     "deploy:rules": "node scripts/deploy-firestore-rules.mjs",
     "firebase:rules": "firebase deploy --only firestore:rules --project walletpro-aa1f3"
   },

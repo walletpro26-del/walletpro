@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { compressImage, getAttachment, getBase64ByteSize } from '../api/attachments'
 import { getPersonContactMap } from '../utils/commUtils'
 import MultiSelectCombobox from './MultiSelectCombobox'
+import EntrySelect from './EntrySelect'
 import { normalizePersonName } from '../api/entityNormalizer'
 import { getLendingRemarkSuggestions } from '../utils/personContacts'
 
@@ -156,17 +157,6 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
       )}
 
       <form onSubmit={handleSubmit}>
-        <label className="lending-type-field">
-          <span>Transaction type</span>
-          <select value={transactionType} onChange={event => setTransactionType(event.target.value)}>
-            <option value="Lend">I lent money</option>
-            <option value="Borrow">I borrowed money</option>
-            <option value="They Return">They repaid me</option>
-            <option value="I Return">I repaid them</option>
-            <option value="Forgive">Forgive a loan</option>
-          </select>
-        </label>
-
         {/* Attachment Preview & Status */}
         {(form.fileData || existingAttachmentPreview || loadingAttachment || attachmentError) && (
           <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
@@ -252,48 +242,42 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
           </label>
         </div>
 
-        {/* Person */}
-        <MultiSelectCombobox 
-          label="Person name"
-          placeholder="Choose or type a name"
-          value={form.person}
-          onChange={changePerson}
-          allowMulti={false}
-          suggestions={Array.from(new Set([
-            'Father', 'Mother', 'Brother', 'Sister', 'Friend', 'Colleague', 'Spouse', 'Relative',
-            ...(suggestions?.persons || [])
-          ]))}
-        />
+        <div className="entry-field-row">
+          <EntrySelect label="Transaction type" value={transactionType} onChange={setTransactionType}>
+            <option value="Lend">I lent</option>
+            <option value="Borrow">I borrowed</option>
+            <option value="They Return">They repaid</option>
+            <option value="I Return">I repaid</option>
+            <option value="Forgive">Forgive loan</option>
+          </EntrySelect>
+          <MultiSelectCombobox
+            label="Person name"
+            placeholder="Type a name"
+            value={form.person}
+            onChange={changePerson}
+            allowMulti={false}
+            suggestions={Array.from(new Set([
+              'Father', 'Mother', 'Brother', 'Sister', 'Friend', 'Colleague', 'Spouse', 'Relative',
+              ...(suggestions?.persons || [])
+            ]))}
+          />
+        </div>
 
         {form.person.trim() && <div className="lending-contact-heading"><span>{hasSavedContact ? 'Contact saved' : 'Contact details (optional)'}</span>{hasSavedContact && <button type="button" className="details-text-action" aria-expanded={editingContact} onClick={() => setEditingContact(!editingContact)}>{editingContact ? 'Done' : 'Edit contact'}</button>}</div>}
-        {showContactFields && <div className="lending-contact-fields">
-          <div className="float-group" style={{ flex: '0 0 42%' }} title="WhatsApp number for sending payment reminders">
-            <input
-              type="tel"
-              aria-label="Mobile number"
-              className="float-input"
-              placeholder=" "
-              value={form.mobileNo}
-              onChange={(e) => { setContactDirty(true); set('mobileNo', e.target.value) }}
-            />
-            <label className="float-label">
-              <i className="fab fa-whatsapp" style={{ color: '#25D366', fontSize: 12 }} /> Mobile
+        {showContactFields && (
+          <div className="entry-field-row">
+            <label className="entry-field">
+              <span className="entry-field-label">Mobile number</span>
+              <input type="tel" className="entry-control" value={form.mobileNo}
+                onChange={event => { setContactDirty(true); set('mobileNo', event.target.value) }} />
+            </label>
+            <label className="entry-field">
+              <span className="entry-field-label">Email</span>
+              <input type="email" className="entry-control" value={form.email}
+                onChange={event => { setContactDirty(true); set('email', event.target.value) }} />
             </label>
           </div>
-          <div className="float-group" style={{ flex: 1 }} title="Email address for digital receipt or notifications">
-            <input
-              type="email"
-              aria-label="Contact email"
-              className="float-input"
-              placeholder=" "
-              value={form.email}
-              onChange={(e) => { setContactDirty(true); set('email', e.target.value) }}
-            />
-            <label className="float-label">
-              <i className="fas fa-envelope" style={{ color: '#3b82f6', fontSize: 11 }} /> Email
-            </label>
-          </div>
-        </div>}
+        )}
 
         {/* Remarks */}
         <MultiSelectCombobox label="Remarks" placeholder="Write or reuse a remark" value={form.remarks} onChange={value => set('remarks', value)} suggestions={remarkSuggestions} allowMulti={false} />

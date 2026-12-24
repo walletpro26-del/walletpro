@@ -4,6 +4,7 @@ import MultiSelectCombobox from './MultiSelectCombobox'
 import { normalizePersonName } from '../api/entityNormalizer'
 import ExpenseDetailsField from './ExpenseDetailsField'
 import { getDetailSuggestions } from '../utils/expenseDetailSuggestions'
+import { splitExpenseRecipients } from '../utils/personContacts'
 
 export default function ExpenseForm({ suggestions, onSave, loading, editData, onCancelEdit }) {
   const today = new Date().toISOString().split('T')[0]
@@ -104,7 +105,7 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
     setIsSubmitting(true)
     onSave({
       ...form,
-      forWhom: normalizePersonName(form.forWhom || 'Self'),
+      forWhom: [...new Set(splitExpenseRecipients(form.forWhom).map(normalizePersonName))].join('|||'),
       formType: 'expense',
       id: editData?.id,
       existingFileName: editData?.fileName,
@@ -233,37 +234,34 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
           </div>
         )}
 
-        <div className="expense-context-row">
-        <MultiSelectCombobox 
-          label="For whom"
-          placeholder="e.g. Home"
-          value={form.forWhom}
-          onChange={(val) => changeContext('forWhom', val)}
-          suggestions={suggestions?.forWhom || []}
-        />
-
-            <MultiSelectCombobox 
-              label="Category"
-              placeholder="e.g. Fuel"
-              value={form.category}
-              onChange={(val) => changeContext('category', val)}
-              allowMulti={false}
-              suggestions={Array.from(new Set([
-                'Food & Dining', 'Health & Medical', 'Education', 'Electricity & Utilities', 
-                'Groceries', 'Shopping', 'Travel & Fuel', 'Rent & Housing', 'Entertainment',
-                ...(suggestions?.categories || [])
-              ]))}
-            />
+        <div className="entry-field-row">
+          <MultiSelectCombobox
+            label="For whom"
+            placeholder="e.g. Home"
+            value={form.forWhom}
+            onChange={value => changeContext('forWhom', value)}
+            suggestions={suggestions?.forWhom || []}
+          />
+          <MultiSelectCombobox
+            label="Category"
+            placeholder="e.g. Fuel"
+            value={form.category}
+            onChange={value => changeContext('category', value)}
+            allowMulti={false}
+            suggestions={Array.from(new Set([
+              'Food & Dining', 'Health & Medical', 'Education', 'Electricity & Utilities',
+              'Groceries', 'Shopping', 'Travel & Fuel', 'Rent & Housing', 'Entertainment',
+              ...(suggestions?.categories || [])
+            ]))}
+          />
         </div>
 
         {/* Details */}
         <ExpenseDetailsField
           value={form.details}
           onChange={changeDetails}
-          category={form.category}
           suggestions={detailSuggestions}
           allDetails={suggestions?.details || []}
-          autoFilled={false}
           paymentMode={form.paymentMode}
           onPaymentModeChange={value => set('paymentMode', value)}
         />

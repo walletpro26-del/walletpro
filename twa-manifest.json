@@ -19,8 +19,8 @@
     "path": "./android.keystore",
     "alias": "walletvibe"
   },
-  "appVersionName": "1.0.4",
-  "appVersionCode": 105,
+  "appVersionName": "1.0.7",
+  "appVersionCode": 108,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://walletvibe.netlify.app/manifest.json",
@@ -45,5 +45,5 @@
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "displayOverride": [],
-  "appVersion": "1.0.4"
+  "appVersion": "1.0.7"
 }

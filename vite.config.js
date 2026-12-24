@@ -1,8 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
+
+const release = JSON.parse(readFileSync(new URL('./public/version.json', import.meta.url), 'utf8'))
 
 export default defineConfig({
   plugins: [react()],
+  define: { __WV_BUILD_VERSION__: JSON.stringify(release.version) },
   server: {
     port: 5173,
     open: true

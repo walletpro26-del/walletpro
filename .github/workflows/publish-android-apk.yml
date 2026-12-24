@@ -1,0 +1,51 @@
+name: Publish signed Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - twa-manifest.json
+      - .github/workflows/publish-android-apk.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the signed APK attached to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(jq -er '.appVersionCode | select(type == "number" and . > 0)' twa-manifest.json)
+          tag="android-$code"
+          apk="WalletVibe-$code.apk"
+          releases=$(gh release list --limit 100 --json tagName)
+          if ! jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag)' <<<"$releases" >/dev/null; then
+            echo "::notice::Android release $tag is pending a signed APK draft."
+            exit 0
+          fi
+          draft=$(gh release view "$tag" --json isDraft,assets)
+          jq -e --arg apk "$apk" '.assets | any(.name == $apk and .size > 0)' <<<"$draft" >/dev/null
+          if jq -e '.isDraft' <<<"$draft" >/dev/null; then
+            gh release download "$tag" --pattern "$apk" --dir "$RUNNER_TEMP"
+            tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+            fingerprint=$("$tools" verify --print-certs "$RUNNER_TEMP/$apk" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}')
+            if [ "$fingerprint" = "d128d6e1f70d350478a26c07219bc732e3eca3b5157aa44f3761575b7f346571" ]; then
+              echo "::error::This APK uses WalletVibe's exposed legacy signing key."
+              exit 1
+            fi
+            name=$(jq -er '.appVersionName' twa-manifest.json)
+            package=$(jq -er '.packageId' twa-manifest.json)
+            badging=$("${tools%/*}/aapt" dump badging "$RUNNER_TEMP/$apk")
+            grep -qF "package: name='$package' versionCode='$code' versionName='$name'" <<<"$badging"
+            jq -e --arg cert "$fingerprint" --arg package "$package" '
+              any(.[]; .target.package_name == $package and
+                any(.target.sha256_cert_fingerprints[]; ascii_downcase | gsub(":"; "") == $cert))
+            ' public/.well-known/assetlinks.json >/dev/null
+            gh release edit "$tag" --target "$GITHUB_SHA" --draft=false --latest=false
+          fi

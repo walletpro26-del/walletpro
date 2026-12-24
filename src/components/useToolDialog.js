@@ -52,7 +52,7 @@ export default function useToolDialog(onClose, open = true) {
       watchingHistory = true
     }
     keepDrawerInHistory()
-    if (!dialog.contains(previous)) dialog.focus({ preventScroll: true })
+    if (!dialog.contains(previous)) (dialog.querySelector('[data-dialog-focus]') || dialog).focus({ preventScroll: true })
     const keyboard = event => {
       if (stack.at(-1) !== entry || event.target.closest?.('.floating-panel')) return
       if (event.key === 'Escape') {

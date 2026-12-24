@@ -1,57 +1,56 @@
-import { useState, useRef, useEffect, useMemo, useId } from 'react'
+import { useMemo, useRef, useState, useId } from 'react'
+import DropdownToggleIcon from './DropdownToggleIcon.jsx'
+import EntryOptions from './EntryOptions.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
 
-export default function MultiSelectCombobox({ label, value, onChange, suggestions = [], placeholder = ' ', allowMulti = true }) {
+export default function MultiSelectCombobox({ label, value, onChange, suggestions = [], placeholder, allowMulti = true }) {
   const id = useId()
-  const containerRef = useRef(null)
+  const listId = id + '-options'
+  const inputWrap = useRef(null)
   const inputRef = useRef(null)
+  const multipleButton = useRef(null)
   const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState('')
-  const [multiMode, setMultiMode] = useState(false)
+  const [query, setQuery] = useState('')
+  const [multiple, setMultiple] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
-  const selected = useMemo(() => String(value || '').split('|||').map(s => s.trim()).filter(Boolean), [value])
-  const choices = useMemo(() => [...new Set(suggestions.flatMap(item => typeof item === 'string' ? item.split('|||').map(s => s.trim()).filter(Boolean) : []))], [suggestions])
-  const filtered = choices.filter(item => item.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 60)
-  const custom = multiMode && search.trim() && !choices.some(item => item.toLowerCase() === search.trim().toLowerCase())
-  const options = custom ? [...filtered, search.trim()] : filtered
-  const displayValue = String(value || '').includes('|||') ? selected.join(', ') : String(value || '')
-
-  useEffect(() => {
-    if (!open || activeIndex < 0) return
-    const option = document.getElementById(`${id}-option-${activeIndex}`)
-    const list = option?.parentElement
-    if (!list) return
-    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop
-    else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight
-  }, [activeIndex, open, id])
+  const selected = allowMulti ? String(value || '').split('|||').map(item => item.trim()).filter(Boolean) : value ? [value] : []
+  const choices = useMemo(() => [...new Set(suggestions.flatMap(item =>
+    typeof item === 'string' ? (allowMulti ? item.split('|||') : [item]).map(text => text.trim()).filter(Boolean) : []
+  ))], [allowMulti, suggestions])
+  const search = query.trim()
+  const normalized = search.toLowerCase()
+  const available = multiple ? [...new Set([...selected, ...choices])] : choices
+  const matches = useMemo(() => {
+    const ranked = available.map(item => {
+      const text = item.toLowerCase()
+      return { item, rank: text === normalized ? 0 : text.startsWith(normalized) ? 1 : text.includes(normalized) ? 2 : 3 }
+    })
+    return ranked.filter(({ rank }) => rank < 3).sort((a, b) => a.rank - b.rank).slice(0, 60).map(({ item }) => item)
+  }, [available, normalized])
+  const custom = multiple && search && !available.some(item => item.toLowerCase() === normalized) ? search : undefined
+  const options = custom ? [...matches, custom] : matches
+  const showPanel = open && (allowMulti || options.length > 0)
+  const canOpen = choices.length > 0 || allowMulti
 
   function close() {
     setOpen(false)
-    setSearch('')
-    setMultiMode(false)
+    setQuery('')
+    setMultiple(false)
     setActiveIndex(-1)
   }
 
-  function openOptions() {
-    if (open) return
-    setSearch('')
-    setActiveIndex(-1)
+  function showAll() {
     setOpen(true)
-    window.dispatchEvent(new CustomEvent('wv-combobox-open', { detail: { id } }))
+    setQuery('')
+    setMultiple(selected.length > 1)
+    setActiveIndex(-1)
   }
-
-  useEffect(() => {
-    const otherOpened = event => { if (event.detail?.id !== id) close() }
-    window.addEventListener('wv-combobox-open', otherOpened)
-    return () => {
-      window.removeEventListener('wv-combobox-open', otherOpened)
-    }
-  }, [id])
 
   function choose(item) {
-    if (multiMode) {
-      onChange((selected.includes(item) ? selected.filter(s => s !== item) : [...selected, item]).join('|||'))
-      setSearch('')
+    inputRef.current?.focus()
+    if (multiple) {
+      onChange((selected.includes(item) ? selected.filter(current => current !== item) : [...selected, item]).join('|||'))
+      setQuery('')
       setActiveIndex(-1)
     } else {
       onChange(item)
@@ -60,80 +59,88 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
   }
 
   function handleKeyDown(event) {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!canOpen) return
       event.preventDefault()
-      openOptions()
-      const direction = event.key === 'ArrowDown' ? 1 : -1
-      setActiveIndex(index => Math.max(0, Math.min(options.length - 1, index + direction)))
+      if (!showPanel) {
+        showAll()
+        setActiveIndex(event.key === 'ArrowDown' ? 0 : Math.min(60, choices.length) - 1)
+      } else if (options.length) {
+        setActiveIndex(index => event.key === 'ArrowDown'
+          ? Math.min(options.length - 1, index + 1)
+          : index <= 0 ? options.length - 1 : index - 1)
+      }
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (open && options[activeIndex]) choose(options[activeIndex])
-      else if (multiMode && search.trim()) choose(search.trim())
+      if (showPanel && options[activeIndex]) choose(options[activeIndex])
+      else if (multiple && search) choose(custom || available.find(item => item.toLowerCase() === normalized) || search)
       else close()
-    } else if (event.key === 'Escape') {
+    } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       event.stopPropagation()
       close()
-    } else if (event.key === 'Tab') close()
+    }
   }
 
   return (
-    <div className={`float-group entry-combobox${open ? ' is-open' : ''}`} ref={containerRef}>
+    <div className="entry-field">
       <label className="entry-field-label" htmlFor={id}>{label}</label>
-      <div className="combobox-input-wrap">
-        <input
-          id={id}
-          ref={inputRef}
-          type="text"
-          className="float-input"
-          placeholder={placeholder.trim() || `Choose or type ${label.toLowerCase()}`}
-          value={multiMode ? search : displayValue}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={`${id}-options`}
-          aria-activedescendant={open && options[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
+      <div className="entry-input-wrap" ref={inputWrap}>
+        <input id={id} ref={inputRef} type="text" className="entry-control"
+          placeholder={multiple ? 'Find or add' : placeholder}
+          value={multiple ? query : selected.length > 1 ? selected.join(', ') : value || ''}
+          role="combobox" aria-autocomplete="list" aria-expanded={showPanel}
+          aria-controls={showPanel ? listId : undefined}
+          aria-activedescendant={showPanel && options[activeIndex] ? listId + '-' + activeIndex : undefined}
           autoComplete="off"
           onChange={event => {
-            openOptions()
-            setSearch(event.target.value)
+            setOpen(true)
+            setQuery(event.target.value)
             setActiveIndex(-1)
-            if (!multiMode) onChange(event.target.value)
+            if (!multiple) onChange(event.target.value)
           }}
-          onClick={openOptions}
+          onClick={() => { if (!open && canOpen) showAll() }}
           onKeyDown={handleKeyDown}
         />
-        <div className="combobox-field-actions">
-          {(value || search) && <button type="button" className="combobox-icon-button" aria-label={`Clear ${label}`} onClick={() => { onChange(''); setSearch(''); setActiveIndex(-1); inputRef.current?.focus() }}>×</button>}
-          <button type="button" className="combobox-icon-button" aria-label={`${open ? 'Close' : 'Show'} ${label} options`} aria-expanded={open} onClick={() => { if (open) close(); else { openOptions(); inputRef.current?.focus() } }}>
-            <span className={`combobox-chevron${open ? ' is-open' : ''}`} aria-hidden="true" />
-          </button>
-        </div>
+        {(value || canOpen) && (
+          <div className="entry-field-actions">
+            {!showPanel && value && <button type="button" className="combobox-icon-button" aria-label={'Clear ' + label} onClick={() => {
+              onChange('')
+              setQuery('')
+              setActiveIndex(-1)
+              inputRef.current?.focus()
+            }}>×</button>}
+            {canOpen && <button type="button" className="combobox-icon-button dropdown-toggle"
+              aria-label={showPanel ? 'Close ' + label + ' dropdown' : 'Show ' + label + ' suggestions'}
+              aria-expanded={showPanel} aria-controls={showPanel ? listId : undefined}
+              onKeyDown={event => {
+                if (event.key === 'Tab' && !event.shiftKey && showPanel && multipleButton.current) {
+                  event.preventDefault()
+                  multipleButton.current.focus()
+                }
+              }}
+              onClick={() => { if (showPanel) close(); else { showAll(); inputRef.current?.focus() } }}>
+              <DropdownToggleIcon open={showPanel} />
+            </button>}
+          </div>
+        )}
       </div>
-      {allowMulti && selected.length > 1 && (
-        <div className="combobox-tags">
-          {selected.map(item => <span key={item}>{item}<button type="button" aria-label={`Remove ${item}`} onClick={() => onChange(selected.filter(s => s !== item).join('|||'))}>×</button></span>)}
-        </div>
-      )}
-      {open && (
-        <FloatingPanel open={open} anchorRef={containerRef} onDismiss={close} className="combobox-panel" maxHeight={300}>
-          <div className="combobox-toolbar">
-            <span>{multiMode ? `${selected.length} selected` : 'Suggestions'}</span>
-            <div>
-              {allowMulti && <button type="button" aria-pressed={multiMode} onClick={() => { setMultiMode(!multiMode); setSearch(''); setActiveIndex(-1); inputRef.current?.focus() }}>{multiMode ? 'Single select' : 'Select multiple'}</button>}
-              {multiMode && filtered.length > 0 && <button type="button" onClick={() => onChange([...new Set([...selected, ...filtered])].join('|||'))}>Select all</button>}
-              <button type="button" onClick={close}>Done</button>
-            </div>
-          </div>
-          <div id={`${id}-options`} role="listbox" aria-label={`${label} suggestions`} aria-multiselectable={multiMode || undefined} className="combobox-options custom-scrollbar">
-            {options.map((item, index) => (
-              <button type="button" role="option" id={`${id}-option-${index}`} key={item} aria-selected={selected.includes(item)} className={`combobox-option${index === activeIndex ? ' is-active' : ''}`} onPointerDown={event => { if (event.pointerType === 'mouse') event.preventDefault() }} onClick={() => choose(item)}>
-                <span>{custom && index === options.length - 1 ? `Add “${item}”` : item}</span>
-                {selected.includes(item) && <span aria-hidden="true">✓</span>}
-              </button>
-            ))}
-            {!options.length && <p className="combobox-empty">{search ? 'Your typed value is ready to use.' : 'Type a new value to get started.'}</p>}
-          </div>
+      {showPanel && (
+        <FloatingPanel open={showPanel} anchorRef={inputWrap} onDismiss={close} className="entry-options-panel" minWidth={allowMulti ? 220 : 184} maxHeight={248}>
+          {allowMulti && <div className="combobox-toolbar entry-options-toolbar">
+            <button ref={multipleButton} type="button" aria-pressed={multiple} onClick={() => {
+              setMultiple(!multiple)
+              setQuery('')
+              setActiveIndex(-1)
+              inputRef.current?.focus()
+            }}>Select multiple</button>
+            {multiple && <span>{selected.length} selected</span>}
+            {multiple && matches.length > 0 && <button type="button" onClick={() => onChange([...new Set([...selected, ...matches])].join('|||'))}>Select all</button>}
+          </div>}
+          <EntryOptions id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
+            selected={selected} multiple={multiple} onSelect={choose} customOption={custom}
+            emptyText={search ? 'No matching suggestions' : 'Type a name to get started'} />
         </FloatingPanel>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo, lazy, Suspense } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
 import { onAuthChange, signOut } from './api/auth'
 import { auth } from './firebase'
 import {
@@ -25,7 +25,7 @@ import ExpenseForm from './components/ExpenseForm'
 import LendingForm from './components/LendingForm'
 import TransactionList from './components/TransactionList'
 import TransactionModal from './components/TransactionModal'
-import CustomDialogModal, { showAlert } from './components/CustomDialogModal'
+import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
 
 // Code-split heavy views & modals for ultra-fast mobile initial page load
@@ -55,6 +55,8 @@ export default function App() {
   // Auth
   const [authState, setAuthState] = useState({ loggedIn: false, uid: null, email: '', name: '' })
   const [authReady, setAuthReady] = useState(false)
+  const activeAccount = useRef('')
+  const dashboardRequest = useRef(0)
 
   // Navigation
   const savedLastTab = localStorage.getItem('wv_last_active_tab')
@@ -212,6 +214,9 @@ export default function App() {
   // Auth listener
   useEffect(() => {
     const unsub = onAuthChange((state) => {
+      activeAccount.current = state.uid || ''
+      dashboardRequest.current++
+      setLoading(false)
       setSubscriptionState({ active: false, isAdmin: false, status: 'checking', plan: 'none' })
       setSelectedTxn(null)
       setEditExpense(null)
@@ -392,46 +397,47 @@ export default function App() {
     // After the wait, if a different user is now active (or signed out), bail out.
     if (auth.currentUser && auth.currentUser.uid !== activeUid) return
 
-    // Only show loading indicator if explicitly forced or if zero cached data exists
-    if (forceRefresh || (allExpenses.length === 0 && allLending.length === 0)) {
-      setLoading(true)
-    }
+    const request = ++dashboardRequest.current
+    const isCurrent = () => activeAccount.current === activeUid && dashboardRequest.current === request
+    if (!isCurrent()) return
+
+    if (forceRefresh || (allExpenses.length === 0 && allLending.length === 0)) setLoading(true)
     setError('')
-    try {
-      const [allExp, allL, bankRaw] = await Promise.all([
-        getAllExpenses(forceRefresh, activeUid),
-        getAllLending(forceRefresh, activeUid),
-        fetchBankTransactionsFromFirestore(activeUid, subscriptionState?.isAdmin || isAdminEmail(authState?.email), forceRefresh).catch(() => []),
-      ])
-      // Post-fetch stale check: if the user changed while the async calls were in flight, discard.
-      if (auth.currentUser && auth.currentUser.uid !== activeUid) return
-      const expStats = computeExpenseStatsLocally(allExp)
-      const lendStats = computeLendingStatsLocally(allL)
-      const recent = allExp.slice(0, 20)
-      const recentL = allL.slice(0, 20)
-
-      setStats({ expense: expStats, lending: lendStats })
-      setRecentExpenses(recent)
-      setRecentLending(recentL)
-      setAllExpenses(allExp)
-      setAllLending(allL)
-
-      setBankRecords(
-        (Array.isArray(bankRaw) ? bankRaw : []).map((b) => ({
-          ...b,
+    const bankLoad = fetchBankTransactionsFromFirestore(activeUid, subscriptionState?.isAdmin || isAdminEmail(authState?.email), forceRefresh)
+      .then(records => {
+        if (!isCurrent() || !Array.isArray(records)) return
+        setBankRecords(records.map(record => ({
+          ...record,
           sheet: 'bank',
           isLend: false,
-          amount: parseFloat(b.debit || b.credit || 0),
-          category: b.bank || 'Bank',
-          details: b.description || b.narration || '',
-          dateObj: parseSafeDate(b.dateObj || b.date),
-        }))
-      )
-    } catch (err) {
-      setError(formatUserFriendlyError(err, 'Failed to load transaction data. Please refresh.'))
-    } finally {
+          amount: parseFloat(record.debit || record.credit || 0),
+          category: record.bank || 'Bank',
+          details: record.description || record.narration || '',
+          dateObj: parseSafeDate(record.dateObj || record.date),
+        })))
+      })
+      .catch(() => {})
+
+    const results = await Promise.allSettled([
+      getAllExpenses(forceRefresh, activeUid).then(records => {
+        if (!isCurrent()) return
+        setStats(previous => ({ ...previous, expense: computeExpenseStatsLocally(records) }))
+        setRecentExpenses(records.slice(0, 20))
+        setAllExpenses(records)
+      }),
+      getAllLending(forceRefresh, activeUid).then(records => {
+        if (!isCurrent()) return
+        setStats(previous => ({ ...previous, lending: computeLendingStatsLocally(records) }))
+        setRecentLending(records.slice(0, 20))
+        setAllLending(records)
+      }),
+    ])
+    if (isCurrent()) {
       setLoading(false)
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed) setError(formatUserFriendlyError(failed.reason, 'Failed to load transaction data. Please refresh.'))
     }
+    await bankLoad
   }, [authState.uid, authState.email, subscriptionState?.isAdmin, allExpenses.length, allLending.length])
 
   function showToast(msg, isOffline = false) {
@@ -690,7 +696,10 @@ export default function App() {
 
   // Login screen
   if (!authState.loggedIn) {
-    return <LoginScreen registrationError={sessionNotice || registrationError} appConfig={appConfig} />
+    return <>
+      <LoginScreen registrationError={sessionNotice || registrationError} appConfig={appConfig} />
+      <UpdateBanner floating />
+    </>
   }
 
   const isEntryTab = activeTab === 'expense' || activeTab === 'lending'
@@ -1078,9 +1087,6 @@ export default function App() {
           />
         )}
       </Suspense>
-
-      {/* Global Custom Popup Dialog */}
-      <CustomDialogModal />
 
       {/* Toast */}
       {toast && (

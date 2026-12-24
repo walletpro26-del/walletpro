@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
+import CustomDialogModal from './components/CustomDialogModal'
 import './styles.css'
 import { observeMobileViewport } from './utils/mobileViewport'
 const stopViewportObserver = observeMobileViewport()
@@ -34,5 +35,6 @@ if ('serviceWorker' in navigator) {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <App />
+    <CustomDialogModal />
   </React.StrictMode>,
 )

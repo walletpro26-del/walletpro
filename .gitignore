@@ -18,6 +18,7 @@ desktop.ini
 
 # Local tool caches & secrets
 .netlify/
+.firebaserc
 backup, api/
 rzp-key.csv
 keystore.properties

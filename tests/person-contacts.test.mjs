@@ -1,6 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPersonContactMap, getLendingRemarkSuggestions } from '../src/utils/personContacts.js'
+import { buildPersonContactMap, getLendingRemarkSuggestions, splitExpenseRecipients } from '../src/utils/personContacts.js'
+
+test('expense recipients round-trip the stored separator and preserve single names with commas', () => {
+  assert.deepEqual(splitExpenseRecipients(' Alex ||| Jordan |||'), ['Alex', 'Jordan'])
+  assert.deepEqual(splitExpenseRecipients('Doe, Alex'), ['Doe, Alex'])
+  assert.deepEqual(splitExpenseRecipients(''), ['Self'])
+})
 
 test('known people reuse saved phone and email without mixing people', () => {
   const map = buildPersonContactMap([

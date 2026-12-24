@@ -16,6 +16,8 @@
 package app.netlify.walletvibe.twa;
 
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,11 +46,40 @@ public class LauncherActivity
 
     @Override
     protected Uri getLaunchingUrl() {
-        // Get the original launch Url.
         Uri uri = super.getLaunchingUrl();
+        Uri launchUrl = Uri.parse(getString(R.string.launchUrl));
+        if (!"https".equals(uri.getScheme()) || !launchUrl.getEncodedAuthority().equals(uri.getEncodedAuthority())) {
+            return uri;
+        }
 
-        
+        // Report the installed wrapper version only to WalletVibe's own site.
+        Uri.Builder destination = uri.buildUpon().clearQuery();
+        for (String name : uri.getQueryParameterNames()) {
+            if (!"wv_android".equals(name)) {
+                for (String value : uri.getQueryParameters(name)) {
+                    destination.appendQueryParameter(name, value);
+                }
+            }
+        }
+        return destination.appendQueryParameter("wv_android", getDirectInstallVersion()).build();
+    }
 
-        return uri;
+    @SuppressWarnings("deprecation")
+    private String getDirectInstallVersion() {
+        PackageManager packages = getPackageManager();
+        try {
+            String installer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? packages.getInstallSourceInfo(getPackageName()).getInstallingPackageName()
+                    : packages.getInstallerPackageName(getPackageName());
+            if ("com.android.vending".equals(installer)) {
+                return "play";
+            }
+            PackageInfo installed = packages.getPackageInfo(getPackageName(), 0);
+            long version = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? installed.getLongVersionCode() : installed.versionCode;
+            return Long.toString(version);
+        } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
+            return "unknown";
+        }
     }
 }

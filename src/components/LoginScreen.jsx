@@ -2,6 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react'
 import { signInWithGoogle } from '../api/auth'
 import { listenAppConfig } from '../api/appConfig'
 import WalletVibeLogo from './WalletVibeLogo'
+import InstallBanner from './InstallBanner'
 
 const LegalModal = lazy(() => import('./LegalModal'))
 const PreLoginFeaturesModal = lazy(() => import('./PreLoginFeaturesModal'))
@@ -172,9 +173,10 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
           )}
         </button>
 
-        <button type="button" className="login-feature-link" onClick={() => setShowFeaturesModal(true)}>
-          Explore features
-        </button>
+        <div className="login-secondary-actions">
+          <button type="button" className="login-feature-link" onClick={() => setShowFeaturesModal(true)}>Explore features</button>
+          <InstallBanner inline />
+        </div>
       </div>
 
       {/* Footer */}
