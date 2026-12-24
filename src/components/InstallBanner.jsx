@@ -12,22 +12,11 @@ function isAndroid() {
   return navigator.userAgentData?.platform === 'Android' || /android/i.test(navigator.userAgent)
 }
 
-function configuredAndroidApkUrl() {
-  const configured = import.meta.env.VITE_ANDROID_APK_URL?.trim()
-  if (!configured) return ''
-  try {
-    const url = new URL(configured, window.location.origin)
-    if (url.protocol === 'https:' && !url.username && !url.password && /\.apk$/i.test(url.pathname)) return url.href
-  } catch {}
-  return ''
-}
-
 export function useAndroidApkUrl(enabled) {
   const [published, setPublished] = useState('')
   const android = enabled && isAndroid()
-  const configured = android ? configuredAndroidApkUrl() : ''
   useEffect(() => {
-    if (!android || configured) return
+    if (!android) return
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 5000)
     findAndroidUpdate(0, controller.signal).then(release => {
@@ -37,8 +26,8 @@ export function useAndroidApkUrl(enabled) {
       controller.abort()
       clearTimeout(timeout)
     }
-  }, [android, configured])
-  return android ? configured || published : ''
+  }, [android])
+  return android ? published : ''
 }
 
 export function checkIsStandaloneMode() {
@@ -123,7 +112,8 @@ export default function InstallBanner({ inline = false }) {
   return (
     <div className={`install-offer${inline ? ' install-offer-inline' : ''}`}>
       {apk
-        ? <a href={apk}>Download Android APK</a>
+        ? <><a href={apk}>Download Android APK</a>
+          {deferredPrompt && !installed && <button type="button" onClick={installWebApp}>Install web app</button>}</>
         : <button type="button" onClick={installWebApp}>{deferredPrompt ? 'Install web app' : 'Add to Home Screen'}</button>}
       {!inline && <button type="button" className="install-offer-close" aria-label="Dismiss installation offer" onClick={() => setDismissed(true)}>×</button>}
     </div>

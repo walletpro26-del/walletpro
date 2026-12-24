@@ -66,6 +66,9 @@ public class LauncherActivity
 
     @SuppressWarnings("deprecation")
     private String getDirectInstallVersion() {
+        if (!getResources().getBoolean(R.bool.directDistribution)) {
+            return "play";
+        }
         PackageManager packages = getPackageManager();
         try {
             String installer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R

@@ -57,8 +57,8 @@ android {
         applicationId "app.netlify.walletvibe.twa"
         minSdkVersion 21
         targetSdkVersion 35
-        versionCode 108
-        versionName "1.0.7"
+        versionCode 109
+        versionName "1.0.8"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name
@@ -146,6 +146,18 @@ android {
         resValue "string", "orientation", twaManifest.orientation
 
         
+    }
+    flavorDimensions "distribution"
+    productFlavors {
+        direct {
+            dimension "distribution"
+            minSdkVersion 28
+            resValue "bool", "directDistribution", "true"
+        }
+        play {
+            dimension "distribution"
+            resValue "bool", "directDistribution", "false"
+        }
     }
     buildTypes {
         release {

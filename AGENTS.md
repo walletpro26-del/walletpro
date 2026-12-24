@@ -13,7 +13,7 @@
 - **Private Local-Only Data (never commit, never sync to Drive, never put in `deliverables/`)**:
   - `backup, api/` (JSON/CSV DB backups, Gemini API key, archived legacy keystore under `legacy-apk-keystore/`)
   - `appssccriptwebpage/` (personal bank statements & electricity bills)
-  - `rzp-key.csv`, `.env.local`, `.firebaserc`, `android.keystore`, `keystore.properties`
+  - `rzp-key.csv`, `.env.local`, `.firebaserc`, all Android keystores, `android-signing.lineage`, and `keystore.properties`
 
 ---
 
@@ -30,12 +30,12 @@ Whenever **any** feature, bug fix, UI change, or pipeline update is made to the 
    - Run `npm run build` and `npm test` (`node --test tests/*.test.mjs`). Fix any failure before packaging.
 4. **Automatically Build & Sign Android Packages (`.aab` + `.apk`)**:
    - Run `npm run build:android` (executes `.\build-android-packages.ps1 -SkipWebBuild` if `dist/` is already fresh, or full build otherwise).
-   - The script auto-detects JDK 17 and Android SDK (`%LOCALAPPDATA%\Android\Sdk`), updates `local.properties`, builds with Gradle (`bundleRelease assembleRelease`), zipaligns, signs both packages using `android.keystore`, verifies the APK signature, deletes intermediate aligned APK files, and writes:
+   - The script auto-detects JDK 17 and Android SDK (`%LOCALAPPDATA%\Android\Sdk`), builds `bundlePlayRelease assembleDirectRelease`, and signs and verifies both packages. It uses separate local keystores for direct APK signing and Play uploads. The direct APK uses Android's v3 signing lineage to preserve data during in-place upgrades on Android 9 or newer.
      - `android-releases/WalletVibe-PlayStore.aab` (Google Play Console — **mandatory `.aab` format; APKs are prohibited on Play Store**)
      - `android-releases/WalletVibe-Direct.apk` (direct sideload/testing APK)
    - If Android build fails due to missing SDK/JDK or offline/loopback environment restrictions, report the exact failure reason clearly and do not claim new packages were built.
 5. **Digital Asset Links & Fullscreen TWA**:
-   - Keep `public/.well-known/assetlinks.json` live at `https://walletvibe.netlify.app/.well-known/assetlinks.json` with package `app.netlify.walletvibe.twa` and the upload keystore SHA-256 fingerprint.
+   - Keep `public/.well-known/assetlinks.json` live at `https://walletvibe.netlify.app/.well-known/assetlinks.json` with package `app.netlify.walletvibe.twa` and the direct APK signing certificate. For Play builds, use the app signing certificate from Play Console. Keep upload certificates and the exposed legacy certificate out of this allowlist.
    - Keep launch/status/navigation colors synchronized across `index.html`, `public/manifest.json`, `app/src/main/res/raw/web_app_manifest.json`, `twa-manifest.json`, and `app/build.gradle` (`#202b27` charcoal).
 6. **Multi-Device Viewport Parity**:
    - Maintain responsive parity across Mobile (320px–480px), Tablets/Foldables (768px–1024px), Laptops/Desktops (1280px+), and ChromeOS.

@@ -16,11 +16,11 @@
   "iconUrl": "https://walletvibe.netlify.app/icon-512.png",
   "maskableIconUrl": "https://walletvibe.netlify.app/icon-maskable-512.png",
   "signingKey": {
-    "path": "./android.keystore",
-    "alias": "walletvibe"
+    "path": "./android-direct.keystore",
+    "alias": "walletvibe-direct"
   },
-  "appVersionName": "1.0.7",
-  "appVersionCode": 108,
+  "appVersionName": "1.0.8",
+  "appVersionCode": 109,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://walletvibe.netlify.app/manifest.json",
@@ -39,11 +39,11 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "minSdkVersion": 21,
+  "minSdkVersion": 28,
   "orientation": "default",
   "fingerprints": [],
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "displayOverride": [],
-  "appVersion": "1.0.7"
+  "appVersion": "1.0.8"
 }

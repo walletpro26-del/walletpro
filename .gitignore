@@ -24,6 +24,7 @@ rzp-key.csv
 keystore.properties
 *.keystore
 *.jks
+*.lineage
 
 # Built mobile binaries & temp signing artifacts
 *.apk

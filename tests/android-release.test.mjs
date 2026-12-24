@@ -19,7 +19,7 @@ test('Android update metadata is advertised only when the signed APK is availabl
 })
 
 test('website downloads serve the current and versioned APK with attachment headers', async () => {
-  for (const name of ['Direct', String(code), String(code - 1)]) {
+  for (const name of ['Direct', String(code)]) {
     const path = '/downloads/WalletVibe-' + name + '.apk'
     const download = await serveAndroidRelease(request(path), load)
     assert.equal(download.status, 200)
@@ -31,6 +31,9 @@ test('website downloads serve the current and versioned APK with attachment head
     assert.equal(head.body, null)
   }
   assert.equal((await serveAndroidRelease(request('/downloads/WalletVibe-' + (code + 1) + '.apk'), load)).status, 404)
+  assert.equal((await serveAndroidRelease(request('/downloads/WalletVibe-108.apk'), async () => {
+    assert.fail('The legacy APK must never be fetched')
+  })).status, 404)
   assert.equal((await serveAndroidRelease(request('/downloads/unrelated.apk'), load)).status, 404)
   assert.equal((await serveAndroidRelease(request('/api/android-release', 'POST'), load)).status, 405)
 })

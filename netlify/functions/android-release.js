@@ -2,6 +2,7 @@ import manifest from '../../twa-manifest.json' with { type: 'json' }
 
 const release = { versionCode: manifest.appVersionCode, versionName: manifest.appVersionName }
 const releaseOrigin = 'https://github.com/walletpro26-del/walletpro/releases/download/'
+const firstRotatedVersion = 109
 
 export const config = { path: ['/api/android-release', '/downloads/:file'] }
 
@@ -26,7 +27,7 @@ export async function serveAndroidRelease(request, load = fetchRelease) {
 
   const latest = path === '/downloads/WalletVibe-Direct.apk'
   const version = latest ? release.versionCode : Number(/^\/downloads\/WalletVibe-(\d{1,10})\.apk$/.exec(path)?.[1])
-  if (!Number.isInteger(version) || version < 1 || version > release.versionCode) return empty(404)
+  if (!Number.isInteger(version) || version < firstRotatedVersion || version > release.versionCode) return empty(404)
   const asset = await load(version, method)
   if (!asset.ok) return empty(asset.status === 404 ? 404 : 503)
   return new Response(method === 'HEAD' ? null : asset.body, {

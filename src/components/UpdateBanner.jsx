@@ -140,8 +140,8 @@ export default function UpdateBanner({ floating = false }) {
       <div role="status" aria-live="polite" className="app-update-copy">
         <strong>Android update available</strong>
         <span>{requestedAndroid === androidUpdate.code
-          ? 'Open the downloaded APK to finish installing.'
-          : `WalletVibe ${androidUpdate.name} is ready to download.`}</span>
+          ? 'Open the APK and choose Update to keep your data.'
+          : `WalletVibe ${androidUpdate.name} is ready for Android 9 or newer.`}</span>
       </div>
       <a className="app-update-download" href={androidUpdate.download} download onClick={() => {
         rememberAndroidDownload(androidUpdate.code)
