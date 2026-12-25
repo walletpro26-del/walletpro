@@ -1,5 +1,6 @@
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
+import WalletVibeLogo from './WalletVibeLogo.jsx'
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
@@ -19,13 +20,14 @@ import {
   buildBankStatDetail,
   safeAmount,
 } from '../utils/overviewStats'
+import { filterRecordsByQuery } from '../utils/transactionSearch'
 
 const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 const expenseRecipients = value => [...new Set(splitExpenseRecipients(value).map(normalizePersonName))]
 const expenseRecipientGroup = value => expenseRecipients(value).sort((a, b) => a.localeCompare(b)).join(', ')
 
-export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false }) {
+export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false, searchTerm = '', onClearSearch, bottomToolbarSlot = null, onReportSearchItemsChange }) {
   const [reportType, setReportType] = useState('expense') // 'expense' | 'lending' | 'bank'
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -43,13 +45,12 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   })
   const [exportScope, setExportScope] = useState('range')
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
-  const [expenseSearchTerm, setExpenseSearchTerm] = useState('')
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
   const [reportStatStack, setReportStatStack] = useState([])
 
   useEffect(() => {
     setBankVisibleCount(40)
-  }, [reportType, startDate, endDate, isAllTime])
+  }, [reportType, startDate, endDate, isAllTime, searchTerm])
 
   const [pdfSettings, setPdfSettings] = useState({
     showStats: true,
@@ -163,11 +164,15 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersDialogRef = useToolDialog(() => setFiltersOpen(false), filtersOpen)
   const exportDialogRef = useToolDialog(() => setExportMenuOpen(false), exportMenuOpen)
-  const [personSearch, setPersonSearch] = useState('')
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '', person: '', personData: null })
 
   // Build contact map from ALL lending transactions (most recent phone/email per person)
   const personContactMap = useMemo(() => getPersonContactMap(allLending), [allLending])
+
+  function formatCsvRecipients(value) {
+    const names = expenseRecipients(value)
+    return names.length ? names.join(', ') : 'Self'
+  }
 
   function exportToExcelCSV(scope = 'full') {
     let csvContent = '\uFEFF' // UTF-8 BOM for Microsoft Excel compatibility
@@ -175,52 +180,65 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
 
     function escapeCSV(val) {
       if (val === null || val === undefined) return '""'
-      const str = String(val).replace(/"/g, '""')
-      return `"${str}"`
+      if (typeof val === 'number' && Number.isFinite(val)) return String(val)
+      let str = String(val)
+      if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`
+      return `"${str.replace(/"/g, '""')}"`
     }
 
+    function sumField(list, getter) {
+      return (list || []).reduce((acc, item) => acc + (Number(getter(item)) || 0), 0)
+    }
+
+    const generated = toYYYYMMDD(new Date())
+
     if (scope === 'full') {
-      fileName = `WalletVibe_Full_Database_${toYYYYMMDD(new Date())}.csv`
+      fileName = `WalletVibe_Full_Database_${generated}.csv`
       
-      csvContent += '=== WALLETVIBE FULL DATABASE EXPORT ===\n'
-      csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
+      csvContent += 'WalletVibe Personal Finance — Full Database Export\n'
+      csvContent += `Generated Date,${generated}\n`
+      csvContent += `Summary,${allExpenses.length} Expenses | ${allLending.length} Lending | ${bankRecords.length} Bank\n\n`
 
       // 1. EXPENSES SECTION
-      csvContent += '--- SECTION 1: ALL EXPENSES ---\n'
+      csvContent += 'SECTION 1: ALL EXPENSES\n'
       csvContent += 'ID,Date,For Whom,Category,Details,Amount (INR),Payment Mode,Remarks,Attachment\n'
       ;(allExpenses || []).forEach(e => {
-        const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? e.date.slice(0, 10) : '')
+        const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? String(e.date).slice(0, 10) : '')
         csvContent += [
           escapeCSV(e.id),
           escapeCSV(dStr),
-          escapeCSV(e.forWhom || 'Self'),
-          escapeCSV(e.category || ''),
+          escapeCSV(formatCsvRecipients(e.forWhom)),
+          escapeCSV(e.category || 'Uncategorized'),
           escapeCSV(e.details || ''),
-          escapeCSV(e.amount || 0),
+          escapeCSV(Number(e.amount) || 0),
           escapeCSV(e.paymentMode || 'Cash'),
           escapeCSV(e.remarks || ''),
           escapeCSV(e.hasAttachment ? 'Yes' : 'No')
         ].join(',') + '\n'
       })
+      csvContent += `,,,,TOTAL (${allExpenses.length} records),${sumField(allExpenses, e => e.amount)},,,\n`
 
       // 2. LENDING & BORROWING SECTION
-      csvContent += '\n--- SECTION 2: LENDING & BORROWING ---\n'
-      csvContent += 'ID,Date,Type/Label,Person,Amount (INR),Remarks,Attachment\n'
+      csvContent += '\nSECTION 2: LENDING & BORROWING\n'
+      csvContent += 'ID,Date,Type/Label,Person,Contact,Amount (INR),Remarks,Attachment\n'
       ;(allLending || []).forEach(l => {
-        const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? l.date.slice(0, 10) : '')
+        const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? String(l.date).slice(0, 10) : '')
+        const contact = [l.mobileNo || l.phone, l.email].filter(Boolean).join(' | ')
         csvContent += [
           escapeCSV(l.id),
           escapeCSV(dStr),
           escapeCSV(l.label || l.type || ''),
           escapeCSV(l.person || ''),
-          escapeCSV(l.amount || 0),
+          escapeCSV(contact),
+          escapeCSV(Number(l.amount) || 0),
           escapeCSV(l.remarks || ''),
           escapeCSV(l.hasAttachment ? 'Yes' : 'No')
         ].join(',') + '\n'
       })
+      csvContent += `,,,,TOTAL (${allLending.length} records),${sumField(allLending, l => l.amount)},,\n`
 
       // 3. BANK TRANSACTIONS SECTION
-      csvContent += '\n--- SECTION 3: BANK TRANSACTIONS ---\n'
+      csvContent += '\nSECTION 3: BANK TRANSACTIONS\n'
       csvContent += 'ID,Date,Bank,Description,Debit (INR),Credit (INR),Balance (INR)\n'
       ;(bankRecords || []).forEach(b => {
         const dStr = b.dateObj ? toYYYYMMDD(b.dateObj) : (b.date ? String(b.date).slice(0, 10) : '')
@@ -229,48 +247,53 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           escapeCSV(dStr),
           escapeCSV(b.bank || ''),
           escapeCSV(b.description || ''),
-          escapeCSV(b.debit || 0),
-          escapeCSV(b.credit || 0),
-          escapeCSV(b.balance || 0)
+          escapeCSV(Number(b.debit) || 0),
+          escapeCSV(Number(b.credit) || 0),
+          escapeCSV(b.balance !== undefined && b.balance !== '' ? Number(b.balance) || 0 : '')
         ].join(',') + '\n'
       })
+      csvContent += `,,,TOTAL (${bankRecords.length} records),${sumField(bankRecords, b => b.debit)},${sumField(bankRecords, b => b.credit)},\n`
 
     } else if (scope === 'expense') {
-      fileName = `WalletVibe_Expenses_Full_${toYYYYMMDD(new Date())}.csv`
-      csvContent += '=== WALLETVIBE ALL EXPENSES EXPORT ===\n'
-      csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
+      fileName = `WalletVibe_Expenses_Full_${generated}.csv`
+      csvContent += 'WalletVibe Personal Finance — All Expenses Export\n'
+      csvContent += `Generated Date,${generated}\n\n`
       csvContent += 'Date,For Whom,Category,Details,Amount (INR),Payment Mode,Remarks\n'
       ;(allExpenses || []).forEach(e => {
-        const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? e.date.slice(0, 10) : '')
+        const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? String(e.date).slice(0, 10) : '')
         csvContent += [
           escapeCSV(dStr),
-          escapeCSV(e.forWhom || 'Self'),
-          escapeCSV(e.category || ''),
+          escapeCSV(formatCsvRecipients(e.forWhom)),
+          escapeCSV(e.category || 'Uncategorized'),
           escapeCSV(e.details || ''),
-          escapeCSV(e.amount || 0),
+          escapeCSV(Number(e.amount) || 0),
           escapeCSV(e.paymentMode || 'Cash'),
           escapeCSV(e.remarks || '')
         ].join(',') + '\n'
       })
+      csvContent += `,,,TOTAL (${allExpenses.length} records),${sumField(allExpenses, e => e.amount)},,\n`
     } else if (scope === 'lending') {
-      fileName = `WalletVibe_Lending_Full_${toYYYYMMDD(new Date())}.csv`
-      csvContent += '=== WALLETVIBE ALL LENDING & BORROWING EXPORT ===\n'
-      csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
-      csvContent += 'Date,Type,Person,Amount (INR),Remarks\n'
+      fileName = `WalletVibe_Lending_Full_${generated}.csv`
+      csvContent += 'WalletVibe Personal Finance — All Lending & Borrowing Export\n'
+      csvContent += `Generated Date,${generated}\n\n`
+      csvContent += 'Date,Type,Person,Contact,Amount (INR),Remarks\n'
       ;(allLending || []).forEach(l => {
-        const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? l.date.slice(0, 10) : '')
+        const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? String(l.date).slice(0, 10) : '')
+        const contact = [l.mobileNo || l.phone, l.email].filter(Boolean).join(' | ')
         csvContent += [
           escapeCSV(dStr),
           escapeCSV(l.label || l.type || ''),
           escapeCSV(l.person || ''),
-          escapeCSV(l.amount || 0),
+          escapeCSV(contact),
+          escapeCSV(Number(l.amount) || 0),
           escapeCSV(l.remarks || '')
         ].join(',') + '\n'
       })
+      csvContent += `,,,TOTAL (${allLending.length} records),${sumField(allLending, l => l.amount)},\n`
     } else if (scope === 'bank') {
-      fileName = `WalletVibe_BankTransactions_Full_${toYYYYMMDD(new Date())}.csv`
-      csvContent += '=== WALLETVIBE ALL BANK TRANSACTIONS EXPORT ===\n'
-      csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
+      fileName = `WalletVibe_BankTransactions_Full_${generated}.csv`
+      csvContent += 'WalletVibe Personal Finance — All Bank Transactions Export\n'
+      csvContent += `Generated Date,${generated}\n\n`
       csvContent += 'Date,Bank,Description,Debit (INR),Credit (INR),Balance (INR)\n'
       ;(bankRecords || []).forEach(b => {
         const dStr = b.dateObj ? toYYYYMMDD(b.dateObj) : (b.date ? String(b.date).slice(0, 10) : '')
@@ -278,49 +301,54 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           escapeCSV(dStr),
           escapeCSV(b.bank || ''),
           escapeCSV(b.description || ''),
-          escapeCSV(b.debit || 0),
-          escapeCSV(b.credit || 0),
-          escapeCSV(b.balance || 0)
+          escapeCSV(Number(b.debit) || 0),
+          escapeCSV(Number(b.credit) || 0),
+          escapeCSV(b.balance !== undefined && b.balance !== '' ? Number(b.balance) || 0 : '')
         ].join(',') + '\n'
       })
+      csvContent += `,,TOTAL (${bankRecords.length} records),${sumField(bankRecords, b => b.debit)},${sumField(bankRecords, b => b.credit)},\n`
     } else {
       // Current Range Export
       const rangeLabel = activeRange === 'allTime' ? 'AllTime' : (startDate && endDate ? `${startDate}_to_${endDate}` : activeRange)
       fileName = `WalletVibe_${reportType === 'expense' ? 'Expenses' : reportType === 'lending' ? 'Lending' : 'BankHistory'}_${rangeLabel}.csv`
 
       if (reportType === 'expense') {
-        csvContent += `=== WALLETVIBE EXPENSES EXPORT (${rangeLabel}) ===\n`
-        csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
+        csvContent += `WalletVibe Personal Finance — Expenses Export (${rangeLabel})\n`
+        csvContent += `Generated Date,${generated}\n\n`
         csvContent += 'Date,For Whom,Category,Details,Amount (INR),Payment Mode,Remarks\n'
         ;(filteredExpenses || []).forEach(e => {
-          const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? e.date.slice(0, 10) : '')
+          const dStr = e.dateObj ? toYYYYMMDD(e.dateObj) : (e.date ? String(e.date).slice(0, 10) : '')
           csvContent += [
             escapeCSV(dStr),
-            escapeCSV(e.forWhom || 'Self'),
-            escapeCSV(e.category || ''),
+            escapeCSV(formatCsvRecipients(e.forWhom)),
+            escapeCSV(e.category || 'Uncategorized'),
             escapeCSV(e.details || ''),
-            escapeCSV(e.amount || 0),
+            escapeCSV(Number(e.amount) || 0),
             escapeCSV(e.paymentMode || 'Cash'),
             escapeCSV(e.remarks || '')
           ].join(',') + '\n'
         })
+        csvContent += `,,,TOTAL (${filteredExpenses.length} records),${sumField(filteredExpenses, e => e.amount)},,\n`
       } else if (reportType === 'lending') {
-        csvContent += `=== WALLETVIBE LENDING EXPORT (${rangeLabel}) ===\n`
-        csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
-        csvContent += 'Date,Type,Person,Amount (INR),Remarks\n'
+        csvContent += `WalletVibe Personal Finance — Lending Export (${rangeLabel})\n`
+        csvContent += `Generated Date,${generated}\n\n`
+        csvContent += 'Date,Type,Person,Contact,Amount (INR),Remarks\n'
         ;(filteredLending || []).forEach(l => {
-          const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? l.date.slice(0, 10) : '')
+          const dStr = l.dateObj ? toYYYYMMDD(l.dateObj) : (l.date ? String(l.date).slice(0, 10) : '')
+          const contact = [l.mobileNo || l.phone, l.email].filter(Boolean).join(' | ')
           csvContent += [
             escapeCSV(dStr),
             escapeCSV(l.label || l.type || ''),
             escapeCSV(l.person || ''),
-            escapeCSV(l.amount || 0),
+            escapeCSV(contact),
+            escapeCSV(Number(l.amount) || 0),
             escapeCSV(l.remarks || '')
           ].join(',') + '\n'
         })
+        csvContent += `,,,TOTAL (${filteredLending.length} records),${sumField(filteredLending, l => l.amount)},\n`
       } else {
-        csvContent += `=== WALLETVIBE BANK TRANSACTIONS EXPORT (${rangeLabel}) ===\n`
-        csvContent += `Generated Date,${toYYYYMMDD(new Date())}\n\n`
+        csvContent += `WalletVibe Personal Finance — Bank Transactions Export (${rangeLabel})\n`
+        csvContent += `Generated Date,${generated}\n\n`
         csvContent += 'Date,Bank,Description,Debit (INR),Credit (INR),Balance (INR)\n'
         ;(filteredBankTxns || []).forEach(b => {
           const dStr = b.dateObj ? toYYYYMMDD(b.dateObj) : (b.date ? String(b.date).slice(0, 10) : '')
@@ -328,11 +356,12 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
             escapeCSV(dStr),
             escapeCSV(b.bank || ''),
             escapeCSV(b.description || ''),
-            escapeCSV(b.debit || 0),
-            escapeCSV(b.credit || 0),
-            escapeCSV(b.balance || 0)
+            escapeCSV(Number(b.debit) || 0),
+            escapeCSV(Number(b.credit) || 0),
+            escapeCSV(b.balance !== undefined && b.balance !== '' ? Number(b.balance) || 0 : '')
           ].join(',') + '\n'
         })
+        csvContent += `,,TOTAL (${filteredBankTxns.length} records),${sumField(filteredBankTxns, b => b.debit)},${sumField(filteredBankTxns, b => b.credit)},\n`
       }
     }
 
@@ -346,81 +375,132 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
   }
+
   const handleDownloadPDF = async (targetModule = 'range') => {
     setDownloading(true)
     try {
-      const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+      const [
+        { jsPDF },
+        { default: autoTable },
+        {
+          PDF_THEME,
+          applyWatermarkAndFooters,
+          drawPdfHeader,
+          drawPdfKpiRow,
+          formatPdfAmount,
+          formatPdfDate,
+          formatRecipients,
+        },
+      ] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+        import('../utils/pdfBranding'),
+      ])
       const doc = new jsPDF()
 
       const activeModule = (targetModule === 'expense' || targetModule === 'lending' || targetModule === 'bank') ? targetModule : reportType
       const isFullDoc = targetModule === 'full'
+      const reportTitle = isFullDoc
+        ? 'Full Database Financial Report'
+        : activeModule === 'expense'
+        ? 'Expenses Statement'
+        : activeModule === 'lending'
+        ? 'Lend / Borrow Ledger'
+        : 'Bank Transactions Statement'
+      const generatedDate = formatPdfDate(new Date())
 
-      // Set document properties
       doc.setProperties({
-        title: `WalletVibe Report — ${isFullDoc ? 'Full Database' : activeModule === 'expense' ? 'Expenses' : activeModule === 'lending' ? 'Lend / Borrow' : 'Bank Transactions'}`,
-        author: 'WalletVibe App',
+        title: `WalletVibe — ${reportTitle}`,
+        subject: reportTitle,
+        author: 'WalletVibe Personal Finance',
       })
 
-      // Header branding
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(22)
-      doc.setTextColor(30, 58, 138) // dark blue #1e3a8a
-      doc.text('WalletVibe Report', 14, 20)
+      let currentY = drawPdfHeader(doc, {
+        title: 'WalletVibe',
+        subtitle: reportTitle,
+        metaLines: [
+          `Generated: ${generatedDate}`,
+          isFullDoc ? 'All Modules' : reportModules[activeModule],
+          'Confidential',
+        ],
+      })
 
-      doc.setFont('helvetica', 'normal')
-      doc.setFontSize(10)
-      doc.setTextColor(100, 116, 139) // Slate-500 #64748b
-      doc.text(isFullDoc ? 'Full Database Financial Report' : 'Personal Financial Statement', 14, 25)
-
-      // Right-aligned header metadata
-      doc.setFontSize(9)
-      doc.setTextColor(71, 85, 105) // Slate-600 #475569
-      const generatedText = `Generated: ${new Date().toLocaleDateString('en-IN', { dateStyle: 'long' })}`
-      const typeText = `Type: ${isFullDoc ? 'Full Database (All Modules)' : activeModule === 'expense' ? 'Expenses Statement' : activeModule === 'lending' ? 'Lend / Borrow Ledger' : 'Bank Statement'}`
-      doc.text(generatedText, 196, 20, { align: 'right' })
-      doc.text(typeText, 196, 25, { align: 'right' })
-
-      // Divider line
-      doc.setDrawColor(51, 65, 85) // Slate-700 #334155
-      doc.setLineWidth(0.5)
-      doc.line(14, 28, 196, 28)
-
-      let currentY = 36
+      const tableMargin = { top: 20, left: 14, right: 14, bottom: 22 }
+      const baseBodyStyles = {
+        fontSize: 7.4,
+        cellPadding: 2.2,
+        textColor: PDF_THEME.ink,
+        lineColor: PDF_THEME.border,
+        lineWidth: 0.12,
+        overflow: 'linebreak',
+      }
+      const addSectionHeading = (label, color = PDF_THEME.charcoal) => {
+        if (currentY > 246) {
+          doc.addPage()
+          currentY = 21
+        }
+        doc.setFillColor(...color)
+        doc.roundedRect(14, currentY, 2.2, 5.2, 0.8, 0.8, 'F')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(10.5)
+        doc.setTextColor(...PDF_THEME.charcoal)
+        doc.text(label, 19, currentY + 4.2)
+        currentY += 8
+      }
 
       if (isFullDoc) {
-        // FULL DATABASE PDF REPORT: Render all 3 sections
-        doc.setFillColor(248, 250, 252)
-        doc.setDrawColor(226, 232, 240)
-        doc.roundedRect(14, currentY, 182, 16, 2, 2, 'FD')
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(9)
-        doc.setTextColor(51, 65, 85)
-        doc.text('FULL DATABASE SUMMARY', 18, currentY + 6)
-        doc.setFont('helvetica', 'normal')
-        doc.setFontSize(8.5)
-        doc.setTextColor(100, 116, 139)
-        doc.text(`Total Records: ${allExpenses.length} Expenses | ${allLending.length} Lending Entries | ${bankRecords.length} Bank Transactions`, 18, currentY + 12)
-        currentY += 22
+        const totalExp = (allExpenses || []).reduce((acc, item) => acc + (Number(item.amount) || 0), 0)
+        const totalDebit = (bankRecords || []).reduce((acc, item) => acc + Math.max(0, safeAmount(item.debit)), 0)
+        const totalCredit = (bankRecords || []).reduce((acc, item) => acc + Math.max(0, safeAmount(item.credit)), 0)
+        let fullRecv = 0
+        let fullPay = 0
+        ;(allLending || []).forEach((item) => {
+          const norm = normalizeLendingType(item.type)
+          const amt = Number(item.amount) || 0
+          if (norm === 'LEND') fullRecv += amt
+          else if (norm === 'BORROW') fullPay += amt
+          else if (norm === 'THEY_RETURN' || norm === 'FORGIVE') fullRecv -= amt
+          else if (norm === 'I_RETURN') fullPay -= amt
+        })
 
-        // ── SECTION 1: EXPENSES ──
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(11)
-        doc.setTextColor(32, 43, 39)
-        doc.text('1. All Expenses Statement', 14, currentY + 4)
-        currentY += 8
+        currentY = drawPdfKpiRow(doc, currentY, [
+          {
+            label: 'Total Expenses',
+            value: formatPdfAmount(totalExp),
+            sub: `${allExpenses.length} recorded entries`,
+            color: PDF_THEME.negative,
+            accent: PDF_THEME.negative,
+          },
+          {
+            label: 'Lending Receivable / Payable',
+            value: `${formatPdfAmount(fullRecv)} / ${formatPdfAmount(fullPay)}`,
+            sub: `${allLending.length} ledger entries`,
+            color: PDF_THEME.accentDark,
+            accent: PDF_THEME.accent,
+            fontSize: 9.2,
+          },
+          {
+            label: 'Bank Debits / Credits',
+            value: `${formatPdfAmount(totalDebit)} / ${formatPdfAmount(totalCredit)}`,
+            sub: `${bankRecords.length} bank transactions`,
+            color: PDF_THEME.charcoal,
+            accent: PDF_THEME.accentMid,
+            fontSize: 9.2,
+          },
+        ], { height: 22 })
 
-        const expRows = (allExpenses || []).map((item) => {
-          const d = new Date(item.date || item.dateObj)
-          const dateStr = !isNaN(d.getTime()) ? `${String(d.getDate()).padStart(2, '0')}-${d.toLocaleString('en', { month: 'short' })}-${String(d.getFullYear()).slice(-2)}` : String(item.date || '').slice(0, 10)
-          return {
-            date: dateStr,
+        // Section 1: Expenses
+        addSectionHeading(`1. All Expenses Statement (${allExpenses.length})`, PDF_THEME.charcoal)
+        const expRows = [...(allExpenses || [])]
+          .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
+          .map((item) => ({
+            date: formatPdfDate(item.dateObj || item.date, { compact: true }),
             catPerson: item.category || 'Uncategorized',
-            whomType: item.forWhom || 'Self',
+            whomType: formatRecipients(item.forWhom),
             paymentBank: item.paymentMode || 'Cash',
             remarks: [item.details, item.remarks].filter(Boolean).join(' — ') || '—',
-            amount: `-Rs.${(item.amount || 0).toLocaleString('en-IN')}`
-          }
-        })
+            amount: formatPdfAmount(item.amount, { sign: '-' }),
+          }))
 
         autoTable(doc, {
           startY: currentY,
@@ -434,44 +514,42 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           ],
           body: expRows,
           theme: 'striped',
-          headStyles: { fillColor: [32, 43, 39], fontSize: 7.5 },
-          bodyStyles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
-          columnStyles: { amount: { halign: 'right', fontStyle: 'bold', textColor: [239, 68, 68] } },
-          margin: { left: 14, right: 14 },
+          headStyles: { fillColor: PDF_THEME.charcoal, textColor: PDF_THEME.white, fontSize: 7.5, fontStyle: 'bold', cellPadding: 2.5 },
+          bodyStyles: baseBodyStyles,
+          alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+          columnStyles: {
+            date: { cellWidth: 19 },
+            amount: { halign: 'right', fontStyle: 'bold', textColor: PDF_THEME.negative, cellWidth: 25 },
+          },
+          margin: tableMargin,
           tableWidth: 182,
         })
+        currentY = (doc.lastAutoTable?.finalY || currentY) + 10
 
-        currentY = (doc.lastAutoTable.finalY || currentY) + 12
-
-        // ── SECTION 2: LENDING & BORROWING ──
-        if (currentY > 240) { doc.addPage(); currentY = 20 }
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(11)
-        doc.setTextColor(5, 150, 105)
-        doc.text('2. Lend & Borrow Ledger', 14, currentY + 4)
-        currentY += 8
-
-        const lendRows = (allLending || []).map((item) => {
-          const d = new Date(item.date || item.dateObj)
-          const dateStr = !isNaN(d.getTime()) ? `${String(d.getDate()).padStart(2, '0')}-${d.toLocaleString('en', { month: 'short' })}-${String(d.getFullYear()).slice(-2)}` : String(item.date || '').slice(0, 10)
-          const norm = normalizeLendingType(item.type)
-          const amt = (item.amount || 0).toLocaleString('en-IN')
-          let typeText = item.type
-          let amtStr = `Rs.${amt}`
-          if (norm === 'LEND') { typeText = 'Loan Given'; amtStr = `-Rs.${amt}` }
-          else if (norm === 'BORROW') { typeText = 'Borrowed'; amtStr = `+Rs.${amt}` }
-          else if (norm === 'THEY_RETURN') { typeText = 'Received Return'; amtStr = `+Rs.${amt}` }
-          else if (norm === 'I_RETURN') { typeText = 'I Returned'; amtStr = `-Rs.${amt}` }
-          else if (norm === 'FORGIVE') { typeText = 'Forgiven'; amtStr = `-Rs.${amt}` }
-
-          return {
-            date: dateStr,
-            catPerson: item.person || '—',
-            whomType: typeText,
-            remarks: item.remarks || '—',
-            amount: amtStr
-          }
-        })
+        // Section 2: Lending & Borrowing
+        addSectionHeading(`2. Lend & Borrow Ledger (${allLending.length})`, PDF_THEME.accent)
+        const lendColors = []
+        const lendRows = [...(allLending || [])]
+          .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
+          .map((item) => {
+            const norm = normalizeLendingType(item.type)
+            let typeLabel = item.type || 'Entry'
+            let sign = ''
+            let color = PDF_THEME.ink
+            if (norm === 'LEND') { typeLabel = 'Loan Given'; sign = '-'; color = PDF_THEME.negative }
+            else if (norm === 'BORROW') { typeLabel = 'Borrowed'; sign = '+'; color = PDF_THEME.positive }
+            else if (norm === 'THEY_RETURN') { typeLabel = 'Received Return'; sign = '+'; color = PDF_THEME.positive }
+            else if (norm === 'I_RETURN') { typeLabel = 'Paid Return'; sign = '-'; color = PDF_THEME.negative }
+            else if (norm === 'FORGIVE') { typeLabel = 'Forgiven'; sign = ''; color = PDF_THEME.amber }
+            lendColors.push(color)
+            return {
+              date: formatPdfDate(item.dateObj || item.date, { compact: true }),
+              catPerson: item.person || '—',
+              whomType: typeLabel,
+              remarks: item.remarks || '—',
+              amount: formatPdfAmount(item.amount, { sign }),
+            }
+          })
 
         autoTable(doc, {
           startY: currentY,
@@ -484,230 +562,378 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           ],
           body: lendRows,
           theme: 'striped',
-          headStyles: { fillColor: [5, 150, 105], fontSize: 7.5 },
-          bodyStyles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
-          columnStyles: { amount: { halign: 'right', fontStyle: 'bold' } },
-          margin: { left: 14, right: 14 },
+          headStyles: { fillColor: PDF_THEME.accent, textColor: PDF_THEME.white, fontSize: 7.5, fontStyle: 'bold', cellPadding: 2.5 },
+          bodyStyles: baseBodyStyles,
+          alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+          columnStyles: {
+            date: { cellWidth: 19 },
+            amount: { halign: 'right', fontStyle: 'bold', cellWidth: 25 },
+          },
+          margin: tableMargin,
           tableWidth: 182,
-          didParseCell: function(data) {
+          didParseCell(data) {
             if (data.column.dataKey === 'amount' && data.section === 'body') {
-              const isPositive = data.cell.raw.startsWith('+');
-              data.cell.styles.textColor = isPositive ? [5, 150, 105] : [239, 68, 68];
+              data.cell.styles.textColor = lendColors[data.row.index] || PDF_THEME.ink
             }
-          }
+          },
         })
+        currentY = (doc.lastAutoTable?.finalY || currentY) + 10
 
-        currentY = (doc.lastAutoTable.finalY || currentY) + 12
-
-        // ── SECTION 3: BANK TRANSACTIONS ──
-        if (currentY > 240) { doc.addPage(); currentY = 20 }
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(11)
-        doc.setTextColor(2, 132, 199)
-        doc.text('3. Bank Transactions History', 14, currentY + 4)
-        currentY += 8
-
-        const bankPdfRows = (bankRecords || []).map((item, idx) => {
-          const d = new Date(item.date || item.dateObj)
-          const dateStr = !isNaN(d.getTime()) ? `${String(d.getDate()).padStart(2, '0')}-${d.toLocaleString('en', { month: 'short' })}-${String(d.getFullYear()).slice(-2)}` : String(item.date || '').slice(0, 10)
-          const amtVal = item.debit ? parseFloat(item.debit) : parseFloat(item.credit || 0)
-          const amtStr = item.debit ? `-Rs.${amtVal.toLocaleString('en-IN')}` : `+Rs.${amtVal.toLocaleString('en-IN')}`
-          return {
-            sNo: idx + 1,
-            date: dateStr,
-            catPerson: item.bank || 'Bank',
-            whomType: item.description || '—',
-            paymentBank: item.debit ? 'Debit' : 'Credit',
-            amount: amtStr,
-            balance: item.balance ? `Rs.${parseFloat(item.balance).toLocaleString('en-IN')}` : '—'
-          }
-        })
+        // Section 3: Bank Transactions
+        addSectionHeading(`3. Bank Transactions History (${bankRecords.length})`, PDF_THEME.accentMid)
+        const bankColors = []
+        const bankPdfRows = [...(bankRecords || [])]
+          .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
+          .map((item, idx) => {
+            const isDebit = safeAmount(item.debit) > 0
+            const amtVal = isDebit ? safeAmount(item.debit) : safeAmount(item.credit)
+            bankColors.push(isDebit ? PDF_THEME.negative : PDF_THEME.positive)
+            return {
+              sNo: idx + 1,
+              date: formatPdfDate(item.dateObj || item.date, { compact: true }),
+              catPerson: item.bank || 'Bank',
+              whomType: item.description || '—',
+              paymentBank: isDebit ? 'Debit' : 'Credit',
+              amount: formatPdfAmount(amtVal, { sign: isDebit ? '-' : '+' }),
+              balance: item.balance !== undefined && item.balance !== '' ? formatPdfAmount(item.balance) : '—',
+            }
+          })
 
         autoTable(doc, {
           startY: currentY,
           columns: [
-            { header: 'Sl. No.', dataKey: 'sNo' },
+            { header: '#', dataKey: 'sNo' },
             { header: 'Date', dataKey: 'date' },
             { header: 'Bank', dataKey: 'catPerson' },
             { header: 'Description', dataKey: 'whomType' },
             { header: 'Type', dataKey: 'paymentBank' },
             { header: 'Amount', dataKey: 'amount' },
-            { header: 'Ending Balance', dataKey: 'balance' },
+            { header: 'Balance', dataKey: 'balance' },
           ],
           body: bankPdfRows,
           theme: 'striped',
-          headStyles: { fillColor: [2, 132, 199], fontSize: 7.5 },
-          bodyStyles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
-          columnStyles: { amount: { halign: 'right', fontStyle: 'bold' }, balance: { halign: 'right' } },
-          margin: { left: 14, right: 14 },
+          headStyles: { fillColor: PDF_THEME.accentMid, textColor: PDF_THEME.white, fontSize: 7.5, fontStyle: 'bold', cellPadding: 2.5 },
+          bodyStyles: baseBodyStyles,
+          alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+          columnStyles: {
+            sNo: { cellWidth: 9, halign: 'center', textColor: PDF_THEME.inkMuted },
+            date: { cellWidth: 18 },
+            paymentBank: { cellWidth: 14 },
+            amount: { halign: 'right', fontStyle: 'bold', cellWidth: 23 },
+            balance: { halign: 'right', cellWidth: 23 },
+          },
+          margin: tableMargin,
           tableWidth: 182,
-          didParseCell: function(data) {
+          didParseCell(data) {
             if (data.column.dataKey === 'amount' && data.section === 'body') {
-              const isPositive = data.cell.raw.startsWith('+');
-              data.cell.styles.textColor = isPositive ? [5, 150, 105] : [239, 68, 68];
+              data.cell.styles.textColor = bankColors[data.row.index] || PDF_THEME.ink
             }
-          }
+          },
         })
-
       } else {
-        // Report Parameters Card for single module
-        doc.setFillColor(248, 250, 252)
-        doc.setDrawColor(226, 232, 240)
-        doc.roundedRect(14, currentY, 182, 22, 2, 2, 'FD')
+        const useFiltered = targetModule === 'range'
+        const rawItems = targetModule === 'expense'
+          ? allExpenses
+          : targetModule === 'lending'
+          ? allLending
+          : targetModule === 'bank'
+          ? bankRecords
+          : activeModule === 'expense'
+          ? expenseReport.items
+          : activeModule === 'lending'
+          ? lendingReport.items
+          : filteredBankTxns
+        const sortedItems = [...(rawItems || [])]
+          .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
 
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(9)
-        doc.setTextColor(51, 65, 85)
-        doc.text('REPORT PARAMETERS', 18, currentY + 6)
-
-        doc.setFont('helvetica', 'normal')
-        doc.setFontSize(9)
-        doc.setTextColor(71, 85, 105)
-        const periodLabel = `Period: ${isAllTime || targetModule !== 'range' ? 'All Time' : `${formatDate(startDate)} to ${formatDate(endDate)}`}`
-        doc.text(periodLabel, 18, currentY + 12)
-
+        // Report Parameters Card with clean text wrapping
+        const periodLabel = `Period: ${isAllTime || !useFiltered ? 'All Time' : `${formatDate(startDate)} to ${formatDate(endDate)}`}`
         let filterLabel = ''
         if (activeModule === 'expense') {
-          const catStr = selectedCats.length ? selectedCats.join(', ') : 'All'
-          const whomStr = selectedWhom.length ? selectedWhom.join(', ') : 'All'
-          filterLabel = `Categories: ${catStr.length > 30 ? catStr.slice(0, 30) + '...' : catStr}  |  For Whom: ${whomStr}`
+          const catStr = useFiltered && selectedCats.length ? selectedCats.join(', ') : 'All'
+          const whomStr = useFiltered && selectedWhom.length ? selectedWhom.join(', ') : 'All'
+          filterLabel = `Categories: ${catStr}  |  For Whom: ${whomStr}`
         } else if (activeModule === 'lending') {
-          const typeStr = selectedTypes.length ? selectedTypes.join(', ') : 'All'
-          const personStr = selectedPersons.length ? selectedPersons.join(', ') : 'All'
-          filterLabel = `Types: ${typeStr}  |  Persons: ${personStr.length > 35 ? personStr.slice(0, 35) + '...' : personStr}`
+          const typeStr = useFiltered && selectedTypes.length ? selectedTypes.join(', ') : 'All'
+          const personStr = useFiltered && selectedPersons.length ? selectedPersons.join(', ') : 'All'
+          filterLabel = `Types: ${typeStr}  |  Persons: ${personStr}`
         } else {
-          filterLabel = `Bank History: All Accounts & Statements (${bankRecords.length} transactions)`
+          const bankStr = useFiltered && selectedBanks.length ? selectedBanks.join(', ') : 'All Banks'
+          const bTypeStr = useFiltered && selectedBankTypes.length ? selectedBankTypes.join(', ') : 'Debit & Credit'
+          filterLabel = `Accounts: ${bankStr}  |  Type: ${bTypeStr}  |  ${sortedItems.length} transactions`
         }
-        doc.text(filterLabel, 18, currentY + 17)
 
-        currentY += 28
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(8.2)
+        const wrappedFilter = doc.splitTextToSize(filterLabel, 172)
+        const boxHeight = 14 + wrappedFilter.length * 4.2
+        doc.setFillColor(...PDF_THEME.subtleBg)
+        doc.setDrawColor(...PDF_THEME.border)
+        doc.setLineWidth(0.3)
+        doc.roundedRect(14, currentY, 182, boxHeight, 2.5, 2.5, 'FD')
 
-        // Detailed Transaction Ledger
         doc.setFont('helvetica', 'bold')
-        doc.setFontSize(11)
-        doc.setTextColor(15, 23, 42)
-        doc.text(`Detailed ${activeModule === 'expense' ? 'Expenses' : activeModule === 'lending' ? 'Lend & Borrow' : 'Bank Transactions'} Statement`, 14, currentY + 4)
-        currentY += 8
+        doc.setFontSize(7.2)
+        doc.setTextColor(...PDF_THEME.accentDark)
+        doc.text('REPORT PARAMETERS', 19, currentY + 5.5)
 
-        const columns = [
-          { header: 'Sl. No.', dataKey: 'sNo' }
-        ]
-        if (pdfColumns.date) columns.push({ header: 'Date', dataKey: 'date' })
-        if (pdfColumns.catPerson) columns.push({ header: activeModule === 'expense' ? 'Category' : activeModule === 'lending' ? 'Person' : 'Bank', dataKey: 'catPerson' })
-        if (pdfColumns.whomType) columns.push({ header: activeModule === 'expense' ? 'For Whom' : activeModule === 'lending' ? 'Type' : 'Description', dataKey: 'whomType' })
-        if (pdfColumns.paymentBank) columns.push({ header: activeModule === 'expense' ? 'Payment' : activeModule === 'lending' ? 'Mode' : 'Type', dataKey: 'paymentBank' })
-        if (pdfColumns.contact) columns.push({ header: 'Contact', dataKey: 'contact' })
-        if (pdfColumns.remarks) columns.push({ header: 'Remarks / Details', dataKey: 'remarks' })
-        if (pdfColumns.amount) columns.push({ header: 'Amount', dataKey: 'amount' })
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(8.2)
+        doc.setTextColor(...PDF_THEME.ink)
+        doc.text(periodLabel, 19, currentY + 10.5)
+        doc.setTextColor(...PDF_THEME.inkSecondary)
+        doc.text(wrappedFilter, 19, currentY + 15)
+        currentY += boxHeight + 6
 
-        let rawItems = []
-        if (targetModule === 'expense') rawItems = allExpenses
-        else if (targetModule === 'lending') rawItems = allLending
-        else if (targetModule === 'bank') rawItems = bankRecords
-        else rawItems = reportType === 'expense' ? expenseReport.items : reportType === 'lending' ? lendingReport.items : filteredBankTxns
+        // Summary KPI Cards (honors pdfSettings.showStats)
+        if (pdfSettings.showStats) {
+          if (activeModule === 'expense') {
+            const totalSpent = sortedItems.reduce((acc, item) => acc + (Number(item.amount) || 0), 0)
+            const avgSpend = sortedItems.length ? totalSpent / sortedItems.length : 0
+            currentY = drawPdfKpiRow(doc, currentY, [
+              { label: 'Total Spent', value: formatPdfAmount(totalSpent), color: PDF_THEME.negative, bg: PDF_THEME.negativeBg, border: [231, 194, 194], accent: PDF_THEME.negative },
+              { label: 'Transactions', value: sortedItems.length.toLocaleString('en-IN'), color: PDF_THEME.charcoal, accent: PDF_THEME.accent },
+              { label: 'Average Entry', value: formatPdfAmount(avgSpend), color: PDF_THEME.charcoal, accent: PDF_THEME.accentMid },
+            ])
+          } else if (activeModule === 'lending') {
+            let recv = 0
+            let pay = 0
+            sortedItems.forEach((item) => {
+              const norm = normalizeLendingType(item.type)
+              const amt = Number(item.amount) || 0
+              if (norm === 'LEND') recv += amt
+              else if (norm === 'BORROW') pay += amt
+              else if (norm === 'THEY_RETURN' || norm === 'FORGIVE') recv -= amt
+              else if (norm === 'I_RETURN') pay -= amt
+            })
+            currentY = drawPdfKpiRow(doc, currentY, [
+              { label: 'Net Receivable', value: formatPdfAmount(recv), color: PDF_THEME.positive, bg: PDF_THEME.positiveBg, border: PDF_THEME.accentBorder, accent: PDF_THEME.positive },
+              { label: 'Net Payable', value: formatPdfAmount(pay), color: PDF_THEME.negative, bg: PDF_THEME.negativeBg, border: [231, 194, 194], accent: PDF_THEME.negative },
+              { label: 'Entries', value: sortedItems.length.toLocaleString('en-IN'), color: PDF_THEME.charcoal, accent: PDF_THEME.accent },
+            ])
+          } else {
+            const debit = sortedItems.reduce((acc, item) => acc + Math.max(0, safeAmount(item.debit)), 0)
+            const credit = sortedItems.reduce((acc, item) => acc + Math.max(0, safeAmount(item.credit)), 0)
+            currentY = drawPdfKpiRow(doc, currentY, [
+              { label: 'Total Debits', value: formatPdfAmount(debit), color: PDF_THEME.negative, bg: PDF_THEME.negativeBg, border: [231, 194, 194], accent: PDF_THEME.negative },
+              { label: 'Total Credits', value: formatPdfAmount(credit), color: PDF_THEME.positive, bg: PDF_THEME.positiveBg, border: PDF_THEME.accentBorder, accent: PDF_THEME.positive },
+              { label: 'Net Flow', value: formatPdfAmount(credit - debit, { sign: 'auto' }), color: credit - debit >= 0 ? PDF_THEME.positive : PDF_THEME.negative, accent: PDF_THEME.accent },
+            ])
+          }
+        }
 
-        const rows = (rawItems || [])
-          .sort((a, b) => new Date(b.date || b.dateObj) - new Date(a.date || a.dateObj))
-          .map((item, idx) => {
+        // Breakdown Section (honors pdfSettings.showBreakdown)
+        if (pdfSettings.showBreakdown && sortedItems.length > 0) {
+          addSectionHeading('Summary Breakdown', PDF_THEME.accent)
+          if (activeModule === 'expense') {
+            const catMap = {}
+            const whomMap = {}
+            sortedItems.forEach((item) => {
+              const amt = Number(item.amount) || 0
+              const cat = item.category || 'Uncategorized'
+              const whom = formatRecipients(item.forWhom)
+              catMap[cat] = (catMap[cat] || 0) + amt
+              whomMap[whom] = (whomMap[whom] || 0) + amt
+            })
+            const catRows = Object.entries(catMap).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, formatPdfAmount(v)])
+            const whomRows = Object.entries(whomMap).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, formatPdfAmount(v)])
+            const breakStartY = currentY
+            autoTable(doc, {
+              startY: breakStartY,
+              head: [['By Category', 'Total']],
+              body: catRows,
+              theme: 'striped',
+              headStyles: { fillColor: PDF_THEME.accent, textColor: PDF_THEME.white, fontSize: 7.4, cellPadding: 2 },
+              bodyStyles: { fontSize: 7.2, cellPadding: 1.8, textColor: PDF_THEME.ink },
+              alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+              columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
+              margin: { top: 20, left: 14, right: 108, bottom: 22 },
+              tableWidth: 88,
+            })
+            const leftEnd = doc.lastAutoTable?.finalY || breakStartY
+            autoTable(doc, {
+              startY: breakStartY,
+              head: [['By For Whom', 'Total']],
+              body: whomRows,
+              theme: 'striped',
+              headStyles: { fillColor: PDF_THEME.accentMid, textColor: PDF_THEME.white, fontSize: 7.4, cellPadding: 2 },
+              bodyStyles: { fontSize: 7.2, cellPadding: 1.8, textColor: PDF_THEME.ink },
+              alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+              columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
+              margin: { top: 20, left: 108, right: 14, bottom: 22 },
+              tableWidth: 88,
+            })
+            currentY = Math.max(leftEnd, doc.lastAutoTable?.finalY || breakStartY) + 8
+          } else if (activeModule === 'lending') {
+            const pMap = {}
+            sortedItems.forEach((item) => {
+              const p = normalizePersonName(item.person || 'Person')
+              const amt = Number(item.amount) || 0
+              const norm = normalizeLendingType(item.type)
+              if (norm === 'LEND' || norm === 'I_RETURN') pMap[p] = (pMap[p] || 0) + amt
+              else if (norm === 'BORROW' || norm === 'THEY_RETURN' || norm === 'FORGIVE') pMap[p] = (pMap[p] || 0) - amt
+            })
+            const pColors = []
+            const pRows = Object.entries(pMap)
+              .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+              .map(([name, net]) => {
+                pColors.push(net >= 0 ? PDF_THEME.positive : PDF_THEME.negative)
+                return [name, net >= 0 ? 'Receivable' : 'Payable', formatPdfAmount(Math.abs(net), { sign: net >= 0 ? '+' : '-' })]
+              })
+            autoTable(doc, {
+              startY: currentY,
+              head: [['Person', 'Status', 'Net Balance']],
+              body: pRows,
+              theme: 'striped',
+              headStyles: { fillColor: PDF_THEME.accent, textColor: PDF_THEME.white, fontSize: 7.5, cellPadding: 2.2 },
+              bodyStyles: { fontSize: 7.3, cellPadding: 2, textColor: PDF_THEME.ink },
+              alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+              columnStyles: { 2: { halign: 'right', fontStyle: 'bold' } },
+              margin: tableMargin,
+              tableWidth: 182,
+              didParseCell(data) {
+                if (data.column.index === 2 && data.section === 'body') {
+                  data.cell.styles.textColor = pColors[data.row.index] || PDF_THEME.ink
+                }
+              },
+            })
+            currentY = (doc.lastAutoTable?.finalY || currentY) + 8
+          } else {
+            const bMap = {}
+            sortedItems.forEach((item) => {
+              const bank = item.bank || 'Bank'
+              if (!bMap[bank]) bMap[bank] = { debit: 0, credit: 0, count: 0 }
+              bMap[bank].debit += Math.max(0, safeAmount(item.debit))
+              bMap[bank].credit += Math.max(0, safeAmount(item.credit))
+              bMap[bank].count += 1
+            })
+            const bRows = Object.entries(bMap)
+              .sort((a, b) => b[1].debit + b[1].credit - (a[1].debit + a[1].credit))
+              .map(([bank, stats]) => [
+                bank,
+                String(stats.count),
+                formatPdfAmount(stats.debit),
+                formatPdfAmount(stats.credit),
+              ])
+            autoTable(doc, {
+              startY: currentY,
+              head: [['Bank Account', 'Entries', 'Total Debits', 'Total Credits']],
+              body: bRows,
+              theme: 'striped',
+              headStyles: { fillColor: PDF_THEME.accentMid, textColor: PDF_THEME.white, fontSize: 7.5, cellPadding: 2.2 },
+              bodyStyles: { fontSize: 7.3, cellPadding: 2, textColor: PDF_THEME.ink },
+              alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+              columnStyles: {
+                1: { halign: 'center' },
+                2: { halign: 'right', textColor: PDF_THEME.negative, fontStyle: 'bold' },
+                3: { halign: 'right', textColor: PDF_THEME.positive, fontStyle: 'bold' },
+              },
+              margin: tableMargin,
+              tableWidth: 182,
+            })
+            currentY = (doc.lastAutoTable?.finalY || currentY) + 8
+          }
+        }
+
+        // Detailed Transaction Ledger (honors pdfSettings.showLedger & pdfColumns)
+        if (pdfSettings.showLedger) {
+          addSectionHeading(`Detailed ${reportTitle} (${sortedItems.length})`, PDF_THEME.charcoal)
+
+          const columns = [{ header: '#', dataKey: 'sNo' }]
+          if (pdfColumns.date) columns.push({ header: 'Date', dataKey: 'date' })
+          if (pdfColumns.catPerson) columns.push({ header: activeModule === 'expense' ? 'Category' : activeModule === 'lending' ? 'Person' : 'Bank', dataKey: 'catPerson' })
+          if (pdfColumns.whomType) columns.push({ header: activeModule === 'expense' ? 'For Whom' : activeModule === 'lending' ? 'Type' : 'Description', dataKey: 'whomType' })
+          if (pdfColumns.paymentBank) columns.push({ header: activeModule === 'expense' ? 'Payment' : activeModule === 'lending' ? 'Mode' : 'Type', dataKey: 'paymentBank' })
+          if (pdfColumns.contact) columns.push({ header: 'Contact', dataKey: 'contact' })
+          if (pdfColumns.remarks) columns.push({ header: 'Remarks / Details', dataKey: 'remarks' })
+          if (pdfColumns.amount) columns.push({ header: 'Amount', dataKey: 'amount' })
+
+          const rowColors = []
+          const rows = sortedItems.map((item, idx) => {
             const isLend = activeModule === 'lending'
             const isBank = activeModule === 'bank'
-            const amtVal = item.amount || (item.debit ? parseFloat(item.debit) : parseFloat(item.credit || 0))
-            const amt = (amtVal || 0).toLocaleString('en-IN')
-            
-            let typeText = item.type
-            let amtStr = `Rs.${amt}`
-            
+            const isDebit = isBank && safeAmount(item.debit) > 0
+            const amtVal = isBank ? (isDebit ? safeAmount(item.debit) : safeAmount(item.credit)) : (Number(item.amount) || 0)
+
+            let typeText = item.type || 'Entry'
+            let amtStr = formatPdfAmount(amtVal)
+            let amtColor = PDF_THEME.negative
+
             if (isLend) {
               const norm = normalizeLendingType(item.type)
-              if (norm === 'LEND') { typeText = 'Loan Given'; amtStr = `-Rs.${amt}` }
-              else if (norm === 'BORROW') { typeText = 'Loan Taken'; amtStr = `+Rs.${amt}` }
-              else if (norm === 'THEY_RETURN') { typeText = 'Recv Return'; amtStr = `+Rs.${amt}` }
-              else if (norm === 'I_RETURN') { typeText = 'Paid Return'; amtStr = `-Rs.${amt}` }
-              else if (norm === 'FORGIVE') { typeText = 'Forgiven'; amtStr = `Rs.${amt}` }
+              if (norm === 'LEND') { typeText = 'Loan Given'; amtStr = formatPdfAmount(amtVal, { sign: '-' }); amtColor = PDF_THEME.negative }
+              else if (norm === 'BORROW') { typeText = 'Loan Taken'; amtStr = formatPdfAmount(amtVal, { sign: '+' }); amtColor = PDF_THEME.positive }
+              else if (norm === 'THEY_RETURN') { typeText = 'Recv Return'; amtStr = formatPdfAmount(amtVal, { sign: '+' }); amtColor = PDF_THEME.positive }
+              else if (norm === 'I_RETURN') { typeText = 'Paid Return'; amtStr = formatPdfAmount(amtVal, { sign: '-' }); amtColor = PDF_THEME.negative }
+              else if (norm === 'FORGIVE') { typeText = 'Forgiven'; amtStr = formatPdfAmount(amtVal); amtColor = PDF_THEME.amber }
+              else { amtColor = PDF_THEME.ink }
             } else if (isBank) {
-              amtStr = item.debit ? `-Rs.${amt}` : `+Rs.${amt}`
+              amtStr = formatPdfAmount(amtVal, { sign: isDebit ? '-' : '+' })
+              amtColor = isDebit ? PDF_THEME.negative : PDF_THEME.positive
             } else {
-              amtStr = `-Rs.${amt}`
+              amtStr = formatPdfAmount(amtVal, { sign: '-' })
+              amtColor = PDF_THEME.negative
             }
-
-            const d = new Date(item.date || item.dateObj)
-            const day = String(d.getDate()).padStart(2, '0')
-            const mon = d.toLocaleString('en', { month: 'short' })
-            const yr = String(d.getFullYear()).slice(-2)
-            const dateStr = `${day}-${mon}-${yr}`
+            rowColors.push(amtColor)
 
             const rowData = { sNo: idx + 1 }
-            if (pdfColumns.date) rowData.date = dateStr
+            if (pdfColumns.date) rowData.date = formatPdfDate(item.dateObj || item.date, { compact: true })
             if (pdfColumns.catPerson) rowData.catPerson = isBank ? (item.bank || 'Bank') : isLend ? (item.person || '—') : (item.category || 'Uncategorized')
-            if (pdfColumns.whomType) rowData.whomType = isBank ? (item.description || '—') : isLend ? typeText : (item.forWhom || 'Self')
-            if (pdfColumns.paymentBank) rowData.paymentBank = isBank ? (item.debit ? 'Debit' : 'Credit') : isLend ? (item.paymentMode || '—') : (item.paymentMode || '—')
+            if (pdfColumns.whomType) rowData.whomType = isBank ? (item.description || '—') : isLend ? typeText : formatRecipients(item.forWhom)
+            if (pdfColumns.paymentBank) rowData.paymentBank = isBank ? (isDebit ? 'Debit' : 'Credit') : (item.paymentMode || '—')
             if (pdfColumns.contact) rowData.contact = [item.mobileNo || item.phone, item.email].filter(Boolean).join(' | ') || '—'
             if (pdfColumns.remarks) rowData.remarks = [item.details, item.remarks].filter(Boolean).join(' — ') || '—'
             if (pdfColumns.amount) rowData.amount = amtStr
-
             return rowData
           })
 
-        const colStyles = {}
-        if (pdfColumns.date) colStyles.date = { cellWidth: 18 }
-        if (pdfColumns.amount) colStyles.amount = { halign: 'right', fontStyle: 'bold', cellWidth: 26 }
+          const colStyles = { sNo: { cellWidth: 9, halign: 'center', textColor: PDF_THEME.inkMuted } }
+          if (pdfColumns.date) colStyles.date = { cellWidth: 18 }
+          if (pdfColumns.amount) colStyles.amount = { halign: 'right', fontStyle: 'bold', cellWidth: 25 }
 
-        autoTable(doc, {
-          startY: currentY,
-          columns: columns,
-          body: rows,
-          theme: 'striped',
-          headStyles: { fillColor: [30, 41, 59], fontSize: 7, cellPadding: 2 },
-          bodyStyles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
-          columnStyles: colStyles,
-          margin: { left: 14, right: 14 },
-          tableWidth: 182,
-          didParseCell: function(data) {
-            if (data.column.dataKey === 'amount' && data.section === 'body') {
-              const isPositive = data.cell.raw.startsWith('+');
-              const isNeutral = data.cell.raw.includes('Forgiven');
-              if (isPositive) {
-                data.cell.styles.textColor = [5, 150, 105];
-              } else if (!isNeutral) {
-                data.cell.styles.textColor = [239, 68, 68];
-              } else {
-                data.cell.styles.textColor = [100, 116, 139];
+          autoTable(doc, {
+            startY: currentY,
+            columns,
+            body: rows,
+            theme: 'striped',
+            headStyles: { fillColor: PDF_THEME.charcoal, textColor: PDF_THEME.white, fontSize: 7.4, fontStyle: 'bold', cellPadding: 2.3 },
+            bodyStyles: baseBodyStyles,
+            alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+            columnStyles: colStyles,
+            margin: tableMargin,
+            tableWidth: 182,
+            didParseCell(data) {
+              if (data.column.dataKey === 'amount' && data.section === 'body') {
+                data.cell.styles.textColor = rowColors[data.row.index] || PDF_THEME.ink
               }
-            }
-          }
-        })
+            },
+          })
+        }
       }
 
-      // Add Page Numbers & App Install Link in footer of every page
-      const pageCount = doc.internal.getNumberOfPages();
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        doc.setDrawColor(226, 232, 240);
-        doc.setLineWidth(0.3);
-        doc.line(14, 282, 196, 282);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(100, 116, 139);
-        doc.text('WalletVibe Personal Finance — Open/Install App: https://walletvibe.netlify.app', 14, 287);
-        doc.text(`Page ${i} of ${pageCount}`, 196, 287, { align: 'right' });
-      }
+      // Layer the WalletVibe logo watermark, continuation headers, and footer over EVERY page
+      applyWatermarkAndFooters(doc, {
+        runningTitle: `WalletVibe — ${reportTitle}`,
+        runningRight: isAllTime || targetModule !== 'range' ? 'All Time' : `${formatDate(startDate)} – ${formatDate(endDate)}`,
+        footerNote: 'Confidential',
+      })
 
       const outName = isFullDoc ? 'Full_Database' : activeModule.toUpperCase()
-      doc.save(`WalletVibe_${outName}_Report_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(`WalletVibe_${outName}_Report_${new Date().toISOString().split('T')[0]}.pdf`)
       return true
     } catch (err) {
-      console.error('PDF generation error:', err);
+      console.error('PDF generation error:', err)
       showAlert({
         title: 'PDF Generation Notice',
         message: 'Could not generate PDF. Please try using Print instead.',
         icon: '⚠️',
         variant: 'warning',
-      });
+      })
       return false
     } finally {
       setDownloading(false)
     }
-  };
+  }
 
   const handleShareReportWhatsApp = () => {
     const rawItems = reportType === 'expense' ? expenseReport.items : reportType === 'lending' ? lendingReport.items : filteredBankTxns
@@ -783,8 +1009,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const bankOptions = useMemo(() => [...new Set((bankRecords || []).map((b) => b.bank).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [bankRecords])
   const bankTypeOptions = ['Debit', 'Credit']
 
-  // Filtered data
-  const filteredExpenses = useMemo(() => {
+  // Filtered data (date + module filters before bottom search query)
+  const baseFilteredExpenses = useMemo(() => {
     return allExpenses.filter((e) => {
       if (!isAllTime && startDate && endDate) {
         const d = new Date(e.date)
@@ -800,7 +1026,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     })
   }, [allExpenses, isAllTime, startDate, endDate, selectedCats, selectedWhom])
 
-  const filteredLending = useMemo(() => {
+  const baseFilteredLending = useMemo(() => {
     return allLending.filter((l) => {
       if (!isAllTime && startDate && endDate) {
         const d = new Date(l.date)
@@ -820,7 +1046,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     })
   }, [allLending, isAllTime, startDate, endDate, selectedTypes, selectedPersons])
 
-  const filteredBankTxns = useMemo(() => {
+  const baseFilteredBankTxns = useMemo(() => {
     return (bankRecords || []).filter((b) => {
       if (!isAllTime && startDate && endDate) {
         const dt = b.dateObj || new Date(b.date)
@@ -841,6 +1067,42 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       return true
     })
   }, [bankRecords, isAllTime, startDate, endDate, selectedBanks, selectedBankTypes])
+
+  // Expose active filtered report dataset to the unified bottom search drawer
+  const activeReportSearchItems = useMemo(() => {
+    if (reportType === 'expense') {
+      return baseFilteredExpenses.map((e) => (e.sheet ? e : { ...e, sheet: 'expense', isLend: false }))
+    }
+    if (reportType === 'lending') {
+      return baseFilteredLending.map((l) => (l.sheet ? l : { ...l, sheet: 'lending', isLend: true }))
+    }
+    return baseFilteredBankTxns.map((b) => (b.sheet ? b : {
+      ...b,
+      sheet: 'bank',
+      isLend: false,
+      amount: parseFloat(b.debit || b.credit || 0),
+      category: b.bank || 'Bank',
+      details: b.description || b.narration || '',
+    }))
+  }, [reportType, baseFilteredExpenses, baseFilteredLending, baseFilteredBankTxns])
+
+  useEffect(() => {
+    onReportSearchItemsChange?.(activeReportSearchItems, reportType)
+  }, [activeReportSearchItems, reportType, onReportSearchItemsChange])
+
+  // Apply unified bottom search query on top of active report filters
+  const filteredExpenses = useMemo(
+    () => filterRecordsByQuery(baseFilteredExpenses, searchTerm),
+    [baseFilteredExpenses, searchTerm]
+  )
+  const filteredLending = useMemo(
+    () => filterRecordsByQuery(baseFilteredLending, searchTerm),
+    [baseFilteredLending, searchTerm]
+  )
+  const filteredBankTxns = useMemo(
+    () => filterRecordsByQuery(baseFilteredBankTxns, searchTerm),
+    [baseFilteredBankTxns, searchTerm]
+  )
 
   const bankStats = useMemo(() => {
     let debit = 0
@@ -923,8 +1185,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   }
   const appliedFilters = [periodNames[activeRange], ...moduleFilters[reportType]].filter(Boolean)
   const activeFilterCount = appliedFilters.length
-  const filterPreview = appliedFilters.slice(0, 2).join(' · ')
-  const reportScopeLabel = appliedFilters.length ? appliedFilters.join(' · ') : 'All time'
+  const scopeParts = searchTerm.trim() ? [...appliedFilters, `“${searchTerm.trim()}”`] : appliedFilters
+  const reportScopeLabel = scopeParts.length ? scopeParts.join(' · ') : 'All time'
 
   const reportStatDetails = useMemo(() => reportStatStack.map((focus) => {
     if (focus.module === 'expense') {
@@ -941,6 +1203,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
 
   function clearActiveModuleFilters() {
     applyQuickRange('allTime')
+    onClearSearch?.()
     if (reportType === 'expense') {
       setSelectedCats([])
       setSelectedWhom([])
@@ -1058,39 +1321,73 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         )
       })}
 
-      <div className="report-card report-toolbar">
-        <div className="report-header-actions report-actions-row" role="group" aria-label="Report controls">
-          <button
-            type="button"
-            onClick={() => setFiltersOpen(true)}
-            className={`export-menu-btn report-filter-trigger${activeFilterCount > 0 ? ' is-active' : ''}`}
-            aria-haspopup="dialog"
-            aria-expanded={filtersOpen}
-            title={activeFilterCount ? appliedFilters.join(' · ') : 'Open filters'}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
-            <span className="report-filter-label">
-              <span>Filters · {reportModules[reportType]}</span>
-              {activeFilterCount > 0 && <small aria-label={appliedFilters.join(', ')}>{filterPreview}</small>}
-            </span>
-            {activeFilterCount > 2 && <span className="report-filter-badge" aria-hidden="true">+{activeFilterCount - 2}</span>}
-          </button>
+      {(() => {
+        const filtersTitle = activeFilterCount
+          ? `Filters · ${reportModules[reportType]} · ${appliedFilters.join(' · ')}`
+          : `Filters · ${reportModules[reportType]}`
+        const bottomControls = (
+          <div className={`report-bottom-toolbar${bottomToolbarSlot ? ' is-docked' : ''}`} role="group" aria-label="Report controls">
+            {reportType === 'expense' && (
+              <label
+                className={`report-bottom-btn report-group-toggle${expenseBreakdownTab === 'person' ? ' is-active' : ''}`}
+                title="Group by person"
+              >
+                <input
+                  type="checkbox"
+                  checked={expenseBreakdownTab === 'person'}
+                  aria-label="Group by person"
+                  onChange={(event) => setExpenseBreakdownTab(event.target.checked ? 'person' : 'category')}
+                />
+                <span className="report-group-label-full">Group by person</span>
+                <span className="report-group-label-short" aria-hidden="true">Person</span>
+              </label>
+            )}
 
-          {/* Unified Export / Share Trigger */}
-          <button
-            type="button"
-            onClick={() => setExportMenuOpen(true)}
-            className="export-menu-btn"
-            aria-haspopup="dialog"
-            aria-expanded={exportMenuOpen}
-            title="Export Statement or Full Database"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></svg>
-            <span>Export</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen(true)}
+              className={`report-bottom-btn report-filter-trigger${activeFilterCount > 0 ? ' is-active' : ''}`}
+              aria-haspopup="dialog"
+              aria-expanded={filtersOpen}
+              aria-label={filtersTitle}
+              title={filtersTitle}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
+              <span>Filters</span>
+              {activeFilterCount > 0 && <span className="report-filter-badge" aria-hidden="true">{activeFilterCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen(true)}
+              className="report-bottom-btn report-export-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={exportMenuOpen}
+              aria-label="Export statement or full database"
+              title="Export Statement or Full Database"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></svg>
+              <span>Export</span>
+            </button>
+          </div>
+        )
+        return bottomToolbarSlot ? createPortal(bottomControls, bottomToolbarSlot) : bottomControls
+      })()}
+
+      {searchTerm.trim() && (
+        <div className="active-search-banner" role="status">
+          <span className="active-search-text">
+            Search: <strong>“{searchTerm.trim()}”</strong> ({activeModuleResultCount.toLocaleString('en-IN')})
+          </span>
+          {onClearSearch && (
+            <button type="button" className="active-search-clear" onClick={onClearSearch}>
+              Clear
+            </button>
+          )}
         </div>
+      )}
 
-        {/* Portal Export & Share Sheet */}
+      {/* Portal Export & Share Sheet */}
         {exportMenuOpen && createPortal(
           <div className="export-sheet-overlay">
             <div className="export-sheet-backdrop" onClick={() => setExportMenuOpen(false)} />
@@ -1314,7 +1611,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                 </div>
               </div>
               <div className="filter-drawer-footer">
-                <button type="button" className="filter-drawer-clear" onClick={clearActiveModuleFilters} disabled={activeFilterCount === 0}>
+                <button type="button" className="filter-drawer-clear" onClick={clearActiveModuleFilters} disabled={activeFilterCount === 0 && !searchTerm.trim()}>
                   Clear all
                 </button>
                 <button type="button" className="filter-drawer-apply" onClick={() => setFiltersOpen(false)}>
@@ -1325,48 +1622,18 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           </div>,
           document.body
         )}
-      </div>
 
       {/* Results */}
       {reportType === 'expense' ? (
         <div>
-          <div className="report-breakdown-toolbar">
-            {/* Search Filter Input */}
-            <div className="report-search-wrap">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <input
-                type="text"
-                placeholder={expenseBreakdownTab === 'category' ? 'Search category…' : 'Search person…'}
-                aria-label={expenseBreakdownTab === 'category' ? 'Search categories' : 'Search people'}
-                value={expenseSearchTerm}
-                onChange={(e) => setExpenseSearchTerm(e.target.value)}
-              />
-              {expenseSearchTerm && (
-                <button
-                  type="button"
-                  aria-label="Clear breakdown search"
-                  onClick={() => setExpenseSearchTerm('')}
-                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1 }}
-                >×</button>
-              )}
-            </div>
-            <label className="report-breakdown-group">
-              <input type="checkbox" checked={expenseBreakdownTab === 'person'} onChange={event => {
-                setExpenseBreakdownTab(event.target.checked ? 'person' : 'category')
-                setExpenseSearchTerm('')
-              }} />
-              Group by person
-            </label>
+          <div className="section-title" style={{ margin: '0 0 8px' }}>
+            {expenseBreakdownTab === 'category' ? 'By Category' : 'By Person'}
           </div>
 
           {/* Tab Content 1: By Category */}
           {expenseBreakdownTab === 'category' && (() => {
             const entries = Object.entries(expenseReport.byCat)
               .sort((a, b) => b[1] - a[1])
-              .filter(([cat]) => !expenseSearchTerm || cat.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
             const maxVal = Math.max(1, ...entries.map(([, v]) => v))
             return (
               <div className="breakdown-list">
@@ -1417,7 +1684,14 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                     </div>
                   )
                 })}
-                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching categories.</div>}
+                {!entries.length && (
+                  <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+                    No matching categories.
+                    {searchTerm.trim() && onClearSearch && (
+                      <div><button type="button" className="active-search-clear-inline" onClick={onClearSearch}>Clear search</button></div>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })()}
@@ -1426,7 +1700,6 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           {expenseBreakdownTab === 'person' && (() => {
             const entries = Object.entries(expenseReport.byWhom)
               .sort((a, b) => b[1] - a[1])
-              .filter(([whom]) => !expenseSearchTerm || whom.toLowerCase().includes(expenseSearchTerm.toLowerCase()))
             const maxVal = Math.max(1, ...entries.map(([, v]) => v))
             return (
               <div className="breakdown-list">
@@ -1477,43 +1750,25 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                     </div>
                   )
                 })}
-                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching people.</div>}
+                {!entries.length && (
+                  <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+                    No matching people.
+                    {searchTerm.trim() && onClearSearch && (
+                      <div><button type="button" className="active-search-clear-inline" onClick={onClearSearch}>Clear search</button></div>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })()}
         </div>
       ) : reportType === 'lending' ? (
         <div>
-          {/* Search & Title */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
-            <div className="section-title" style={{ margin: 0 }}>By Person</div>
-            <div className="report-search-wrap" style={{ maxWidth: 200 }}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Search person…"
-                aria-label="Search lending person"
-                value={personSearch}
-                onChange={(e) => setPersonSearch(e.target.value)}
-              />
-              {personSearch && (
-                <button
-                  type="button"
-                  aria-label="Clear person search"
-                  onClick={() => setPersonSearch('')}
-                  style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 12, padding: 0, lineHeight: 1 }}
-                >×</button>
-              )}
-            </div>
-          </div>
+          <div className="section-title" style={{ margin: '0 0 8px' }}>By Person</div>
 
           {(() => {
             const entries = Object.entries(lendingReport.byPerson)
               .sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net))
-              .filter(([person]) => !personSearch || person.toLowerCase().includes(personSearch.toLowerCase()))
             const maxAbs = Math.max(1, ...entries.map(([, d]) => Math.abs(d.net)))
             return (
               <div className="breakdown-list">
@@ -1599,7 +1854,14 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                     </div>
                   )
                 })}
-                {!entries.length && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>No matching people.</div>}
+                {!entries.length && (
+                  <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+                    No matching people.
+                    {searchTerm.trim() && onClearSearch && (
+                      <div><button type="button" className="active-search-clear-inline" onClick={onClearSearch}>Clear search</button></div>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })()}
@@ -1611,7 +1873,12 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
             <div style={{ textAlign: 'center', padding: '36px 16px', background: 'var(--slate-50)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
               <i className="fas fa-university" style={{ fontSize: 24, color: 'var(--accent-400)', marginBottom: 8 }} />
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>No bank transactions found</div>
-              <div style={{ fontSize: 11, marginTop: 4 }}>Upload CSV statements in Bank Sync to view records here.</div>
+              <div style={{ fontSize: 11, marginTop: 4 }}>
+                {searchTerm.trim() ? `No bank entries match “${searchTerm.trim()}”.` : 'Upload CSV statements in Bank Sync to view records here.'}
+              </div>
+              {searchTerm.trim() && onClearSearch && (
+                <button type="button" className="active-search-clear-inline" onClick={onClearSearch}>Clear search</button>
+              )}
             </div>
           ) : (
             <div className="ledger-card" style={{ borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
@@ -1701,193 +1968,286 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         </div>
       )}
 
-      {/* PDF Export / Print Document Layout */}
-      <div className="print-only" style={{ padding: '20px', color: '#0f172a', fontFamily: 'sans-serif' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #334155', paddingBottom: 15, marginBottom: 20 }}>
-          <div>
-            <h1 style={{ fontSize: 24, fontWeight: 800, color: '#1e3a8a', margin: 0 }}>WalletVibe Report</h1>
-            <p style={{ fontSize: 12, color: '#64748b', margin: '4px 0 0' }}>Personal Financial Statement</p>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <p style={{ fontSize: 11, color: '#475569', margin: 0 }}>Generated: {new Date().toLocaleDateString('en-IN', { dateStyle: 'long' })}</p>
-            <p style={{ fontSize: 11, color: '#64748b', margin: '2px 0 0' }}>Type: {reportType === 'expense' ? 'Expenses Statement' : 'Lend / Borrow Ledger'}</p>
-          </div>
+      {/* Branded Print / Save-as-PDF Document Layout */}
+      <div className="print-only print-doc">
+        <div className="print-watermark" aria-hidden="true">
+          <img src="/favicon.svg" alt="" className="print-watermark-logo" />
+          <span className="print-watermark-label">WalletVibe</span>
         </div>
 
-        {/* Filters Summary */}
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, marginBottom: 20 }}>
-          <h4 style={{ margin: '0 0 6px 0', fontSize: 12, color: '#334155', textTransform: 'uppercase', letterSpacing: 0.5 }}>Report Parameters</h4>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 20px', fontSize: 11, color: '#475569' }}>
+        <header className="print-header">
+          <div className="print-header-brand">
+            <WalletVibeLogo size={38} className="print-header-logo" />
+            <div>
+              <h1>WalletVibe</h1>
+              <p>
+                {reportType === 'expense'
+                  ? 'Expenses Statement'
+                  : reportType === 'lending'
+                  ? 'Lend / Borrow Ledger'
+                  : 'Bank Transactions Statement'}
+              </p>
+            </div>
+          </div>
+          <div className="print-header-meta">
+            <strong>Generated: {new Date().toLocaleDateString('en-IN', { dateStyle: 'long' })}</strong>
+            <span>Personal Financial Statement · Confidential</span>
+          </div>
+        </header>
+
+        {/* Parameters Summary */}
+        <section className="print-params">
+          <h4>Report Parameters</h4>
+          <div className="print-params-grid">
             <div><strong>Period:</strong> {isAllTime ? 'All Time' : `${formatDate(startDate)} to ${formatDate(endDate)}`}</div>
             {reportType === 'expense' ? (
               <>
                 <div><strong>Categories:</strong> {selectedCats.length ? selectedCats.join(', ') : 'All'}</div>
                 <div><strong>For Whom:</strong> {selectedWhom.length ? selectedWhom.join(', ') : 'All'}</div>
               </>
-            ) : (
+            ) : reportType === 'lending' ? (
               <>
                 <div><strong>Types:</strong> {selectedTypes.length ? selectedTypes.join(', ') : 'All'}</div>
                 <div><strong>Persons:</strong> {selectedPersons.length ? selectedPersons.join(', ') : 'All'}</div>
               </>
+            ) : (
+              <>
+                <div><strong>Banks:</strong> {selectedBanks.length ? selectedBanks.join(', ') : 'All Banks'}</div>
+                <div><strong>Entry Type:</strong> {selectedBankTypes.length ? selectedBankTypes.join(', ') : 'Debit & Credit'}</div>
+              </>
             )}
           </div>
-        </div>
+        </section>
 
         {/* Summary Stat Cards */}
         {pdfSettings.showStats && (
-          reportType === 'expense' ? (
-            <div style={{ display: 'flex', gap: 15, marginBottom: 25 }}>
-              <div style={{ flex: 1, border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, textAlign: 'center' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Expenses</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#ef4444', marginTop: 4 }}>₹{expenseReport.total.toLocaleString('en-IN')}</div>
-              </div>
-              <div style={{ flex: 1, border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, textAlign: 'center' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Transactions</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', marginTop: 4 }}>{expenseReport.items.length}</div>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', gap: 15, marginBottom: 25 }}>
-              <div style={{ flex: 1, border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, textAlign: 'center' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Net Receivable</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#10b981', marginTop: 4 }}>₹{lendingReport.receivable.toLocaleString('en-IN')}</div>
-              </div>
-              <div style={{ flex: 1, border: '1px solid #cbd5e1', borderRadius: 8, padding: 12, textAlign: 'center' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Net Payable</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#ef4444', marginTop: 4 }}>₹{lendingReport.payable.toLocaleString('en-IN')}</div>
-              </div>
-            </div>
-          )
+          <section className="print-kpi-grid">
+            {reportType === 'expense' ? (
+              <>
+                <div className="print-kpi is-negative">
+                  <span className="print-kpi-label">Total Spent</span>
+                  <strong className="print-kpi-value">₹{expenseReport.total.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="print-kpi">
+                  <span className="print-kpi-label">Transactions</span>
+                  <strong className="print-kpi-value">{expenseReport.items.length.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="print-kpi">
+                  <span className="print-kpi-label">Average Entry</span>
+                  <strong className="print-kpi-value">₹{Math.round(expenseReport.items.length ? expenseReport.total / expenseReport.items.length : 0).toLocaleString('en-IN')}</strong>
+                </div>
+              </>
+            ) : reportType === 'lending' ? (
+              <>
+                <div className="print-kpi is-positive">
+                  <span className="print-kpi-label">Net Receivable</span>
+                  <strong className="print-kpi-value">₹{lendingReport.receivable.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="print-kpi is-negative">
+                  <span className="print-kpi-label">Net Payable</span>
+                  <strong className="print-kpi-value">₹{lendingReport.payable.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="print-kpi">
+                  <span className="print-kpi-label">Total Entries</span>
+                  <strong className="print-kpi-value">{lendingReport.items.length.toLocaleString('en-IN')}</strong>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="print-kpi is-negative">
+                  <span className="print-kpi-label">Total Debits</span>
+                  <strong className="print-kpi-value">₹{bankStats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+                </div>
+                <div className="print-kpi is-positive">
+                  <span className="print-kpi-label">Total Credits</span>
+                  <strong className="print-kpi-value">₹{bankStats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+                </div>
+                <div className={`print-kpi ${bankStats.net >= 0 ? 'is-positive' : 'is-negative'}`}>
+                  <span className="print-kpi-label">Net Flow</span>
+                  <strong className="print-kpi-value">{bankStats.net >= 0 ? '+' : '-'}₹{Math.abs(bankStats.net).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>
+                </div>
+              </>
+            )}
+          </section>
         )}
 
-        {/* Section: Breakdown Summary */}
+        {/* Summary Breakdown */}
         {pdfSettings.showBreakdown && (
-          <>
-            <h2 style={{ fontSize: 14, fontWeight: 700, borderBottom: '1px solid #cbd5e1', paddingBottom: 6, marginBottom: 10 }}>Summary Breakdown</h2>
+          <section className="print-section">
+            <h2 className="print-section-header">Summary Breakdown</h2>
             {reportType === 'expense' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 25 }}>
+              <div className="print-breakdown-grid">
                 <div>
-                  <h3 style={{ fontSize: 12, color: '#475569', marginBottom: 8 }}>By Category</h3>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                  <h3>By Category</h3>
+                  <table className="print-table print-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Category</th>
+                        <th className="is-right">Total</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {Object.entries(expenseReport.byCat).sort((a, b) => b[1] - a[1]).map(([cat, total]) => (
-                        <tr key={cat} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '6px 0', color: '#0f172a' }}>{cat}</td>
-                          <td style={{ padding: '6px 0', textAlign: 'right', fontWeight: 700 }}>₹{total.toLocaleString('en-IN')}</td>
+                        <tr key={cat}>
+                          <td>{cat}</td>
+                          <td className="is-right is-strong">₹{total.toLocaleString('en-IN')}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
                 <div>
-                  <h3 style={{ fontSize: 12, color: '#475569', marginBottom: 8 }}>By For Whom</h3>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                  <h3>By For Whom</h3>
+                  <table className="print-table print-table-compact">
+                    <thead>
+                      <tr>
+                        <th>For Whom</th>
+                        <th className="is-right">Total</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {Object.entries(expenseReport.byWhom).sort((a, b) => b[1] - a[1]).map(([whom, total]) => (
-                        <tr key={whom} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '6px 0', color: '#0f172a' }}>{whom}</td>
-                          <td style={{ padding: '6px 0', textAlign: 'right', fontWeight: 700 }}>₹{total.toLocaleString('en-IN')}</td>
+                        <tr key={whom}>
+                          <td>{whom}</td>
+                          <td className="is-right is-strong">₹{total.toLocaleString('en-IN')}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               </div>
-            ) : (
-              <div style={{ marginBottom: 25 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-                  <thead>
-                    <tr style={{ borderBottom: '2px solid #cbd5e1', textAlign: 'left', color: '#475569' }}>
-                      <th style={{ padding: 6 }}>Person</th>
-                      <th style={{ padding: 6, textAlign: 'right' }}>Net Balance</th>
+            ) : reportType === 'lending' ? (
+              <table className="print-table print-table-compact">
+                <thead>
+                  <tr>
+                    <th>Person</th>
+                    <th>Status</th>
+                    <th className="is-right">Net Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(lendingReport.byPerson).sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net)).map(([person, data]) => (
+                    <tr key={person}>
+                      <td className="is-strong">{person}</td>
+                      <td>{data.net >= 0 ? 'Receivable' : 'Payable'}</td>
+                      <td className={`is-right is-strong ${data.net >= 0 ? 'is-positive' : 'is-negative'}`}>
+                        {data.net >= 0 ? '+' : '-'}₹{Math.abs(data.net).toLocaleString('en-IN')}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {Object.entries(lendingReport.byPerson).sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net)).map(([person, data]) => (
-                      <tr key={person} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: 6, fontWeight: 600 }}>{person}</td>
-                        <td style={{ padding: 6, textAlign: 'right', fontWeight: 700, color: data.net >= 0 ? '#059669' : '#dc2626' }}>
-                          {data.net >= 0 ? '+' : ''}₹{data.net.toLocaleString('en-IN')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table className="print-table print-table-compact">
+                <thead>
+                  <tr>
+                    <th>Bank Account</th>
+                    <th className="is-center">Entries</th>
+                    <th className="is-right">Total Debits</th>
+                    <th className="is-right">Total Credits</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(filteredBankTxns.reduce((acc, item) => {
+                    const bank = item.bank || 'Bank'
+                    if (!acc[bank]) acc[bank] = { debit: 0, credit: 0, count: 0 }
+                    acc[bank].debit += Math.max(0, safeAmount(item.debit))
+                    acc[bank].credit += Math.max(0, safeAmount(item.credit))
+                    acc[bank].count += 1
+                    return acc
+                  }, {})).sort((a, b) => (b[1].debit + b[1].credit) - (a[1].debit + a[1].credit)).map(([bank, stats]) => (
+                    <tr key={bank}>
+                      <td className="is-strong">{bank}</td>
+                      <td className="is-center">{stats.count}</td>
+                      <td className="is-right is-strong is-negative">₹{stats.debit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td>
+                      <td className="is-right is-strong is-positive">₹{stats.credit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
-          </>
+          </section>
         )}
 
-        {/* Section: Transaction Ledger */}
+        {/* Detailed Transaction Ledger */}
         {pdfSettings.showLedger && (
-          <>
-            <h2 style={{ fontSize: 14, fontWeight: 700, borderBottom: '1px solid #cbd5e1', paddingBottom: 6, marginBottom: 10 }}>Transaction Ledger (Details)</h2>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
+          <section className="print-section">
+            <h2 className="print-section-header">
+              Transaction Ledger ({(reportType === 'expense' ? expenseReport.items : reportType === 'lending' ? lendingReport.items : filteredBankTxns).length})
+            </h2>
+            <table className="print-table">
               <thead>
-                <tr style={{ borderBottom: '2px solid #cbd5e1', textAlign: 'left', color: '#475569' }}>
-                  <th style={{ padding: 6 }}>Date</th>
-                  {reportType === 'expense' ? (
-                    <>
-                      <th style={{ padding: 6 }}>Category</th>
-                      <th style={{ padding: 6 }}>For Whom</th>
-                      {pdfSettings.showRemarks && <th style={{ padding: 6 }}>Details / Remarks</th>}
-                    </>
-                  ) : (
-                    <>
-                      <th style={{ padding: 6 }}>Person</th>
-                      <th style={{ padding: 6 }}>Type</th>
-                      {pdfSettings.showRemarks && <th style={{ padding: 6 }}>Remarks</th>}
-                    </>
-                  )}
-                  <th style={{ padding: 6, textAlign: 'right' }}>Amount</th>
+                <tr>
+                  <th className="is-center">#</th>
+                  {pdfColumns.date && <th>Date</th>}
+                  {pdfColumns.catPerson && <th>{reportType === 'expense' ? 'Category' : reportType === 'lending' ? 'Person' : 'Bank'}</th>}
+                  {pdfColumns.whomType && <th>{reportType === 'expense' ? 'For Whom' : reportType === 'lending' ? 'Type' : 'Description'}</th>}
+                  {pdfColumns.paymentBank && <th>{reportType === 'expense' ? 'Payment' : reportType === 'lending' ? 'Mode' : 'Type'}</th>}
+                  {pdfColumns.contact && <th>Contact</th>}
+                  {pdfColumns.remarks && <th>Remarks / Details</th>}
+                  {pdfColumns.amount && <th className="is-right">Amount</th>}
                 </tr>
               </thead>
               <tbody>
-                {(reportType === 'expense' ? expenseReport.items : lendingReport.items)
-                  .sort((a, b) => new Date(b.date) - new Date(a.date))
+                {[...(reportType === 'expense' ? expenseReport.items : reportType === 'lending' ? lendingReport.items : filteredBankTxns)]
+                  .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
                   .map((item, idx) => {
                     const isLend = reportType === 'lending'
-                    const amt = item.amount.toLocaleString('en-IN')
-                    let typeText = item.type
-                    let amtColor = '#0f172a'
-                    
+                    const isBank = reportType === 'bank'
+                    const isDebit = isBank && safeAmount(item.debit) > 0
+                    const amtVal = isBank ? (isDebit ? safeAmount(item.debit) : safeAmount(item.credit)) : (Number(item.amount) || 0)
+                    const formattedAmt = amtVal.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+                    let typeText = item.type || 'Entry'
+                    let amtClass = 'is-negative'
+                    let sign = '-'
+
                     if (isLend) {
                       const norm = normalizeLendingType(item.type)
-                      if (norm === 'LEND') { typeText = 'Loan Given'; amtColor = '#dc2626' }
-                      else if (norm === 'BORROW') { typeText = 'Borrowed'; amtColor = '#059669' }
-                      else if (norm === 'THEY_RETURN') { typeText = 'Received Return'; amtColor = '#059669' }
-                      else if (norm === 'I_RETURN') { typeText = 'I Returned'; amtColor = '#dc2626' }
-                      else if (norm === 'FORGIVE') { typeText = 'Forgiven'; amtColor = '#64748b' }
-                    } else {
-                      amtColor = '#dc2626'
+                      if (norm === 'LEND') { typeText = 'Loan Given'; amtClass = 'is-negative'; sign = '-' }
+                      else if (norm === 'BORROW') { typeText = 'Borrowed'; amtClass = 'is-positive'; sign = '+' }
+                      else if (norm === 'THEY_RETURN') { typeText = 'Received Return'; amtClass = 'is-positive'; sign = '+' }
+                      else if (norm === 'I_RETURN') { typeText = 'Paid Return'; amtClass = 'is-negative'; sign = '-' }
+                      else if (norm === 'FORGIVE') { typeText = 'Forgiven'; amtClass = 'is-amber'; sign = '' }
+                    } else if (isBank) {
+                      amtClass = isDebit ? 'is-negative' : 'is-positive'
+                      sign = isDebit ? '-' : '+'
                     }
 
+                    const rawDate = item.dateObj || item.date
+                    const parsedDate = rawDate ? new Date(rawDate) : null
+                    const dateDisplay = parsedDate && !Number.isNaN(parsedDate.getTime())
+                      ? parsedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                      : String(rawDate || '—').slice(0, 10)
+
                     return (
-                      <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#fff' : '#f8fafc' }}>
-                        <td style={{ padding: 6 }}>{new Date(item.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                        {reportType === 'expense' ? (
-                          <>
-                            <td style={{ padding: 6 }}>{item.category}</td>
-                            <td style={{ padding: 6 }}>{item.forWhom}</td>
-                            {pdfSettings.showRemarks && <td style={{ padding: 6 }}>{[item.details, item.remarks].filter(Boolean).join(' — ')}</td>}
-                          </>
-                        ) : (
-                          <>
-                            <td style={{ padding: 6 }}>{item.person}</td>
-                            <td style={{ padding: 6 }}>{typeText}</td>
-                            {pdfSettings.showRemarks && <td style={{ padding: 6 }}>{item.remarks || '—'}</td>}
-                          </>
+                      <tr key={item.id || idx}>
+                        <td className="is-center is-muted">{idx + 1}</td>
+                        {pdfColumns.date && <td className="is-nowrap">{dateDisplay}</td>}
+                        {pdfColumns.catPerson && <td>{isBank ? (item.bank || 'Bank') : isLend ? (item.person || '—') : (item.category || 'Uncategorized')}</td>}
+                        {pdfColumns.whomType && <td>{isBank ? (item.description || '—') : isLend ? typeText : formatCsvRecipients(item.forWhom)}</td>}
+                        {pdfColumns.paymentBank && <td>{isBank ? (isDebit ? 'Debit' : 'Credit') : (item.paymentMode || '—')}</td>}
+                        {pdfColumns.contact && <td>{[item.mobileNo || item.phone, item.email].filter(Boolean).join(' | ') || '—'}</td>}
+                        {pdfColumns.remarks && <td>{[item.details, item.remarks].filter(Boolean).join(' — ') || '—'}</td>}
+                        {pdfColumns.amount && (
+                          <td className={`is-right is-strong is-nowrap ${amtClass}`}>
+                            {sign}₹{formattedAmt}
+                          </td>
                         )}
-                        <td style={{ padding: 6, textAlign: 'right', fontWeight: 700, color: amtColor }}>
-                          {isLend ? (['BORROW', 'THEY_RETURN'].includes(normalizeLendingType(item.type)) ? '+' : '-') : ''}₹{amt}
-                        </td>
                       </tr>
                     )
                   })}
               </tbody>
             </table>
-          </>
+          </section>
         )}
+
+        <footer className="print-footer">
+          <div className="print-footer-brand">
+            <WalletVibeLogo size={16} />
+            <span>WalletVibe Personal Finance · https://walletvibe.netlify.app</span>
+          </div>
+          <span>Confidential Statement</span>
+        </footer>
       </div>
 
       {/* Share Format Selection Modal */}

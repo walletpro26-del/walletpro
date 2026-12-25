@@ -2,102 +2,168 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { cleanPhoneNumber, generateLendingMessage, generatePersonSummaryMessage } from './commUtils'
 import { showAlert } from '../components/CustomDialogModal'
+import {
+  PDF_THEME,
+  applyWatermarkAndFooters,
+  drawPdfHeader,
+  drawPdfKpiRow,
+  formatPdfAmount,
+  formatPdfDate,
+  formatRecipients,
+} from './pdfBranding'
+
+function safeFileSegment(value, fallback = 'Record') {
+  const cleaned = String(value || fallback)
+    .trim()
+    .replace(/[^\w\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+  return cleaned || fallback
+}
+
+function defaultNormalizeLendingType(type) {
+  const raw = String(type || '').trim().toUpperCase().replace(/\s+/g, '_')
+  if (['LEND', 'GIVE', 'GAVE', 'OUT', 'LOAN_GIVEN'].includes(raw)) return 'LEND'
+  if (['BORROW', 'BORROWED', 'TAKEN', 'LOAN_TAKEN'].includes(raw)) return 'BORROW'
+  if (['THEY_RETURN', 'RECEIVE', 'RECEIVED', 'GOT', 'RECEIVED_RETURN'].includes(raw)) return 'THEY_RETURN'
+  if (['I_RETURN', 'PAID_RETURN', 'RETURNED'].includes(raw)) return 'I_RETURN'
+  if (['FORGIVE', 'FORGIVEN', 'WAIVED'].includes(raw)) return 'FORGIVE'
+  return raw
+}
+
+function describeLendingType(rawType, normalizeFn) {
+  const norm = (typeof normalizeFn === 'function' ? normalizeFn(rawType) : null) || defaultNormalizeLendingType(rawType)
+  if (norm === 'LEND') return { norm, label: 'Loan Given (You Paid)', sign: '-', color: PDF_THEME.negative }
+  if (norm === 'BORROW') return { norm, label: 'Borrowed (You Took)', sign: '+', color: PDF_THEME.positive }
+  if (norm === 'THEY_RETURN') return { norm, label: 'Received Return', sign: '+', color: PDF_THEME.positive }
+  if (norm === 'I_RETURN') return { norm, label: 'Paid Return', sign: '-', color: PDF_THEME.negative }
+  if (norm === 'FORGIVE') return { norm, label: 'Forgiven / Written Off', sign: '', color: PDF_THEME.amber }
+  return { norm, label: rawType || 'Entry', sign: '', color: PDF_THEME.ink }
+}
 
 /**
- * Generate a PDF document for a single transaction (Expense or Lend/Borrow)
+ * Generate a branded PDF document for a single transaction (Expense or Lend/Borrow).
  */
-export function generateSingleTxnPDF(item, returnDocObj = false) {
+export function generateSingleTxnPDF(item = {}, returnDocObj = false) {
   const doc = new jsPDF()
-  const isLend = item.isLend || item.sheet === 'lending'
+  const isLend = Boolean(item.isLend || item.sheet === 'lending')
   const personOrCategory = isLend ? (item.person || 'Person') : (item.category || 'Expense')
-  const amountStr = `Rs.${Number(item.amount || 0).toLocaleString('en-IN')}`
-  const dateStr = item.date ? new Date(item.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-IN')
+  const dateStr = formatPdfDate(item.dateObj || item.date, { fallback: formatPdfDate(new Date()) })
+  const generatedDate = formatPdfDate(new Date())
 
-  // Header Banner
-  doc.setFillColor(30, 41, 59)
-  doc.rect(0, 0, 210, 40, 'F')
-  
+  const meta = describeLendingType(item.type || item.label)
+  const isInflow = isLend && ['BORROW', 'THEY_RETURN'].includes(meta.norm)
+  const isForgiven = isLend && meta.norm === 'FORGIVE'
+  const badgeText = isLend
+    ? (isForgiven ? 'FORGIVEN' : isInflow ? 'INFLOW' : 'OUTFLOW')
+    : 'EXPENSE'
+  const amountColor = isForgiven ? PDF_THEME.amber : isInflow ? PDF_THEME.positive : PDF_THEME.negative
+  const amountBg = isForgiven ? PDF_THEME.amberBg : isInflow ? PDF_THEME.positiveBg : PDF_THEME.negativeBg
+  const amountStr = formatPdfAmount(item.amount, { sign: isForgiven ? '' : isInflow ? '+' : '-' })
+
+  doc.setProperties({
+    title: `WalletVibe Voucher — ${personOrCategory}`,
+    subject: isLend ? 'Lend / Borrow Transaction Voucher' : 'Expense Transaction Voucher',
+    author: 'WalletVibe Personal Finance',
+  })
+
+  let y = drawPdfHeader(doc, {
+    title: 'WalletVibe',
+    subtitle: isLend ? 'Lend / Borrow Transaction Voucher' : 'Expense Receipt & Voucher',
+    metaLines: [`Generated: ${generatedDate}`, item.id ? `Ref: ${String(item.id).slice(-8).toUpperCase()}` : 'Official Copy'],
+  })
+
+  // Highlighted Amount Summary Card
+  doc.setFillColor(...PDF_THEME.subtleBg)
+  doc.setDrawColor(...PDF_THEME.border)
+  doc.setLineWidth(0.35)
+  doc.roundedRect(14, y, 182, 28, 3, 3, 'FD')
+
+  doc.setFillColor(...amountColor)
+  doc.roundedRect(17, y + 5, 1.8, 18, 0.9, 0.9, 'F')
+
   doc.setFont('helvetica', 'bold')
-  doc.setFontSize(22)
-  doc.setTextColor(255, 255, 255)
-  doc.text('WalletVibe', 14, 22)
+  doc.setFontSize(7.5)
+  doc.setTextColor(...PDF_THEME.inkMuted)
+  doc.text('TRANSACTION AMOUNT', 23, y + 10)
 
-  doc.setFontSize(10)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(203, 213, 225)
-  doc.text('Transaction Receipt & Voucher', 14, 30)
-
-  doc.text(`Generated: ${new Date().toLocaleDateString('en-IN')}`, 196, 25, { align: 'right' })
-
-  // Amount Box
-  doc.setFillColor(248, 250, 252)
-  doc.roundedRect(14, 48, 182, 32, 4, 4, 'F')
-  doc.setDrawColor(226, 232, 240)
-  doc.roundedRect(14, 48, 182, 32, 4, 4, 'D')
-
-  doc.setFontSize(10)
-  doc.setTextColor(100, 116, 139)
   doc.setFont('helvetica', 'bold')
-  doc.text('TRANSACTION AMOUNT', 22, 60)
+  doc.setFontSize(19)
+  doc.setTextColor(...amountColor)
+  doc.text(amountStr, 23, y + 21)
 
-  doc.setFontSize(20)
-  const normType = (item.type || '').toUpperCase()
-  const isPositive = ['BORROW', 'THEY_RETURN'].includes(normType)
-  doc.setTextColor(isPositive ? 5 : 220, isPositive ? 150 : 38, isPositive ? 105 : 38)
-  doc.text(amountStr, 22, 72)
+  // Status badge on right side of card
+  doc.setFillColor(...amountBg)
+  doc.setDrawColor(...amountColor)
+  doc.setLineWidth(0.25)
+  doc.roundedRect(156, y + 9, 34, 10, 2, 2, 'FD')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(7.2)
+  doc.setTextColor(...amountColor)
+  doc.text(badgeText, 173, y + 15.3, { align: 'center' })
+
+  y += 35
 
   // Details Table
   const tableRows = [
     ['Date', dateStr],
-    ['Record Type', item.label || item.type || (isLend ? 'Lend / Borrow' : 'Expense')],
-    [isLend ? 'Person Name' : 'Category', personOrCategory],
+    ['Record Type', isLend ? meta.label : (item.label || item.type || 'Expense')],
+    [isLend ? 'Person / Counterparty' : 'Category', personOrCategory],
   ]
 
   if (!isLend && item.forWhom) {
-    tableRows.push(['For Whom', item.forWhom])
+    tableRows.push(['For Whom', formatRecipients(item.forWhom)])
   }
   if (item.mobileNo || item.phone) {
-    tableRows.push(['Mobile Number', item.mobileNo || item.phone])
+    tableRows.push(['Mobile Number', String(item.mobileNo || item.phone)])
   }
   if (item.email) {
-    tableRows.push(['Email Address', item.email])
+    tableRows.push(['Email Address', String(item.email)])
   }
   if (item.paymentMode) {
-    tableRows.push(['Payment Mode', item.paymentMode])
+    tableRows.push(['Payment Mode', String(item.paymentMode)])
   }
   if (item.details) {
-    tableRows.push(['Details', item.details])
+    tableRows.push(['Details', String(item.details)])
   }
   if (item.remarks) {
-    tableRows.push(['Remarks', item.remarks])
+    tableRows.push(['Remarks', String(item.remarks)])
   }
 
   autoTable(doc, {
-    startY: 88,
-    head: [['Field', 'Information']],
+    startY: y,
+    head: [['Field', 'Transaction Information']],
     body: tableRows,
     theme: 'striped',
-    headStyles: { fillColor: [30, 41, 59], fontSize: 9 },
-    bodyStyles: { fontSize: 9, cellPadding: 3 },
-    columnStyles: { 0: { cellWidth: 50, fontStyle: 'bold' } },
-    margin: { left: 14, right: 14 },
+    headStyles: {
+      fillColor: PDF_THEME.charcoal,
+      textColor: PDF_THEME.white,
+      fontSize: 8.5,
+      fontStyle: 'bold',
+      cellPadding: 3.5,
+    },
+    bodyStyles: {
+      fontSize: 9,
+      cellPadding: 3.5,
+      textColor: PDF_THEME.ink,
+      lineColor: PDF_THEME.border,
+      lineWidth: 0.15,
+    },
+    alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+    columnStyles: {
+      0: { cellWidth: 54, fontStyle: 'bold', textColor: PDF_THEME.inkSecondary },
+      1: { cellWidth: 'auto' },
+    },
+    margin: { top: 20, left: 14, right: 14, bottom: 22 },
   })
 
-  // Footer Note on all pages
-  const pageCount = doc.internal.getNumberOfPages()
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i)
-    doc.setDrawColor(226, 232, 240)
-    doc.setLineWidth(0.3)
-    doc.line(14, 282, 196, 282)
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
-    doc.setTextColor(100, 116, 139)
-    doc.text('WalletVibe Personal Finance — Open/Install App: https://walletvibe.netlify.app', 14, 287)
-    doc.text(`Page ${i} of ${pageCount}`, 196, 287, { align: 'right' })
-  }
+  applyWatermarkAndFooters(doc, {
+    runningTitle: 'WalletVibe Transaction Voucher',
+    runningRight: personOrCategory,
+    footerNote: 'Official Voucher',
+  })
 
-  const fileName = `WalletVibe_${personOrCategory.replace(/\s+/g, '_')}_${dateStr.replace(/\s+/g, '_')}.pdf`
+  const fileName = `WalletVibe_${safeFileSegment(personOrCategory)}_${safeFileSegment(dateStr)}.pdf`
   if (returnDocObj) {
     return { doc, fileName }
   }
@@ -106,100 +172,148 @@ export function generateSingleTxnPDF(item, returnDocObj = false) {
 }
 
 /**
- * Generate a PDF document for a Person's full Lend/Borrow ledger
+ * Generate a branded PDF document for a Person's full Lend/Borrow ledger.
  */
-export function generatePersonLedgerPDF(person, data, normalizeFn, returnDocObj = false) {
+export function generatePersonLedgerPDF(person, data = {}, normalizeFn, returnDocObj = false) {
   const doc = new jsPDF()
-  const dateStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-  const netAmt = Math.abs(data.net).toLocaleString('en-IN')
-  const netStatus = data.net >= 0 ? 'Receivable (You will get)' : 'Payable (You need to pay)'
+  const personName = person || 'Person'
+  const dateStr = formatPdfDate(new Date())
+  const recordsList = [...(data.records || data.items || [])]
+    .sort((a, b) => new Date(b.dateObj || b.date || 0) - new Date(a.dateObj || a.date || 0))
 
-  // Header Banner
-  doc.setFillColor(30, 41, 59)
-  doc.rect(0, 0, 210, 45, 'F')
-  
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(22)
-  doc.setTextColor(255, 255, 255)
-  doc.text('WalletVibe', 14, 22)
+  let totalLent = 0
+  let totalBorrowed = 0
+  let totalSettled = 0
 
-  doc.setFontSize(10)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(203, 213, 225)
-  doc.text(`Account Statement & Ledger — ${person}`, 14, 30)
-
-  doc.setFontSize(8)
-  doc.text(`Generated: ${dateStr}`, 196, 22, { align: 'right' })
-  doc.text('Confidential', 196, 30, { align: 'right' })
-
-  // Summary Card
-  doc.setFillColor(248, 250, 252)
-  doc.roundedRect(14, 52, 182, 34, 4, 4, 'F')
-  doc.setDrawColor(226, 232, 240)
-  doc.roundedRect(14, 52, 182, 34, 4, 4, 'D')
-
-  doc.setFontSize(9)
-  doc.setTextColor(100, 116, 139)
-  doc.setFont('helvetica', 'bold')
-  doc.text('NET SETTLEMENT POSITION', 22, 64)
-
-  doc.setFontSize(16)
-  doc.setTextColor(data.net >= 0 ? 16 : 220, data.net >= 0 ? 185 : 38, data.net >= 0 ? 129 : 38)
-  doc.text(`Rs.${netAmt} (${netStatus})`, 22, 76)
-
-  // Ledger Table
-  const recordsList = data.records || data.items || []
   const tableRows = recordsList.map((r, index) => {
-    const isGave = r.type === 'Gave' || r.type === 'Give' || r.label === 'Gave' || r.label === 'Give'
-    const isGot = r.type === 'Got' || r.type === 'Receive' || r.label === 'Got' || r.label === 'Receive'
-    const isBorrow = r.type === 'Borrow' || r.label === 'Borrow'
-    const isReturn = r.type === 'They Return' || r.label === 'They Return'
+    const info = describeLendingType(r.type || r.label, normalizeFn)
+    const amt = Number(r.amount) || 0
+    if (info.norm === 'LEND') totalLent += amt
+    else if (info.norm === 'BORROW') totalBorrowed += amt
+    else if (info.norm === 'THEY_RETURN' || info.norm === 'I_RETURN') totalSettled += amt
 
-    let displayType = r.type || r.label || 'Entry'
-    if (isGave) displayType = 'Gave (You Paid)'
-    else if (isGot) displayType = 'Got (You Received)'
-    else if (isBorrow) displayType = 'Borrowed'
-    else if (isReturn) displayType = 'Returned'
-
-    const rDate = r.date ? new Date(r.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
-    const rAmt = `Rs.${Number(r.amount || 0).toLocaleString('en-IN')}`
-    const rDetails = r.remarks || r.details || '—'
-
-    return [index + 1, rDate, displayType, rAmt, rDetails]
+    const rDate = formatPdfDate(r.dateObj || r.date)
+    const rAmt = formatPdfAmount(amt, { sign: info.sign })
+    const rDetails = [r.details, r.remarks].filter(Boolean).join(' — ') || '—'
+    return {
+      idx: index + 1,
+      date: rDate,
+      type: info.label,
+      amount: rAmt,
+      details: rDetails,
+      _color: info.color,
+    }
   })
+
+  const netValue = Number(data.net) || 0
+  const isReceivable = netValue >= 0
+  const netStatus = isReceivable ? 'Receivable (To Receive)' : 'Payable (To Pay)'
+
+  doc.setProperties({
+    title: `WalletVibe Account Ledger — ${personName}`,
+    subject: `Consolidated Lend / Borrow Statement for ${personName}`,
+    author: 'WalletVibe Personal Finance',
+  })
+
+  let y = drawPdfHeader(doc, {
+    title: 'WalletVibe',
+    subtitle: `Account Statement & Ledger — ${personName}`,
+    metaLines: [`Generated: ${dateStr}`, `${recordsList.length} ${recordsList.length === 1 ? 'Entry' : 'Entries'}`, 'Confidential'],
+  })
+
+  y = drawPdfKpiRow(doc, y, [
+    {
+      label: 'Net Position',
+      value: formatPdfAmount(Math.abs(netValue)),
+      sub: netStatus,
+      color: isReceivable ? PDF_THEME.positive : PDF_THEME.negative,
+      bg: isReceivable ? PDF_THEME.positiveBg : PDF_THEME.negativeBg,
+      border: isReceivable ? PDF_THEME.accentBorder : [231, 194, 194],
+      accent: isReceivable ? PDF_THEME.positive : PDF_THEME.negative,
+      fontSize: 10.5,
+    },
+    {
+      label: 'Total Lent',
+      value: formatPdfAmount(totalLent),
+      sub: 'Loans given',
+      color: PDF_THEME.charcoal,
+      accent: PDF_THEME.accent,
+      fontSize: 10.5,
+    },
+    {
+      label: 'Total Borrowed',
+      value: formatPdfAmount(totalBorrowed),
+      sub: 'Loans taken',
+      color: PDF_THEME.charcoal,
+      accent: PDF_THEME.amber,
+      fontSize: 10.5,
+    },
+    {
+      label: 'Repaid / Settled',
+      value: formatPdfAmount(totalSettled),
+      sub: `${recordsList.length} total entries`,
+      color: PDF_THEME.charcoal,
+      accent: PDF_THEME.accentMid,
+      fontSize: 10.5,
+    },
+  ], { height: 22 })
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10.5)
+  doc.setTextColor(...PDF_THEME.charcoal)
+  doc.text('Statement Transactions', 14, y + 3)
+  y += 6.5
 
   autoTable(doc, {
-    startY: 94,
-    head: [['#', 'Date', 'Transaction Type', 'Amount', 'Remarks / Details']],
+    startY: y,
+    columns: [
+      { header: '#', dataKey: 'idx' },
+      { header: 'Date', dataKey: 'date' },
+      { header: 'Transaction Type', dataKey: 'type' },
+      { header: 'Remarks / Details', dataKey: 'details' },
+      { header: 'Amount', dataKey: 'amount' },
+    ],
     body: tableRows,
-    theme: 'grid',
-    headStyles: { fillColor: [30, 41, 59], fontSize: 9, fontStyle: 'bold' },
-    bodyStyles: { fontSize: 8.5, cellPadding: 3 },
-    columnStyles: {
-      0: { cellWidth: 12, halign: 'center' },
-      1: { cellWidth: 28 },
-      2: { cellWidth: 42, fontStyle: 'bold' },
-      3: { cellWidth: 32, fontStyle: 'bold', halign: 'right' },
-      4: { cellWidth: 'auto' },
+    theme: 'striped',
+    headStyles: {
+      fillColor: PDF_THEME.charcoal,
+      textColor: PDF_THEME.white,
+      fontSize: 8,
+      fontStyle: 'bold',
+      cellPadding: 3,
     },
-    margin: { left: 14, right: 14 },
+    bodyStyles: {
+      fontSize: 8,
+      cellPadding: 2.8,
+      textColor: PDF_THEME.ink,
+      lineColor: PDF_THEME.border,
+      lineWidth: 0.12,
+      overflow: 'linebreak',
+    },
+    alternateRowStyles: { fillColor: PDF_THEME.subtleBg },
+    columnStyles: {
+      idx: { cellWidth: 10, halign: 'center', textColor: PDF_THEME.inkMuted },
+      date: { cellWidth: 25 },
+      type: { cellWidth: 42, fontStyle: 'bold' },
+      details: { cellWidth: 'auto' },
+      amount: { cellWidth: 30, fontStyle: 'bold', halign: 'right' },
+    },
+    margin: { top: 20, left: 14, right: 14, bottom: 22 },
+    didParseCell(hookData) {
+      if (hookData.column.dataKey === 'amount' && hookData.section === 'body') {
+        const row = tableRows[hookData.row.index]
+        if (row?._color) hookData.cell.styles.textColor = row._color
+      }
+    },
   })
 
-  // Footer Note on all pages
-  const pageCount = doc.internal.getNumberOfPages()
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i)
-    doc.setDrawColor(226, 232, 240)
-    doc.setLineWidth(0.3)
-    doc.line(14, 282, 196, 282)
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
-    doc.setTextColor(100, 116, 139)
-    doc.text('WalletVibe Personal Finance — Open/Install App: https://walletvibe.netlify.app', 14, 287)
-    doc.text(`Page ${i} of ${pageCount}`, 196, 287, { align: 'right' })
-  }
+  applyWatermarkAndFooters(doc, {
+    runningTitle: 'WalletVibe Account Ledger',
+    runningRight: personName,
+    footerNote: 'Confidential',
+  })
 
-  const fileName = `WalletVibe_Statement_${person.replace(/\s+/g, '_')}_${dateStr.replace(/\s+/g, '_')}.pdf`
+  const fileName = `WalletVibe_Statement_${safeFileSegment(personName)}_${safeFileSegment(dateStr)}.pdf`
   if (returnDocObj) {
     return { doc, fileName }
   }
@@ -208,7 +322,7 @@ export function generatePersonLedgerPDF(person, data, normalizeFn, returnDocObj 
 }
 
 /**
- * Execute Share via WhatsApp with PDF or Text option
+ * Execute Share via WhatsApp with PDF or Text option.
  */
 export async function shareViaWhatsApp({ phone, item, person, personData, normalizeFn, format = 'text' }) {
   const cleanPhone = cleanPhoneNumber(phone || item?.mobileNo || item?.phone)
@@ -231,7 +345,6 @@ export async function shareViaWhatsApp({ phone, item, person, personData, normal
       const blob = doc.output('blob')
       const pdfFile = new File([blob], fileName, { type: 'application/pdf' })
 
-      // 1. Mobile / Browser Native Direct File Share Sheet (attaches file directly into WhatsApp without manual download!)
       if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
         await navigator.share({
           title: 'WalletVibe PDF Statement',
@@ -244,7 +357,6 @@ export async function shareViaWhatsApp({ phone, item, person, personData, normal
       console.warn('[shareViaWhatsApp] Web Share API notice:', err?.message)
     }
 
-    // 2. Desktop Browsers: Download PDF + Open WhatsApp Web with guidance notice
     doc.save(fileName)
     const encodedMsg = cleanPhone
       ? `Hi ${personName}, I have generated and downloaded our WalletVibe PDF Statement (${fileName}). Please check the attached file.`
@@ -258,7 +370,7 @@ export async function shareViaWhatsApp({ phone, item, person, personData, normal
 
     showAlert({
       title: 'PDF Downloaded & WhatsApp Opening',
-      message: `📄 PDF Statement "${fileName}" has been downloaded to your device!\n\nWhatsApp Web is now opening. Simply click the 📎 Attach icon in your WhatsApp chat to attach the downloaded PDF file.`,
+      message: `PDF Statement "${fileName}" has been downloaded to your device.\n\nWhatsApp Web is now opening. Click the Attach icon in your chat to attach the downloaded PDF file.`,
       icon: '📄',
       variant: 'primary',
     })
@@ -277,7 +389,7 @@ export async function shareViaWhatsApp({ phone, item, person, personData, normal
 }
 
 /**
- * Execute Share via Email with PDF or Text option
+ * Execute Share via Email with PDF or Text option.
  */
 export function shareViaEmail({ email, item, person, personData, normalizeFn, format = 'text' }) {
   const targetEmail = email || item?.email

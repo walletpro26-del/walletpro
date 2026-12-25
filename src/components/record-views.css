@@ -1,36 +1,33 @@
 /* ── Bank History View ──────────────────────────────────────── */
 .bank-controls-stack { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
-.bank-history-toolbar { display: flex; width: fit-content; border: 1px solid var(--border-color); border-radius: 8px; }
-.bank-history-toolbar button { min-height: 34px; padding: 4px 7px; border-radius: 0; border: 0; background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
-.bank-history-toolbar > :first-child { border-start-start-radius: 7px; border-end-start-radius: 7px; }
-.bank-history-toolbar > :last-child, .bank-history-toolbar > .bank-dropdown-anchor > button { border-start-end-radius: 7px; border-end-end-radius: 7px; }
+.bank-history-toolbar { display: flex; width: fit-content; align-items: stretch; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); overflow: hidden; }
+.bank-history-toolbar.is-docked { box-shadow: var(--shadow-md); max-width: calc(100vw - 68px); }
+.bank-history-toolbar button { min-height: 44px; padding: 6px 11px; border-radius: 0; border: 0; background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+.bank-history-toolbar:not(.is-docked) button { min-height: 36px; padding: 5px 9px; font-size: 11.5px; }
 .bank-history-toolbar > * + * { border-inline-start: 1px solid var(--border-color); }
 .bank-history-toolbar button svg { flex-shrink: 0; }
 .bank-history-toolbar button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-.bank-history-toolbar .bank-import-button { background: var(--accent-600); border-color: var(--accent-600); color: #fff; }
+.bank-history-toolbar .bank-import-button { background: var(--accent-600); border-color: var(--accent-600); color: #fff; font-weight: 650; }
 .bank-history-toolbar .bank-import-button:hover:not(:disabled) { background: var(--accent-700); border-color: var(--accent-700); color: #fff; }
+.bank-history-toolbar .bank-dup-button:disabled { opacity: 0.6; cursor: wait; }
 
-.bank-search-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
-.bank-search-wrap { position: relative; min-width: 0; }
-.bank-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
-.bank-search-wrap input { width: 100%; min-height: 36px; padding: 5px 26px 5px 29px; font: inherit; font-size: 12px; font-weight: 450; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-.bank-search-wrap input:focus { border-color: var(--accent-400); box-shadow: 0 0 0 3px var(--focus-ring); }
-.bank-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--bg-elevated); color: var(--text-secondary); cursor: pointer; font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
-
-.bank-dropdown-anchor { position: relative; display: flex; }
-.bank-dropdown-trigger { min-height: 36px; max-width: 136px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-secondary); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; }
+.bank-dropdown-anchor { position: relative; display: flex; min-width: 0; }
+.bank-dropdown-trigger { min-height: 44px; max-width: 138px; padding: 6px 10px; border: 0; background: var(--bg-card); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; transition: background 0.14s ease, color 0.14s ease; }
 .bank-dropdown-trigger:hover { background: var(--bg-subtle); color: var(--text-primary); }
-.bank-dropdown-trigger.is-active { background: var(--accent-50); border-color: var(--accent-300); color: var(--accent-700); }
+.bank-dropdown-trigger.is-active { background: var(--accent-50); color: var(--accent-700); }
 .bank-dropdown-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .bank-dropdown-trigger svg { flex-shrink: 0; color: currentColor; opacity: 0.75; }
-.bank-history-toolbar .bank-dropdown-trigger { max-width: 112px; }
 
-@media (max-width: 520px) {
-  .bank-history-toolbar .bank-import-button,
-  .bank-history-toolbar .bank-dup-button { width: 36px; padding: 0; }
-  .bank-history-toolbar .bank-action-label { display: none; }
-  .bank-history-toolbar .bank-dropdown-trigger { max-width: 96px; padding-inline: 6px; font-size: 11px; }
-  .bank-search-wrap input:placeholder-shown { padding-inline-end: 5px; }
+@media (max-width: 480px) {
+  .bank-history-toolbar.is-docked button { min-height: 42px; padding-inline: 9px; font-size: 11.5px; }
+  .bank-history-toolbar.is-docked .bank-dup-button,
+  .bank-history-toolbar.is-docked .bank-import-button { min-width: 42px; padding-inline: 9px; }
+  .bank-history-toolbar.is-docked .bank-dup-button .bank-action-label { display: none; }
+  .bank-history-toolbar.is-docked .bank-dropdown-trigger { max-width: 112px; padding-inline: 8px; }
+}
+@media (max-width: 360px) {
+  .bank-history-toolbar.is-docked .bank-import-button .bank-action-label { display: none; }
+  .bank-history-toolbar.is-docked .bank-dropdown-trigger { max-width: 126px; }
 }
 .bank-checkbox-option { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500; color: var(--text-primary); transition: background 0.12s ease; }
 .bank-checkbox-option:hover { background: var(--bg-subtle); }
@@ -164,6 +161,90 @@
 .reports-view .report-stat .value { display: block; font-size: clamp(11.5px, 3.2vw, 13.5px); font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; margin-top: 2px; letter-spacing: -0.01em; }
 
 .reports-view .report-breakdown-toolbar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.report-bottom-toolbar {
+  display: flex;
+  align-items: stretch;
+  width: fit-content;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.report-bottom-toolbar.is-docked {
+  margin-bottom: 0;
+  box-shadow: var(--shadow-md);
+  max-width: calc(100vw - 68px);
+}
+.report-bottom-btn {
+  min-height: 44px;
+  padding: 6px 11px;
+  border: 0;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.report-bottom-toolbar:not(.is-docked) .report-bottom-btn {
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+.report-bottom-toolbar > * + * {
+  border-inline-start: 1px solid var(--border-color);
+}
+.report-bottom-btn:hover {
+  background: var(--bg-subtle);
+}
+.report-bottom-btn svg {
+  flex-shrink: 0;
+}
+.report-bottom-btn.report-filter-trigger.is-active,
+.report-bottom-btn.report-group-toggle.is-active {
+  background: var(--accent-50);
+  color: var(--accent-700);
+}
+.report-bottom-btn.report-export-trigger {
+  background: var(--accent-600);
+  color: #fff;
+  font-weight: 650;
+}
+.report-bottom-btn.report-export-trigger:hover {
+  background: var(--accent-700);
+}
+.report-group-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent-600);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.report-group-label-short { display: none; }
+@media (max-width: 480px) {
+  .report-bottom-toolbar.is-docked .report-bottom-btn {
+    min-height: 42px;
+    padding-inline: 9px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .report-group-label-full { display: none; }
+  .report-group-label-short { display: inline; }
+}
+@media (max-width: 350px) {
+  .report-bottom-toolbar.is-docked .report-bottom-btn {
+    padding-inline: 7px;
+    font-size: 11px;
+  }
+}
 .report-breakdown-group { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; flex-shrink: 0; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
 .report-breakdown-group input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-600); }
 .reports-view .report-search-wrap { position: relative; flex: 1; min-width: 0; }
@@ -200,10 +281,16 @@
 .export-btn-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
 .export-action-btn { min-height: 33px; padding: 6px 10px; border-radius: 8px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease; }
 .export-action-btn:disabled { opacity: 0.6; cursor: wait; }
-.export-action-btn.is-csv { color: var(--accent-700); border-color: var(--accent-200); }
-.export-action-btn.is-csv:hover:not(:disabled) { background: var(--accent-50); }
-.export-action-btn.is-pdf { color: var(--fin-negative); border-color: var(--fin-negative-border); }
-.export-action-btn.is-pdf:hover:not(:disabled) { background: var(--fin-negative-bg); }
+.export-action-btn.is-csv { color: var(--accent-700); border-color: var(--accent-200); background: var(--accent-50); }
+.export-action-btn.is-csv:hover:not(:disabled) { background: var(--accent-100); border-color: var(--accent-300); }
+.export-action-btn.is-pdf { color: #fff; border-color: #202b27; background: #202b27; }
+.export-action-btn.is-pdf:hover:not(:disabled) { background: #286348; border-color: #286348; }
+[data-theme="dark"] .export-action-btn.is-pdf,
+[data-theme="midnight"] .export-action-btn.is-pdf,
+[data-theme="forest"] .export-action-btn.is-pdf { background: var(--accent-600); border-color: var(--accent-500); color: #fff; }
+[data-theme="dark"] .export-action-btn.is-pdf:hover:not(:disabled),
+[data-theme="midnight"] .export-action-btn.is-pdf:hover:not(:disabled),
+[data-theme="forest"] .export-action-btn.is-pdf:hover:not(:disabled) { background: var(--accent-500); }
 .export-action-btn.is-primary-csv { background: var(--accent-600); border-color: var(--accent-600); color: #fff; }
 .export-action-btn.is-primary-csv:hover:not(:disabled) { background: var(--accent-700); }
 .export-action-btn.is-primary-pdf { background: #252d29; border-color: #252d29; color: #fff; }

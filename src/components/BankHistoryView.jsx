@@ -12,6 +12,7 @@ import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
 import StatDetailDrawer from './StatDetailDrawer'
 import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
+import { filterRecordsByQuery } from '../utils/transactionSearch'
 import './record-views.css'
 import { showConfirm, showAlert } from './CustomDialogModal'
 
@@ -133,7 +134,7 @@ function isBankDuplicateCheck(cand, existing) {
  * BankHistoryView — Inline bank transaction list with live search,
  * bank filter chips, deletion capabilities, and instant mobile-first performance.
  */
-export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport }) {
+export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport, searchTerm = '', onClearSearch, bottomToolbarSlot = null }) {
   const currentUid = uid || auth?.currentUser?.uid || ''
 
   // Instant cache state initialization (zero loading flash on tab switch)
@@ -151,7 +152,6 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     return []
   })
   const [loading, setLoading] = useState(() => allRecords.length === 0)
-  const [searchTerm, setSearchTerm] = useState('')
   const [selectedBanks, setSelectedBanks] = useState([])
   const [bankFilterOpen, setBankFilterOpen] = useState(false)
   const bankFilterRef = useRef(null)
@@ -341,30 +341,12 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
   const [visibleCount, setVisibleCount] = useState(30)
 
-  // Filter records by search term & bank name
+  // Filter records by bank name & bottom search query
   const filtered = useMemo(() => {
-    return allRecords.filter((r) => {
-      // Bank filter (multi-select checkbox array; empty = all banks)
-      if (selectedBanks.length > 0 && !selectedBanks.includes(r.bank)) {
-        return false
-      }
-
-      // Search term
-      if (searchTerm.trim()) {
-        const terms = searchTerm.toLowerCase().split(/\s+/).filter(Boolean)
-        const str = [
-          r.bank,
-          r.description,
-          r.debit ? String(r.debit) : '',
-          r.credit ? String(r.credit) : '',
-          r.date instanceof Date ? r.date.toLocaleDateString('en-IN') : '',
-        ].join(' ').toLowerCase()
-
-        return terms.every((t) => str.includes(t))
-      }
-
-      return true
-    })
+    const bankFiltered = selectedBanks.length > 0
+      ? allRecords.filter((r) => selectedBanks.includes(r.bank))
+      : allRecords
+    return filterRecordsByQuery(bankFiltered, searchTerm)
   }, [allRecords, searchTerm, selectedBanks])
 
   // Reset pagination on filter change
@@ -664,50 +646,23 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
           onClose={() => setStatFocus(null)}
         />
 
-        {/* Search and bank statement tools */}
-        <div className="bank-search-filter-row">
-          <div className="bank-search-wrap">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="bank-search-icon">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              aria-label="Search bank transactions"
-              placeholder="Search history"
-            />
-            {searchTerm && (
-              <button type="button" className="bank-search-clear" aria-label="Clear bank search" onClick={() => setSearchTerm('')}>×</button>
-            )}
-          </div>
-
-          <div className="bank-history-toolbar" role="group" aria-label="Bank statement tools">
-            {onOpenImport && (
-              <button
-                type="button"
-                className="bank-import-button"
-                onClick={onOpenImport}
-                title="Import bank statement"
-                aria-label="Import bank statement"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
-                <span className="bank-action-label">Import</span>
+        {searchTerm.trim() && (
+          <div className="active-search-banner" role="status">
+            <span className="active-search-text">
+              Search: <strong>“{searchTerm.trim()}”</strong> ({filtered.length.toLocaleString('en-IN')})
+            </span>
+            {onClearSearch && (
+              <button type="button" className="active-search-clear" onClick={onClearSearch}>
+                Clear
               </button>
             )}
+          </div>
+        )}
+      </div>
 
-            <button
-              type="button"
-              className="bank-dup-button"
-              onClick={scanForBankDuplicates}
-              disabled={scanningDups}
-              title="Find duplicate transactions"
-              aria-label={scanningDups ? 'Scanning for duplicates' : 'Find duplicates'}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-              <span className="bank-action-label">{scanningDups ? 'Scanning…' : 'Duplicates'}</span>
-            </button>
+      {(() => {
+        const toolbar = (
+          <div className={`bank-history-toolbar${bottomToolbarSlot ? ' is-docked' : ''}`} role="group" aria-label="Bank statement tools">
             {uniqueBanks.length > 0 && (
               <div className="bank-dropdown-anchor" ref={bankFilterRef}>
                 <button
@@ -716,6 +671,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                   aria-haspopup="listbox"
                   aria-expanded={bankFilterOpen}
                   aria-label={bankFilterOpen ? 'Close bank filter' : 'Filter by bank'}
+                  title="Filter by bank"
                   onClick={() => setBankFilterOpen((prev) => !prev)}
                 >
                   <span className="bank-dropdown-label">
@@ -772,9 +728,35 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                 </FloatingPanel>
               </div>
             )}
+
+            <button
+              type="button"
+              className="bank-dup-button"
+              onClick={scanForBankDuplicates}
+              disabled={scanningDups}
+              title="Find duplicate transactions"
+              aria-label={scanningDups ? 'Scanning for duplicates' : 'Find duplicates'}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+              <span className="bank-action-label">{scanningDups ? 'Scanning…' : 'Duplicates'}</span>
+            </button>
+
+            {onOpenImport && (
+              <button
+                type="button"
+                className="bank-import-button"
+                onClick={onOpenImport}
+                title="Import bank statement"
+                aria-label="Import bank statement"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+                <span className="bank-action-label">Import</span>
+              </button>
+            )}
           </div>
-        </div>
-      </div>
+        )
+        return bottomToolbarSlot ? createPortal(toolbar, bottomToolbarSlot) : toolbar
+      })()}
 
 
 
@@ -834,7 +816,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
           No bank transactions match filter criteria.
           {searchTerm && <div>Searching for "<strong>{searchTerm}</strong>"</div>}
           <button
-            onClick={() => { setSearchTerm(''); setSelectedBanks([]) }}
+            onClick={() => { onClearSearch?.(); setSelectedBanks([]) }}
             style={{ marginTop: 8, background: 'none', border: 'none', color: 'var(--accent-600)', fontSize: 11, fontWeight: 650, cursor: 'pointer', textDecoration: 'underline' }}
           >
             Clear Filters

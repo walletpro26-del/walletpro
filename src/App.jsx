@@ -30,6 +30,7 @@ import StatDetailDrawer from './components/StatDetailDrawer'
 import { buildExpenseStatDetail, buildLendingStatDetail } from './utils/overviewStats'
 import TransactionModal from './components/TransactionModal'
 import TransactionSearch from './components/TransactionSearch'
+import { getDefaultScopesForTab } from './utils/transactionSearch'
 import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
 
@@ -66,15 +67,21 @@ export default function App() {
   // Navigation
   const savedLastTab = localStorage.getItem('wv_last_active_tab')
   const startScreen = localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense'
-  const [activeTab, setActiveTabState] = useState(savedLastTab || startScreen)
+  const initialTab = savedLastTab || startScreen
+  const [activeTab, setActiveTabState] = useState(initialTab)
   const [newEntryOpen, setNewEntryOpen] = useState(false)
   const [statDetailStack, setStatDetailStack] = useState([])
+  const [bottomToolbarSlot, setBottomToolbarSlot] = useState(null)
+  const [searchScopes, setSearchScopes] = useState(() => getDefaultScopesForTab(initialTab))
+  const [tabSearchQueries, setTabSearchQueries] = useState({ expense: '', lending: '', bank: '', reports: '' })
+  const [reportsSearchMeta, setReportsSearchMeta] = useState({ ready: false, type: 'expense', items: [] })
   const entryDefaults = useRef({})
 
   function setActiveTab(tab) {
     if (tab !== activeTab) {
       setNewEntryOpen(false)
       setStatDetailStack([])
+      setSearchScopes(getDefaultScopesForTab(tab))
     }
     setActiveTabState(tab)
     try {
@@ -139,23 +146,33 @@ export default function App() {
   // Memoized derived calculations
   const suggestions = useMemo(() => computeSuggestions(allExpenses), [allExpenses])
 
-  const searchIndex = useMemo(() => {
-    const expenseItems = allExpenses.map((e) => ({
-      ...e,
-      sheet: 'expense',
-      isLend: false,
-      dateObj: parseSafeDate(e.dateObj || e.date),
-    }))
+  const expenseSearchItems = useMemo(() => allExpenses.map((e) => ({
+    ...e,
+    sheet: 'expense',
+    isLend: false,
+    dateObj: parseSafeDate(e.dateObj || e.date),
+  })), [allExpenses])
 
-    const lendingItems = allLending.map((l) => ({
-      ...l,
-      sheet: 'lending',
-      isLend: true,
-      dateObj: parseSafeDate(l.dateObj || l.date),
-    }))
+  const lendingSearchItems = useMemo(() => allLending.map((l) => ({
+    ...l,
+    sheet: 'lending',
+    isLend: true,
+    dateObj: parseSafeDate(l.dateObj || l.date),
+  })), [allLending])
 
-    return [...expenseItems, ...lendingItems, ...bankRecords].sort((a, b) => b.dateObj - a.dateObj)
-  }, [allExpenses, allLending, bankRecords])
+  const reportsSearchItems = reportsSearchMeta.ready ? reportsSearchMeta.items : expenseSearchItems
+
+  const handleReportSearchItemsChange = useCallback((items, type) => {
+    setReportsSearchMeta({ ready: true, type, items })
+  }, [])
+
+  const activeTabKey = ['expense', 'lending', 'bank', 'reports'].includes(activeTab) ? activeTab : 'expense'
+  const activeSearchQuery = tabSearchQueries[activeTabKey] || ''
+  const setActiveSearchQuery = useCallback((val) => {
+    setTabSearchQueries((prev) => ({ ...prev, [activeTabKey]: val }))
+  }, [activeTabKey])
+  const effectiveBankSearch = searchScopes.includes('bank') ? (tabSearchQueries.bank || '') : ''
+  const effectiveReportSearch = searchScopes.includes('reports') ? (tabSearchQueries.reports || '') : ''
 
   // UI State
   const [loading, setLoading] = useState(false)
@@ -252,6 +269,8 @@ export default function App() {
       setRecentExpenses([])
       setRecentLending([])
       setBankRecords([])
+      setTabSearchQueries({ expense: '', lending: '', bank: '', reports: '' })
+      setReportsSearchMeta({ ready: false, type: 'expense', items: [] })
       setStats({ expense: computeExpenseStatsLocally([]), lending: computeLendingStatsLocally([]) })
       setAuthState(state)
       document.getElementById('startup-loader')?.remove()
@@ -933,12 +952,26 @@ export default function App() {
 
       {/* Content */}
       <main className="content-area custom-scrollbar" aria-label="WalletVibe">
-        <div className="entry-toolbar" role="group" aria-label="Transaction actions">
-          <TransactionSearch searchIndex={searchIndex} onSelect={setSelectedTxn} />
+        <div className={`entry-toolbar entry-toolbar-${activeTabKey}`} role="group" aria-label="Transaction actions">
+          <TransactionSearch
+            activeTab={activeTabKey}
+            scopes={searchScopes}
+            onScopesChange={setSearchScopes}
+            query={activeSearchQuery}
+            onQueryChange={setActiveSearchQuery}
+            expenses={expenseSearchItems}
+            lending={lendingSearchItems}
+            bank={bankRecords}
+            reportItems={reportsSearchItems}
+            onSelect={setSelectedTxn}
+          />
           {isEntryTab && (
             <button type="button" className="btn-primary" aria-haspopup="dialog" onClick={() => setNewEntryOpen(true)}>
               <span aria-hidden="true">+</span> Add {entryName}
             </button>
+          )}
+          {(activeTab === 'bank' || activeTab === 'reports') && (
+            <div className="entry-toolbar-slot" ref={setBottomToolbarSlot} />
           )}
         </div>
         {isEntryTab && (
@@ -986,6 +1019,9 @@ export default function App() {
               subscription={subscriptionState}
               appConfig={appConfig}
               onOpenImport={() => setShowBankSearch(true)}
+              searchTerm={effectiveBankSearch}
+              onClearSearch={() => setTabSearchQueries((prev) => ({ ...prev, bank: '' }))}
+              bottomToolbarSlot={bottomToolbarSlot}
             />
           </Suspense>
         )}
@@ -999,6 +1035,10 @@ export default function App() {
               uid={authState.uid}
               isAdmin={subscriptionState.isAdmin || isAdminEmail(authState?.email)}
               onSelectTxn={setSelectedTxn}
+              searchTerm={effectiveReportSearch}
+              onClearSearch={() => setTabSearchQueries((prev) => ({ ...prev, reports: '' }))}
+              bottomToolbarSlot={bottomToolbarSlot}
+              onReportSearchItemsChange={handleReportSearchItemsChange}
             />
           </Suspense>
         )}

@@ -1,84 +1,249 @@
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import EntryDrawer from './EntryDrawer'
+import FloatingPanel from './FloatingPanel'
+import DropdownToggleIcon from './DropdownToggleIcon'
+import {
+  SEARCH_TAB_SCOPES,
+  buildScopedSearchRecords,
+  formatSearchDate,
+  getScopeHeaderTitle,
+  getScopePlaceholder,
+  getScopeTriggerLabel,
+  isGlobalSearchSelected,
+  searchEntries,
+  toggleSearchScope,
+} from '../utils/transactionSearch'
 
-function formatDate(item) {
-  const date = item.dateObj || (item.date ? new Date(item.date) : null)
-  return date && !isNaN(date.getTime())
-    ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-    : ''
-}
-
-export default function TransactionSearch({ searchIndex, onSelect }) {
+export default function TransactionSearch({
+  activeTab = 'expense',
+  scopes,
+  onScopesChange,
+  query = '',
+  onQueryChange,
+  expenses = [],
+  lending = [],
+  bank = [],
+  reportItems = [],
+  onSelect,
+}) {
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
+  const scopeAnchorRef = useRef(null)
   const deferredQuery = useDeferredValue(query)
 
-  const index = useMemo(() => (searchIndex || []).map(item => {
-    const date = item.dateObj || (item.date ? new Date(item.date) : null)
-    const time = date?.getTime() || 0
-    const primary = [item.category, item.person, item.forWhom, item.bank].filter(Boolean).map(value => String(value).toLowerCase())
-    const amount = String(item.amount || '')
-    const text = [item.category, item.details, item.person, item.forWhom, item.remarks, item.description, item.bank, amount, formatDate(item)]
-      .map(value => value || '').join(' ').toLowerCase()
-    return { item, time, primary, amount, text }
-  }).sort((a, b) => b.time - a.time), [searchIndex])
+  const activeScopes = Array.isArray(scopes) && scopes.length ? scopes : [activeTab]
+  const globalSelected = isGlobalSearchSelected(activeScopes)
+  const triggerLabel = getScopeTriggerLabel(activeScopes)
+  const headerTitle = getScopeHeaderTitle(activeScopes)
+  const placeholder = getScopePlaceholder(activeScopes)
+  const isFilterTab = activeTab === 'bank' || activeTab === 'reports'
+  const hasActiveFilter = isFilterTab && activeScopes.includes(activeTab) && Boolean(query.trim())
 
-  const results = useMemo(() => {
-    const term = deferredQuery.trim().toLowerCase()
-    if (!term) return index.slice(0, 6)
-    const words = term.split(/\s+/)
-    const matches = []
-    for (const entry of index) {
-      const { text, amount, primary } = entry
-      if (!words.every(word => text.includes(word))) continue
-      const fullText = ' ' + text + ' '
-      const wordScore = words.reduce((score, word) => score + (fullText.includes(' ' + word + ' ') ? 2 : 1), 0)
-      const fieldScore = primary.reduce((score, field) => score + (field === term ? 10 : field.includes(term) ? 4 : 0), 0)
-      matches.push({ ...entry, score: wordScore + fieldScore + (text.includes(term) ? 5 : 0) + (words.includes(amount) ? 3 : 0) })
-    }
-    return matches.sort((a, b) => b.score - a.score || b.time - a.time).slice(0, 50)
-  }, [index, deferredQuery])
+  const scopedItems = useMemo(
+    () => buildScopedSearchRecords({ scopes: activeScopes, expenses, lending, bank, reportItems }),
+    [activeScopes, expenses, lending, bank, reportItems]
+  )
+
+  const globalCount = useMemo(
+    () => buildScopedSearchRecords({
+      scopes: ['expense', 'lending', 'bank', 'reports'],
+      expenses,
+      lending,
+      bank,
+      reportItems,
+    }).length,
+    [expenses, lending, bank, reportItems]
+  )
+
+  const counts = useMemo(() => ({
+    global: globalCount,
+    expense: expenses.length,
+    lending: lending.length,
+    bank: bank.length,
+    reports: reportItems.length,
+  }), [globalCount, expenses.length, lending.length, bank.length, reportItems.length])
+
+  const results = useMemo(
+    () => searchEntries(scopedItems, deferredQuery, 50),
+    [scopedItems, deferredQuery]
+  )
+
+  function handleScopeToggle(scopeId) {
+    onScopesChange?.(toggleSearchScope(activeScopes, scopeId, activeTab))
+  }
 
   function close() {
+    setScopeMenuOpen(false)
     setOpen(false)
-    setQuery('')
+    if (!isFilterTab) {
+      onQueryChange?.('')
+    }
   }
+
+  function handleKeyDown(event) {
+    if (event.key === 'Enter' && isFilterTab && !scopeMenuOpen) {
+      event.preventDefault()
+      close()
+    }
+  }
+
+  const buttonAriaLabel = hasActiveFilter
+    ? `${headerTitle} (filtered by "${query.trim()}")`
+    : headerTitle
 
   return (
     <>
-      <button type="button" className="global-search-trigger" aria-label="Search transactions"
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className={`global-search-trigger${hasActiveFilter ? ' is-filtered' : ''}`}
+        aria-label={buttonAriaLabel}
+        title={buttonAriaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
+        {hasActiveFilter && <span className="global-search-active-dot" aria-hidden="true" />}
       </button>
-      <EntryDrawer open={open} title="Search transactions" closeLabel="Close search" className="global-search-drawer" onClose={close}>
-        <div className="global-search-results custom-scrollbar" role="region" aria-label={deferredQuery.trim() ? 'Search results' : 'Recent transactions'}>
-          {results.length ? results.map(({ item }, index) => {
-            const kind = item.sheet === 'bank' ? item.bank : item.sheet === 'lending' ? (item.type || 'Lending') : 'Expense'
+
+      <EntryDrawer
+        open={open}
+        title={headerTitle}
+        closeLabel="Close search"
+        className="global-search-drawer"
+        onClose={close}
+      >
+        <div
+          className="global-search-results custom-scrollbar"
+          role="region"
+          aria-label={deferredQuery.trim() ? 'Search results' : 'Recent records'}
+        >
+          {results.length ? results.map((item, index) => {
+            const isBank = item.sheet === 'bank'
+            const isLend = item.sheet === 'lending'
+            const kind = isBank ? (item.bank || 'Bank') : isLend ? (item.type || 'Lending') : 'Expense'
             const recipient = item.forWhom?.replaceAll('|||', ', ')
-            const detail = item.details && recipient ? `${item.details} (${recipient})`
-              : item.details || item.description || item.remarks || recipient
-            const amount = Number(item.amount || item.debit || item.credit || 0)
+            const detail = isBank
+              ? (item.description || item.narration || item.details || '')
+              : (item.details && recipient ? `${item.details} (${recipient})` : item.details || item.description || item.remarks || recipient)
+            const debitVal = Number(item.debit || 0)
+            const creditVal = Number(item.credit || 0)
+            const isCredit = isBank && creditVal > 0 && !(debitVal > 0)
+            const isDebit = isBank && debitVal > 0
+            const amount = isBank ? (isCredit ? creditVal : debitVal || Number(item.amount || 0)) : Number(item.amount || 0)
+            const amountPrefix = isBank ? (isCredit ? '+' : isDebit ? '-' : '') : ''
+            const amountClass = isBank ? (isCredit ? 'is-positive' : isDebit ? 'is-negative' : '') : ''
+            const titleText = isBank
+              ? (item.bank || 'Bank transaction')
+              : (item.category || item.person || item.label || item.type || 'Transaction')
+
             return (
-              <button key={`${item.sheet}-${item.id ?? index}`} type="button" className="global-search-result"
-                onClick={() => { close(); onSelect?.(item) }}>
+              <button
+                key={`${item.sheet}-${item.id ?? index}`}
+                type="button"
+                className="global-search-result"
+                onClick={() => { close(); onSelect?.(item) }}
+              >
                 <span>
-                  <strong>{item.category || item.person || item.bank || item.label || item.type || 'Transaction'}</strong>
+                  <strong>{titleText}</strong>
                   {detail && <span className="global-search-detail">{detail}</span>}
                 </span>
                 <span>
-                  <strong>₹{amount.toLocaleString('en-IN')}</strong>
-                  <span className="global-search-meta">{[kind, formatDate(item)].filter(Boolean).join(' · ')}</span>
+                  <strong className={amountClass}>{amountPrefix}₹{amount.toLocaleString('en-IN')}</strong>
+                  <span className="global-search-meta">{[kind, formatSearchDate(item)].filter(Boolean).join(' · ')}</span>
                 </span>
               </button>
             )
-          }) : <p role="status" className="combobox-empty">{deferredQuery.trim() ? 'No matching transactions.' : 'No transactions yet.'}</p>}
+          }) : (
+            <p role="status" className="combobox-empty">
+              {deferredQuery.trim() ? 'No matching records.' : 'No records yet.'}
+            </p>
+          )}
         </div>
+
         <div className="global-search-field">
-          <input type="search" className="entry-control" aria-label="Search transactions" placeholder="Search all transactions"
-            value={query} onChange={event => setQuery(event.target.value)} data-dialog-focus />
+          <div className="search-scope-anchor" ref={scopeAnchorRef}>
+            <button
+              type="button"
+              className={`search-scope-trigger dropdown-toggle${globalSelected ? ' is-global' : ''}`}
+              aria-haspopup="listbox"
+              aria-expanded={scopeMenuOpen}
+              aria-label={`Search scope: ${triggerLabel}. Change categories`}
+              onClick={() => setScopeMenuOpen((prev) => !prev)}
+            >
+              <span className="search-scope-label">{triggerLabel}</span>
+              <DropdownToggleIcon open={scopeMenuOpen} />
+            </button>
+
+            <FloatingPanel
+              open={scopeMenuOpen}
+              anchorRef={scopeAnchorRef}
+              onDismiss={() => setScopeMenuOpen(false)}
+              align="start"
+              minWidth={210}
+              maxHeight={280}
+              className="combobox-panel search-scope-panel"
+            >
+              <div className="combobox-options custom-scrollbar" role="listbox" aria-label="Search categories" aria-multiselectable="true">
+                <label className="bank-checkbox-option search-scope-global-option">
+                  <input
+                    type="checkbox"
+                    checked={globalSelected}
+                    onChange={() => handleScopeToggle('global')}
+                  />
+                  <span className="bank-checkbox-name">Global search</span>
+                  <span className="bank-checkbox-count">{counts.global.toLocaleString('en-IN')}</span>
+                </label>
+                <div className="search-scope-divider" role="separator" aria-hidden="true" />
+                {SEARCH_TAB_SCOPES.map((scope) => {
+                  const checked = activeScopes.includes(scope.id)
+                  const isOnlySelected = checked && activeScopes.length === 1
+                  return (
+                    <label
+                      key={scope.id}
+                      className={`bank-checkbox-option${isOnlySelected ? ' is-locked' : ''}`}
+                      title={isOnlySelected ? 'At least one category stays selected' : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-disabled={isOnlySelected || undefined}
+                        onChange={() => handleScopeToggle(scope.id)}
+                      />
+                      <span className="bank-checkbox-name">{scope.label}</span>
+                      <span className="bank-checkbox-count">{(counts[scope.id] || 0).toLocaleString('en-IN')}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </FloatingPanel>
+          </div>
+
+          <div className="global-search-input-wrap">
+            <input
+              type="search"
+              className="entry-control global-search-input"
+              aria-label={headerTitle}
+              placeholder={placeholder}
+              value={query}
+              onChange={(event) => onQueryChange?.(event.target.value)}
+              onKeyDown={handleKeyDown}
+              data-dialog-focus
+            />
+            {query && (
+              <button
+                type="button"
+                className="global-search-clear"
+                aria-label="Clear search"
+                onClick={() => onQueryChange?.('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       </EntryDrawer>
     </>

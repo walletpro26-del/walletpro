@@ -1,5 +1,4 @@
 import useToolDialog from './useToolDialog'
-import React from 'react'
 import { createPortal } from 'react-dom'
 import { shareViaWhatsApp, shareViaEmail } from '../utils/pdfShareUtils'
 
@@ -45,110 +44,151 @@ export default function ShareFormatModal({
   return createPortal(
     <div className="modal-overlay drawer-overlay" style={{ zIndex: 99999 }}>
       <div className="modal-backdrop" onClick={onClose} />
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Share format" className="modal-card card-premium" style={{ maxWidth: 360, width: '90%', padding: '20px 24px', position: 'relative', zIndex: 2 }}>
-        
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{
-              width: 32, height: 32, borderRadius: '50%',
-              background: isWhatsApp ? 'rgba(37,211,102,0.15)' : 'rgba(59,130,246,0.15)',
-              color: isWhatsApp ? '#25D366' : '#3b82f6',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16
-            }}>
-              <i className={isWhatsApp ? 'fab fa-whatsapp' : 'fas fa-envelope'} />
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share format"
+        className="modal-card card-premium"
+        style={{ maxWidth: 360, width: '90%', padding: '18px 20px', position: 'relative', zIndex: 2 }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 9,
+                background: 'var(--accent-50)',
+                border: '1px solid var(--accent-200)',
+                color: isWhatsApp ? 'var(--fin-positive)' : 'var(--accent-700)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 15,
+                flexShrink: 0,
+              }}
+            >
+              <i className={isWhatsApp ? 'fab fa-whatsapp' : 'fas fa-envelope'} aria-hidden="true" />
             </div>
             <div>
-              <h3 style={{ fontSize: 14, fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+              <h3 style={{ fontSize: 14, fontWeight: 750, margin: 0, color: 'var(--text-primary)' }}>
                 Share via {isWhatsApp ? 'WhatsApp' : 'Email'}
               </h3>
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: 0 }}>
                 {titleName}
               </p>
             </div>
           </div>
           <button
+            type="button"
+            className="export-sheet-close"
+            aria-label="Close share options"
             onClick={onClose}
-            style={{ border: 'none', background: 'none', color: 'var(--text-muted)', fontSize: 16, cursor: 'pointer' }}
-          >✕</button>
+          >
+            ×
+          </button>
         </div>
 
-        <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16, fontWeight: 500 }}>
-          Select how you want to share this transaction format:
+        <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '0 0 12px', fontWeight: 500 }}>
+          Choose a format to share this statement:
         </p>
 
-        {/* Options */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {/* Text Option */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           <button
             type="button"
             onClick={() => handleSelectFormat('text')}
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 12,
-              padding: '12px 14px',
+              gap: 11,
+              padding: '11px 13px',
               borderRadius: 'var(--radius-md)',
-              border: '1.5px solid var(--border-color)',
+              border: '1px solid var(--border-color)',
               background: 'var(--bg-card)',
               cursor: 'pointer',
               textAlign: 'left',
-              transition: 'all 0.2s',
+              transition: 'background 0.14s ease, border-color 0.14s ease',
             }}
             className="pdf-dropdown-item-hover"
           >
-            <div style={{
-              width: 36, height: 36, borderRadius: 'var(--radius-sm)',
-              background: 'var(--accent-50)', color: 'var(--accent-600)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0
-            }}>
-              💬
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                background: 'var(--accent-50)',
+                border: '1px solid var(--accent-200)',
+                color: 'var(--accent-700)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
             </div>
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>Text Summary</div>
-              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Send formatted details & amounts in chat</div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Formatted details and amounts in chat</div>
             </div>
           </button>
 
-          {/* PDF Option */}
           <button
             type="button"
             onClick={() => handleSelectFormat('pdf')}
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 12,
-              padding: '12px 14px',
+              gap: 11,
+              padding: '11px 13px',
               borderRadius: 'var(--radius-md)',
-              border: '1.5px solid var(--border-color)',
-              background: 'var(--bg-card)',
+              border: '1px solid var(--accent-border)',
+              background: 'var(--bg-subtle)',
               cursor: 'pointer',
               textAlign: 'left',
-              transition: 'all 0.2s',
+              transition: 'background 0.14s ease, border-color 0.14s ease',
             }}
             className="pdf-dropdown-item-hover"
           >
-            <div style={{
-              width: 36, height: 36, borderRadius: 'var(--radius-sm)',
-              background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0
-            }}>
-              📄
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                background: '#202b27',
+                color: '#ffffff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
             </div>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>PDF Document</div>
-              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Generate & download official PDF voucher / report</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>Branded PDF Document</div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Logo-watermarked voucher or account statement</div>
             </div>
           </button>
         </div>
 
-        <div style={{ marginTop: 16, textAlign: 'right' }}>
+        <div style={{ marginTop: 14, textAlign: 'right' }}>
           <button
+            type="button"
             onClick={onClose}
             style={{
               padding: '6px 14px',
               borderRadius: 'var(--radius-sm)',
-              border: 'none',
+              border: '1px solid var(--border-color)',
               background: 'var(--bg-subtle)',
               color: 'var(--text-secondary)',
               fontSize: 12,
@@ -159,7 +199,6 @@ export default function ShareFormatModal({
             Cancel
           </button>
         </div>
-
       </div>
     </div>,
     document.body
