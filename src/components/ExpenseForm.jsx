@@ -27,7 +27,13 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   const [attachmentError, setAttachmentError] = useState('')
   const [attachmentSuccess, setAttachmentSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [openTrayField, setOpenTrayField] = useState(null)
   const rowTrayRef = useRef(null)
+  const categorySuggestions = useMemo(() => Array.from(new Set([
+    'Food & Dining', 'Health & Medical', 'Education', 'Electricity & Utilities',
+    'Groceries', 'Shopping', 'Travel & Fuel', 'Rent & Housing', 'Entertainment',
+    ...(suggestions?.categories || [])
+  ])), [suggestions?.categories])
   const detailSuggestions = useMemo(() => getDetailSuggestions(suggestions?.detailPatterns, form.category, form.forWhom), [suggestions?.detailPatterns, form.category, form.forWhom])
 
   function changeContext(key, value) {
@@ -245,6 +251,8 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
             onChange={value => changeContext('forWhom', value)}
             suggestions={suggestions?.forWhom || []}
             inlineContainer={rowTrayRef}
+            isOpen={openTrayField === 'forWhom'}
+            onOpenChange={next => setOpenTrayField(prev => (next ? 'forWhom' : prev === 'forWhom' ? null : prev))}
           />
           <MultiSelectCombobox
             label="Category"
@@ -253,11 +261,9 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
             onChange={value => changeContext('category', value)}
             allowMulti={false}
             inlineContainer={rowTrayRef}
-            suggestions={Array.from(new Set([
-              'Food & Dining', 'Health & Medical', 'Education', 'Electricity & Utilities',
-              'Groceries', 'Shopping', 'Travel & Fuel', 'Rent & Housing', 'Entertainment',
-              ...(suggestions?.categories || [])
-            ]))}
+            isOpen={openTrayField === 'category'}
+            onOpenChange={next => setOpenTrayField(prev => (next ? 'category' : prev === 'category' ? null : prev))}
+            suggestions={categorySuggestions}
           />
         </div>
         <div ref={rowTrayRef} className="entry-inline-tray" />

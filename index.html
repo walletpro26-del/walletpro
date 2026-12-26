@@ -33,7 +33,65 @@
   <body>
     <div id="root"></div>
     <div id="startup-loader" role="status" aria-label="Opening WalletVibe"
-      style="position:fixed;inset:0;background:#202b27;z-index:2147483646;"></div>
+      style="position:fixed;inset:0;background:radial-gradient(circle at 50% 18%, rgba(40,99,72,.28) 0%, rgba(32,43,39,0) 56%),#202b27;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:max(56px,calc(env(safe-area-inset-top,0px) + 9dvh)) 20px 24px;transition:opacity 180ms ease-out;">
+      <style>
+        #startup-loader.is-hiding { opacity: 0; pointer-events: none; }
+        .wv-launch-mark { display: block; width: clamp(104px, 28vw, 144px); height: clamp(104px, 28vw, 144px); flex-shrink: 0; }
+        .wv-launch-halo { transform-origin: 32px 32px; animation: wv-halo-breathe 2.4s ease-in-out infinite; }
+        .wv-launch-wordmark {
+          margin-top: 2px;
+          font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+          font-size: 22px;
+          font-weight: 800;
+          letter-spacing: -0.025em;
+          color: #f3f2ee;
+          white-space: nowrap;
+          opacity: 0.96;
+        }
+        .wv-launch-wordmark span { color: #b7d7c4; }
+        .wv-launch-sub {
+          margin-top: 4px;
+          font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+          font-size: 11px;
+          font-weight: 500;
+          letter-spacing: 0.14em;
+          text-transform: uppercase;
+          color: rgba(193, 209, 199, 0.62);
+          white-space: nowrap;
+        }
+        @media (min-width: 640px) and (min-height: 640px) {
+          #startup-loader { padding-top: max(76px, 13dvh); }
+        }
+        @media (orientation: landscape) and (max-height: 560px) {
+          #startup-loader { justify-content: center; padding-top: max(20px, env(safe-area-inset-top, 20px)); }
+          .wv-launch-mark { width: 92px; height: 92px; }
+        }
+        @keyframes wv-halo-breathe {
+          0%, 100% { opacity: 0.85; transform: scale(1); }
+          50% { opacity: 1; transform: scale(1.045); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          #startup-loader { transition: none !important; }
+          .wv-launch-halo { animation: none !important; }
+        }
+      </style>
+      <svg class="wv-launch-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <g class="wv-launch-halo">
+          <circle cx="32" cy="32" r="30" fill="#286348" fill-opacity="0.14" />
+          <circle cx="32" cy="32" r="24.5" fill="#286348" fill-opacity="0.22" />
+          <circle cx="32" cy="32" r="22.5" stroke="#b7d7c4" stroke-opacity="0.28" stroke-width="0.45" />
+        </g>
+        <rect x="14" y="15" width="36" height="36" rx="8" fill="#0c120f" fill-opacity="0.34" />
+        <g transform="translate(12 12)">
+          <rect x="2" y="2" width="36" height="36" rx="8" fill="#286348" />
+          <rect x="2.35" y="2.35" width="35.3" height="35.3" rx="7.65" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.55" />
+          <path d="M14 11H26M14 15.5H26M17.5 11L20.5 12.5L21.5 15L20.5 18L18 19.5H14.5L24 27" stroke="#ffffff" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M9 30Q14.5 32.4 20 30T31 30" stroke="#bdd9c9" stroke-width="1.15" stroke-linecap="round" />
+        </g>
+      </svg>
+      <div class="wv-launch-wordmark" aria-hidden="true">Wallet<span>Vibe</span></div>
+      <div class="wv-launch-sub" aria-hidden="true">Personal Finance</div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

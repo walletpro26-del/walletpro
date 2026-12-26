@@ -1,3 +1,5 @@
+import { formatINR, normalizeLendingKind, safeAmount } from './overviewStats.js'
+
 export const SEARCH_TAB_SCOPES = [
   { id: 'expense', label: 'Expenses', shortLabel: 'Expenses', placeholder: 'Search expenses…' },
   { id: 'lending', label: 'Lend/Borrow', shortLabel: 'Lend/Borrow', placeholder: 'Search lend/borrow…' },
@@ -200,4 +202,275 @@ export function filterRecordsByQuery(items = [], query = '') {
     const { text } = buildSearchEntry(item)
     return words.every((word) => text.includes(word))
   })
+}
+
+function resolveItemSheet(item) {
+  if (item?.sheet === 'bank' || item?.sheet === 'lending' || item?.sheet === 'expense') return item.sheet
+  if (item?.bank !== undefined) return 'bank'
+  if (item?.isLend || item?.person !== undefined) return 'lending'
+  return 'expense'
+}
+
+function entryCountText(count) {
+  return `${count.toLocaleString('en-IN')} ${count === 1 ? 'entry' : 'entries'}`
+}
+
+export function summarizeSearchResults(matches = []) {
+  const lendingRows = []
+  const expenseRows = []
+  const bankRows = []
+
+  for (const item of matches || []) {
+    const sheet = resolveItemSheet(item)
+    if (sheet === 'lending') lendingRows.push(item)
+    else if (sheet === 'bank') bankRows.push(item)
+    else expenseRows.push(item)
+  }
+
+  const sections = []
+
+  if (lendingRows.length) {
+    let lent = 0
+    let theyReturned = 0
+    let borrowed = 0
+    let iReturned = 0
+    let forgiven = 0
+    let receivable = 0
+    let payable = 0
+    const people = new Map()
+
+    const formatLendingStatus = (netValue) => {
+      const settled = Math.abs(netValue) < 0.5
+      return {
+        settled,
+        statusText: settled
+          ? 'Settled'
+          : netValue > 0
+          ? `To receive ${formatINR(netValue)}`
+          : `To repay ${formatINR(Math.abs(netValue))}`,
+        tone: settled ? 'settled' : netValue > 0 ? 'positive' : 'negative',
+      }
+    }
+
+    for (const item of lendingRows) {
+      const amount = Math.max(0, safeAmount(item?.amount))
+      const kind = normalizeLendingKind(item?.type || item?.label)
+      const rawName = String(item?.person || '').trim() || 'Unknown'
+      const key = rawName.toLowerCase()
+      const bucket = people.get(key) || {
+        name: rawName,
+        count: 0,
+        lent: 0,
+        theyReturned: 0,
+        borrowed: 0,
+        iReturned: 0,
+        forgiven: 0,
+        receivable: 0,
+        payable: 0,
+      }
+      bucket.count += 1
+      if (kind === 'LEND') { lent += amount; receivable += amount; bucket.lent += amount; bucket.receivable += amount }
+      else if (kind === 'THEY_RETURN') { theyReturned += amount; receivable -= amount; bucket.theyReturned += amount; bucket.receivable -= amount }
+      else if (kind === 'FORGIVE') { forgiven += amount; receivable -= amount; bucket.forgiven += amount; bucket.receivable -= amount }
+      else if (kind === 'BORROW') { borrowed += amount; payable += amount; bucket.borrowed += amount; bucket.payable += amount }
+      else if (kind === 'I_RETURN') { iReturned += amount; payable -= amount; bucket.iReturned += amount; bucket.payable -= amount }
+      people.set(key, bucket)
+    }
+
+    const net = receivable - payable
+    const { settled: isSettled, statusText, tone } = formatLendingStatus(net)
+
+    const details = []
+    if (lent > 0) details.push(`Lent ${formatINR(lent)}`)
+    if (theyReturned > 0) details.push(`Repaid ${formatINR(theyReturned)}`)
+    if (borrowed > 0) details.push(`Borrowed ${formatINR(borrowed)}`)
+    if (iReturned > 0) details.push(`I repaid ${formatINR(iReturned)}`)
+    if (forgiven > 0) details.push(`Forgiven ${formatINR(forgiven)}`)
+    if (isSettled && (lent > 0 || borrowed > 0)) details.push('Net ₹0')
+
+    const personList = [...people.values()].map((p) => {
+      const pNet = p.receivable - p.payable
+      const pStatus = formatLendingStatus(pNet)
+      const pDetails = []
+      if (p.lent > 0) pDetails.push(`Lent ${formatINR(p.lent)}`)
+      if (p.theyReturned > 0) pDetails.push(`Repaid ${formatINR(p.theyReturned)}`)
+      if (p.borrowed > 0) pDetails.push(`Borrowed ${formatINR(p.borrowed)}`)
+      if (p.iReturned > 0) pDetails.push(`I repaid ${formatINR(p.iReturned)}`)
+      if (p.forgiven > 0) pDetails.push(`Forgiven ${formatINR(p.forgiven)}`)
+      return {
+        label: p.name,
+        query: p.name,
+        meta: entryCountText(p.count),
+        details: pDetails,
+        statusText: pStatus.statusText,
+        tone: pStatus.tone,
+        net: pNet,
+        count: p.count,
+      }
+    }).sort((a, b) => {
+      const diff = Math.abs(b.net) - Math.abs(a.net)
+      if (Math.abs(diff) > 0.5) return diff
+      return b.count - a.count
+    })
+
+    const title = people.size === 1 ? personList[0].label : 'Lend/Borrow'
+    const meta = people.size > 1
+      ? `${people.size} people · ${entryCountText(lendingRows.length)}`
+      : entryCountText(lendingRows.length)
+
+    sections.push({
+      id: 'lending',
+      title,
+      meta,
+      statusText,
+      tone,
+      details,
+      breakdown: people.size > 1 ? personList : [],
+      count: lendingRows.length,
+      lent,
+      theyReturned,
+      borrowed,
+      iReturned,
+      forgiven,
+      net,
+      settled: isSettled,
+      peopleCount: people.size,
+    })
+  }
+
+  if (expenseRows.length) {
+    let spent = 0
+    const categories = new Map()
+    const recipients = new Map()
+
+    for (const item of expenseRows) {
+      const amount = Math.max(0, safeAmount(item?.amount))
+      spent += amount
+      const category = String(item?.category || '').trim()
+      if (category) {
+        const prev = categories.get(category) || 0
+        categories.set(category, prev + amount)
+      }
+      const rawWhom = String(item?.forWhom || '').trim()
+      if (rawWhom) {
+        const parts = rawWhom.includes('|||') ? rawWhom.split('|||') : [rawWhom]
+        for (const p of parts) {
+          const clean = p.trim()
+          if (clean) {
+            const key = clean.toLowerCase()
+            if (!recipients.has(key)) recipients.set(key, clean)
+          }
+        }
+      }
+    }
+
+    const avg = expenseRows.length > 1 ? spent / expenseRows.length : 0
+    const topCategory = [...categories.entries()].sort((a, b) => b[1] - a[1])[0]
+    const title = categories.size === 1
+      ? [...categories.keys()][0]
+      : recipients.size === 1
+      ? [...recipients.values()][0]
+      : 'Expenses'
+
+    const details = []
+    if (avg > 0) details.push(`Avg ${formatINR(avg)}`)
+    if (categories.size > 1 && topCategory) details.push(`Top: ${topCategory[0]}`)
+    else if (recipients.size === 1 && categories.size === 1) details.push(`For ${[...recipients.values()][0]}`)
+
+    sections.push({
+      id: 'expense',
+      title,
+      meta: entryCountText(expenseRows.length),
+      statusText: `Spent ${formatINR(spent)}`,
+      tone: 'neutral',
+      details,
+      count: expenseRows.length,
+      spent,
+      avg,
+    })
+  }
+
+  if (bankRows.length) {
+    let credit = 0
+    let debit = 0
+    const banks = new Map()
+
+    for (const item of bankRows) {
+      const c = Math.max(0, safeAmount(item?.credit))
+      const d = Math.max(0, safeAmount(item?.debit))
+      credit += c
+      debit += d
+      const bankName = String(item?.bank || '').trim() || 'Bank'
+      const key = bankName.toLowerCase()
+      const bucket = banks.get(key) || { name: bankName, count: 0, credit: 0, debit: 0 }
+      bucket.count += 1
+      bucket.credit += c
+      bucket.debit += d
+      banks.set(key, bucket)
+    }
+
+    const formatBankStatus = (c, d) => {
+      const n = c - d
+      const balanced = Math.abs(n) < 0.5
+      return {
+        statusText: c > 0 && d === 0
+          ? `In +${formatINR(c)}`
+          : d > 0 && c === 0
+          ? `Out −${formatINR(d)}`
+          : balanced
+          ? 'Balanced ₹0'
+          : `Net ${formatINR(n, { signed: true })}`,
+        tone: d > 0 && c === 0 ? 'negative' : c > 0 && d === 0 ? 'positive' : balanced ? 'settled' : n > 0 ? 'positive' : 'negative',
+      }
+    }
+
+    const net = credit - debit
+    const { statusText, tone } = formatBankStatus(credit, debit)
+
+    const details = []
+    if (credit > 0 && debit > 0) {
+      details.push(`In ${formatINR(credit)}`)
+      details.push(`Out ${formatINR(debit)}`)
+    } else if (banks.size > 1) {
+      details.push(`${banks.size} banks`)
+    }
+
+    const bankList = [...banks.values()].map((b) => {
+      const bStatus = formatBankStatus(b.credit, b.debit)
+      const bDetails = []
+      if (b.credit > 0 && b.debit > 0) {
+        bDetails.push(`In ${formatINR(b.credit)}`)
+        bDetails.push(`Out ${formatINR(b.debit)}`)
+      }
+      return {
+        label: b.name,
+        query: b.name,
+        meta: entryCountText(b.count),
+        details: bDetails,
+        statusText: bStatus.statusText,
+        tone: bStatus.tone,
+        volume: b.credit + b.debit,
+        count: b.count,
+      }
+    }).sort((a, b) => b.volume - a.volume || b.count - a.count)
+
+    sections.push({
+      id: 'bank',
+      title: banks.size === 1 ? bankList[0].label : 'Bank',
+      meta: entryCountText(bankRows.length),
+      statusText,
+      tone,
+      details,
+      breakdown: banks.size > 1 ? bankList : [],
+      count: bankRows.length,
+      credit,
+      debit,
+      net,
+    })
+  }
+
+  return {
+    totalMatches: matches?.length || 0,
+    sections,
+  }
 }

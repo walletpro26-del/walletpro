@@ -1,6 +1,6 @@
 import useToolDialog from './useToolDialog'
 import { loadSnapshot, clearUserCache } from '../api/localCache'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { isAdminEmail } from '../api/subscription'
 import { extractValidGeminiKeys } from '../api/pdfExtractor'
@@ -9,8 +9,21 @@ import { findAndroidUpdate, installedAndroidVersionCode, rememberAndroidDownload
 import { requestNotificationPermission } from '../utils/notification'
 import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { showConfirm, showAlert } from './CustomDialogModal'
+import {
+  AUTO_LOCK_OPTIONS,
+  clearAppLock,
+  isPlatformBiometricAvailable,
+  isValidPinFormat,
+  readAppLockConfig,
+  registerBiometricUnlock,
+  setAppLockEnabled,
+  setupAppLockPin,
+  updateAppLockPreferences,
+  verifyAppLockPin,
+  verifyBiometricUnlock,
+} from '../utils/appLock'
 
-export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate }) {
+export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate, onLockNow }) {
   const dialogRef = useToolDialog(onClose)
   const [theme, setTheme] = useState(localStorage.getItem('wv_theme') || localStorage.getItem('wp_theme') || 'light')
   const [currency, setCurrency] = useState(localStorage.getItem('wv_currency') || localStorage.getItem('wp_currency') || '₹')
@@ -28,6 +41,181 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   const [confirmInput, setConfirmInput] = useState('')
   const [androidCheckState, setAndroidCheckState] = useState({ status: 'idle', release: null })
   const [notifPermission, setNotifPermission] = useState(() => (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'unsupported')
+  const [lockConfig, setLockConfig] = useState(() => readAppLockConfig(auth?.uid))
+  const [biometricAvailable, setBiometricAvailable] = useState(false)
+  const [lockMode, setLockMode] = useState('') // '' | 'setup' | 'change' | 'disable' | 'remove'
+  const [lockPinLength, setLockPinLength] = useState(4)
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
+  const [enableBiometricOnSetup, setEnableBiometricOnSetup] = useState(false)
+  const [lockError, setLockError] = useState('')
+  const [lockSuccess, setLockSuccess] = useState('')
+  const [lockBusy, setLockBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    isPlatformBiometricAvailable().then((ok) => {
+      if (active) setBiometricAvailable(ok)
+    })
+    return () => { active = false }
+  }, [])
+
+  function resetLockFlow() {
+    setLockMode('')
+    setCurrentPin('')
+    setNewPin('')
+    setConfirmPin('')
+    setLockError('')
+    setEnableBiometricOnSetup(false)
+  }
+
+  function handleToggleLockScreen() {
+    if (!auth?.uid || lockBusy) return
+    setLockError('')
+    setLockSuccess('')
+    if (lockConfig?.enabled) {
+      resetLockFlow()
+      setLockMode('disable')
+      return
+    }
+    if (lockConfig?.hashB64) {
+      const next = setAppLockEnabled(auth.uid, true)
+      setLockConfig(next)
+      resetLockFlow()
+      setLockSuccess('Lock screen enabled.')
+      return
+    }
+    resetLockFlow()
+    setLockPinLength(4)
+    setLockMode('setup')
+  }
+
+  async function applyVerifiedDisable(removePin = false) {
+    if (!auth?.uid) return
+    if (removePin) {
+      clearAppLock(auth.uid)
+      setLockConfig(null)
+      resetLockFlow()
+      setLockSuccess('Lock screen disabled and PIN removed.')
+    } else {
+      const next = setAppLockEnabled(auth.uid, false)
+      setLockConfig(next)
+      resetLockFlow()
+      setLockSuccess('Lock screen disabled. Toggle it back on anytime.')
+    }
+  }
+
+  async function handleBiometricDisable(removePin = false) {
+    if (!auth?.uid || !lockConfig?.biometricEnabled || lockBusy) return
+    setLockError('')
+    setLockSuccess('')
+    setLockBusy(true)
+    try {
+      const result = await verifyBiometricUnlock(auth.uid)
+      if (result.ok) {
+        await applyVerifiedDisable(removePin)
+      } else if (!result.cancelled) {
+        setLockError('Fingerprint verification unavailable. Enter your PIN instead.')
+      }
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function handleConfirmLockFlow(removePinOverride) {
+    if (!auth?.uid || lockBusy) return
+    setLockError('')
+    setLockSuccess('')
+    setLockBusy(true)
+    try {
+      if (lockMode === 'disable' || lockMode === 'remove') {
+        const res = await verifyAppLockPin(auth.uid, currentPin)
+        if (!res.ok) {
+          setLockError(res.lockedOut ? 'Too many wrong attempts. Please wait and try again.' : 'Incorrect current PIN.')
+          return
+        }
+        await applyVerifiedDisable(Boolean(removePinOverride || lockMode === 'remove'))
+        return
+      }
+
+      if (lockMode === 'change') {
+        const res = await verifyAppLockPin(auth.uid, currentPin)
+        if (!res.ok) {
+          setLockError(res.lockedOut ? 'Too many wrong attempts. Please wait and try again.' : 'Incorrect current PIN.')
+          return
+        }
+      }
+
+      if (!isValidPinFormat(newPin, lockPinLength)) {
+        setLockError(`Enter a ${lockPinLength}-digit numeric PIN.`)
+        return
+      }
+      if (newPin !== confirmPin) {
+        setLockError('PINs do not match.')
+        return
+      }
+
+      let credentialIdB64 = lockConfig?.credentialIdB64 || ''
+      let rpId = lockConfig?.rpId || ''
+      let biometricEnabled = Boolean(lockMode === 'change' ? lockConfig?.biometricEnabled : false)
+      if (lockMode === 'setup' && enableBiometricOnSetup && biometricAvailable) {
+        const bio = await registerBiometricUnlock(auth)
+        credentialIdB64 = bio.credentialIdB64
+        rpId = bio.rpId
+        biometricEnabled = true
+      }
+
+      const saved = await setupAppLockPin({
+        uid: auth.uid,
+        pin: newPin,
+        autoLockMs: lockConfig?.autoLockMs,
+        biometricEnabled,
+        credentialIdB64,
+        rpId,
+      })
+      setLockConfig(saved)
+      resetLockFlow()
+      setLockSuccess(lockMode === 'change' ? 'PIN updated.' : 'App Lock enabled on this device.')
+    } catch (err) {
+      setLockError(formatUserFriendlyError(err, 'Could not update App Lock settings.'))
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function handleToggleBiometric() {
+    if (!auth?.uid || !lockConfig?.enabled || lockBusy) return
+    setLockError('')
+    setLockSuccess('')
+    setLockBusy(true)
+    try {
+      if (lockConfig.biometricEnabled) {
+        const next = updateAppLockPreferences(auth.uid, { biometricEnabled: false, credentialIdB64: '' })
+        setLockConfig(next)
+        setLockSuccess('Fingerprint / device lock disabled.')
+      } else {
+        const bio = await registerBiometricUnlock(auth)
+        const next = updateAppLockPreferences(auth.uid, {
+          biometricEnabled: true,
+          credentialIdB64: bio.credentialIdB64,
+          rpId: bio.rpId,
+        })
+        setLockConfig(next)
+        setLockSuccess('Fingerprint / device lock enabled.')
+      }
+    } catch (err) {
+      setLockError(formatUserFriendlyError(err, 'Could not update fingerprint unlock.'))
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  function handleAutoLockChange(value) {
+    if (!auth?.uid || !lockConfig?.enabled) return
+    const next = updateAppLockPreferences(auth.uid, { autoLockMs: Number(value) })
+    setLockConfig(next)
+  }
 
   function handleSave() {
     localStorage.setItem('wv_theme', theme)
@@ -188,6 +376,222 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
                   <option value="reports">Reports</option>
                 </select>
               </label>
+            </section>
+
+            <section className="settings-group" aria-labelledby="settings-security">
+              <h4 id="settings-security">App lock &amp; security</h4>
+              <div className="settings-row">
+                <div className="settings-row-copy">
+                  <span>Lock screen</span>
+                  <small className="settings-row-hint">
+                    {lockConfig?.enabled
+                      ? `Enabled (${lockConfig.pinLength}-digit PIN${lockConfig.biometricEnabled ? ' + fingerprint' : ''})`
+                      : lockConfig?.hashB64
+                      ? 'Disabled · saved PIN ready to re-enable'
+                      : 'Protect WalletVibe with a PIN or fingerprint'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(lockConfig?.enabled)}
+                  aria-label={lockConfig?.enabled ? 'Disable lock screen' : 'Enable lock screen'}
+                  className={`settings-switch${lockConfig?.enabled ? ' is-on' : ''}`}
+                  disabled={lockBusy}
+                  onClick={handleToggleLockScreen}
+                >
+                  <span className="settings-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+
+              {lockConfig?.enabled && !lockMode && (
+                <>
+                  <div className="settings-row">
+                    <span>Quick action</span>
+                    <button type="button" onClick={() => { onClose(); onLockNow?.() }}>Lock now</button>
+                  </div>
+                  <label className="settings-row">
+                    <span>Auto-lock</span>
+                    <select value={lockConfig.autoLockMs} onChange={event => handleAutoLockChange(event.target.value)}>
+                      {AUTO_LOCK_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {biometricAvailable && (
+                    <div className="settings-row">
+                      <span>Fingerprint / device lock</span>
+                      <button type="button" onClick={handleToggleBiometric} disabled={lockBusy}>
+                        {lockBusy ? 'Working…' : lockConfig.biometricEnabled ? 'Turn off' : 'Enable'}
+                      </button>
+                    </div>
+                  )}
+                  <div className="settings-row">
+                    <span>Manage PIN</span>
+                    <div className="settings-action-group" role="group" aria-label="Manage PIN">
+                      <button type="button" onClick={() => { resetLockFlow(); setLockSuccess(''); setLockPinLength(lockConfig.pinLength || 4); setLockMode('change') }}>Change PIN</button>
+                      <button type="button" className="settings-danger" onClick={() => { resetLockFlow(); setLockSuccess(''); setLockMode('remove') }}>Remove PIN</button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {!lockConfig?.enabled && lockConfig?.hashB64 && !lockMode && (
+                <div className="settings-row">
+                  <span>Saved PIN</span>
+                  <div className="settings-action-group" role="group" aria-label="Saved PIN actions">
+                    <button type="button" onClick={() => { resetLockFlow(); setLockSuccess(''); setLockPinLength(lockConfig.pinLength || 4); setLockMode('change') }}>Change PIN</button>
+                    <button type="button" className="settings-danger" onClick={() => { resetLockFlow(); setLockSuccess(''); setLockMode('remove') }}>Remove PIN</button>
+                  </div>
+                </div>
+              )}
+
+              {lockMode && (
+                <div className="settings-lock-panel">
+                  <div className="settings-lock-panel-head">
+                    <strong>
+                      {lockMode === 'setup'
+                        ? 'Create App Lock PIN'
+                        : lockMode === 'change'
+                        ? 'Change App Lock PIN'
+                        : lockMode === 'remove'
+                        ? 'Remove App Lock PIN'
+                        : 'Disable lock screen'}
+                    </strong>
+                    <button type="button" className="settings-lock-cancel" onClick={resetLockFlow}>Cancel</button>
+                  </div>
+
+                  {(lockMode === 'setup' || lockMode === 'change') && (
+                    <div className="settings-lock-length" role="group" aria-label="PIN length">
+                      {[4, 6].map((len) => (
+                        <button
+                          key={len}
+                          type="button"
+                          className={lockPinLength === len ? 'is-active' : ''}
+                          onClick={() => { setLockPinLength(len); setNewPin(''); setConfirmPin(''); setLockError('') }}
+                        >
+                          {len} digits
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(lockMode === 'disable' || lockMode === 'remove') && (
+                    <div className="settings-lock-inline-row">
+                      <label className="settings-lock-field">
+                        <span>Current PIN</span>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="current-password"
+                          maxLength={lockConfig?.pinLength || 6}
+                          placeholder="Enter PIN"
+                          value={currentPin}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(lockMode === 'remove') } }}
+                          onChange={event => setCurrentPin(event.target.value.replace(/\D/g, ''))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className={`settings-lock-submit${lockMode === 'remove' ? ' is-danger' : ''}`}
+                        disabled={lockBusy}
+                        onClick={() => handleConfirmLockFlow(lockMode === 'remove')}
+                      >
+                        {lockBusy ? 'Checking…' : lockMode === 'remove' ? 'Remove PIN' : 'Disable'}
+                      </button>
+                    </div>
+                  )}
+
+                  {lockMode === 'change' && (
+                    <label className="settings-lock-field">
+                      <span>Current PIN</span>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="current-password"
+                        maxLength={lockConfig?.pinLength || 6}
+                        placeholder="Enter current PIN"
+                        value={currentPin}
+                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                        onChange={event => setCurrentPin(event.target.value.replace(/\D/g, ''))}
+                      />
+                    </label>
+                  )}
+
+                  {(lockMode === 'setup' || lockMode === 'change') && (
+                    <>
+                      <label className="settings-lock-field">
+                        <span>New {lockPinLength}-digit PIN</span>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="new-password"
+                          maxLength={lockPinLength}
+                          placeholder={`${lockPinLength} digits`}
+                          value={newPin}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                          onChange={event => setNewPin(event.target.value.replace(/\D/g, ''))}
+                        />
+                      </label>
+                      <label className="settings-lock-field">
+                        <span>Confirm PIN</span>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="new-password"
+                          maxLength={lockPinLength}
+                          placeholder="Re-enter PIN"
+                          value={confirmPin}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                          onChange={event => setConfirmPin(event.target.value.replace(/\D/g, ''))}
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {lockMode === 'setup' && biometricAvailable && (
+                    <label className="settings-lock-check">
+                      <input
+                        type="checkbox"
+                        checked={enableBiometricOnSetup}
+                        onChange={event => setEnableBiometricOnSetup(event.target.checked)}
+                      />
+                      <span>Also enable fingerprint / device lock</span>
+                    </label>
+                  )}
+
+                  {lockError && <p className="settings-lock-msg is-error" role="alert">{lockError}</p>}
+
+                  {(lockMode === 'setup' || lockMode === 'change') && (
+                    <button
+                      type="button"
+                      className="settings-lock-submit"
+                      disabled={lockBusy}
+                      onClick={() => handleConfirmLockFlow(false)}
+                    >
+                      {lockBusy ? 'Securing…' : lockMode === 'setup' ? 'Enable App Lock' : 'Update PIN'}
+                    </button>
+                  )}
+
+                  {(lockMode === 'disable' || lockMode === 'remove') && lockConfig?.biometricEnabled && (
+                    <button
+                      type="button"
+                      className="settings-lock-bio-btn"
+                      disabled={lockBusy}
+                      onClick={() => handleBiometricDisable(lockMode === 'remove')}
+                    >
+                      Use fingerprint / device lock instead
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {lockSuccess && !lockMode && (
+                <p className="settings-lock-msg is-success" role="status">{lockSuccess}</p>
+              )}
+              {lockError && !lockMode && (
+                <p className="settings-lock-msg is-error" role="alert">{lockError}</p>
+              )}
             </section>
 
             <section className="settings-group" aria-labelledby="settings-storage">

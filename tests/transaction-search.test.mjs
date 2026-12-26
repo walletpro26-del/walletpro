@@ -11,6 +11,7 @@ import {
   getScopeTriggerLabel,
   isGlobalSearchSelected,
   searchEntries,
+  summarizeSearchResults,
   toggleSearchScope,
 } from '../src/utils/transactionSearch.js'
 
@@ -120,4 +121,75 @@ test('Bank History and Reports views remove duplicate search boxes and dock cont
   assert.match(searchComponent, /Global search/)
   assert.match(searchComponent, /aria-multiselectable="true"/)
   assert.match(searchComponent, /toggleSearchScope/)
+  assert.match(searchComponent, /summarizeSearchResults/)
+})
+
+test('summarizeSearchResults computes settled, receivable, payable, expense, bank, and global totals', () => {
+  // Settled lending example matching real user scenario
+  const tariq = summarizeSearchResults([
+    { id: '1', sheet: 'lending', person: 'Tariq Ahmad (Teacher, Relative)', type: 'They Return', amount: 10000 },
+    { id: '2', sheet: 'lending', person: 'Tariq Ahmad (Teacher, Relative)', type: 'Lend', amount: 1000 },
+    { id: '3', sheet: 'lending', person: 'Tariq Ahmad (Teacher, Relative)', type: 'Lend', amount: 99000 },
+    { id: '4', sheet: 'lending', person: 'Tariq Ahmad (Teacher, Relative)', type: 'They Return', amount: 90000 },
+  ])
+  assert.equal(tariq.sections.length, 1)
+  assert.equal(tariq.sections[0].title, 'Tariq Ahmad (Teacher, Relative)')
+  assert.equal(tariq.sections[0].statusText, 'Settled')
+  assert.equal(tariq.sections[0].tone, 'settled')
+  assert.deepEqual(tariq.sections[0].details, ['Lent ₹1,00,000', 'Repaid ₹1,00,000', 'Net ₹0'])
+
+  // Partial repayment -> To receive
+  const partial = summarizeSearchResults([
+    { id: '1', sheet: 'lending', person: 'Asha', type: 'Lend', amount: 10000 },
+    { id: '2', sheet: 'lending', person: 'Asha', type: 'They Return', amount: 4000 },
+    { id: '3', sheet: 'lending', person: 'Asha', type: 'Forgive', amount: 1000 },
+  ])
+  assert.equal(partial.sections[0].statusText, 'To receive ₹5,000')
+  assert.equal(partial.sections[0].tone, 'positive')
+  assert.ok(partial.sections[0].details.includes('Forgiven ₹1,000'))
+
+  // Borrowed minus I Return -> To repay
+  const payable = summarizeSearchResults([
+    { id: '1', sheet: 'lending', person: 'Rohan', type: 'Borrow', amount: 15000 },
+    { id: '2', sheet: 'lending', person: 'Rohan', type: 'I Return', amount: 5000 },
+  ])
+  assert.equal(payable.sections[0].statusText, 'To repay ₹10,000')
+  assert.equal(payable.sections[0].tone, 'negative')
+
+  // Multiple people combined (e.g. searching "zahoor") show per-person breakdown sorted by open balance
+  const multiPeople = summarizeSearchResults([
+    { id: '1', sheet: 'lending', person: 'Zahoor Ahmad Kumar', type: 'Lend', amount: 30000 },
+    { id: '2', sheet: 'lending', person: 'Zahoor Ahmad Kumar', type: 'Lend', amount: 15000 },
+    { id: '3', sheet: 'lending', person: 'Zahoor Ahmad Kumar', type: 'They Return', amount: 15000 },
+    { id: '4', sheet: 'lending', person: 'Zahoor Ahmad Bhat (AP Botany, Izmarg)', type: 'Borrow', amount: 20000 },
+    { id: '5', sheet: 'lending', person: 'Zahoor Ahmad Bhat (AP Botany, Izmarg)', type: 'I Return', amount: 20000 },
+  ])
+  assert.equal(multiPeople.sections[0].title, 'Lend/Borrow')
+  assert.match(multiPeople.sections[0].meta, /2 people · 5 entries/)
+  assert.equal(multiPeople.sections[0].statusText, 'To receive ₹30,000')
+  assert.equal(multiPeople.sections[0].breakdown.length, 2)
+  assert.equal(multiPeople.sections[0].breakdown[0].label, 'Zahoor Ahmad Kumar')
+  assert.equal(multiPeople.sections[0].breakdown[0].statusText, 'To receive ₹30,000')
+  assert.equal(multiPeople.sections[0].breakdown[1].label, 'Zahoor Ahmad Bhat (AP Botany, Izmarg)')
+  assert.equal(multiPeople.sections[0].breakdown[1].statusText, 'Settled')
+
+  // Lending edit keeps label synchronized with updated type
+  assert.match(read('src/App.jsx'), /label:\s*nextLabel/)
+  assert.match(read('src/api/lending.js'), /label:\s*getLendingLabel\(nextType\)/)
+  assert.match(read('src/components/LendingForm.jsx'), /NORM_TO_FORM_TYPE\[normalizeLendingType/)
+
+  // Global cross-tab matches stay cleanly separated per module
+  const mixed = summarizeSearchResults([
+    { id: 'l1', sheet: 'lending', person: 'Tariq', type: 'Lend', amount: 1000 },
+    { id: 'e1', sheet: 'expense', category: 'Food', forWhom: 'Home', amount: 300 },
+    { id: 'e2', sheet: 'expense', category: 'Fuel', forWhom: 'Home', amount: 700 },
+    { id: 'b1', sheet: 'bank', bank: 'HDFC', credit: 5000, debit: 0 },
+    { id: 'b2', sheet: 'bank', bank: 'HDFC', credit: 0, debit: 2000 },
+  ])
+  assert.equal(mixed.sections.length, 3)
+  assert.equal(mixed.sections.find((s) => s.id === 'expense').title, 'Home')
+  assert.equal(mixed.sections.find((s) => s.id === 'expense').statusText, 'Spent ₹1,000')
+  assert.deepEqual(mixed.sections.find((s) => s.id === 'expense').details, ['Avg ₹500', 'Top: Fuel'])
+  assert.equal(mixed.sections.find((s) => s.id === 'bank').statusText, 'Net +₹3,000')
+  assert.deepEqual(mixed.sections.find((s) => s.id === 'bank').details, ['In ₹5,000', 'Out ₹2,000'])
 })

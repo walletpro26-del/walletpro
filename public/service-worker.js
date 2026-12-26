@@ -4,7 +4,7 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v31'
+const CACHE_NAME = 'walletvibe-cache-v33'
 const VERSION_KEY = 'wv-deployed-version'
 
 // On install — cache fresh shell assets (bypassing HTTP disk cache)
@@ -87,21 +87,45 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode !== 'navigate' && !/\.(png|ico|svg|webmanifest)$/.test(url.pathname)) return
 
-  event.respondWith(
-    (req.mode === 'navigate'
-      ? fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
-      : fetch(req))
-      .then((res) => {
-        if (res && res.ok) {
-          const isSameOrigin = url.origin === self.location.origin
-          if (isSameOrigin) {
+  if (req.mode === 'navigate') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME)
+      const cached = await cache.match(req) || await cache.match('/')
+      const networkPromise = fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
+        .then((res) => {
+          if (res && res.ok) {
             const copy = res.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(req.mode === 'navigate' ? '/' : req, copy)).catch(() => {})
+            cache.put('/', copy).catch(() => {})
           }
+          return res
+        })
+        .catch(() => null)
+      if (typeof event.waitUntil === 'function') event.waitUntil(networkPromise)
+
+      if (!cached) {
+        return (await networkPromise) || new Response('Offline', { status: 503 })
+      }
+
+      // On slow mobile connections, open the cached shell quickly instead of blocking on a long network stall.
+      const raced = await Promise.race([
+        networkPromise,
+        new Promise((resolve) => setTimeout(() => resolve(undefined), 900)),
+      ])
+      return raced || cached
+    })())
+    return
+  }
+
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok && url.origin === self.location.origin) {
+          const copy = res.clone()
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {})
         }
         return res
       })
-      .catch(async () => (await caches.match(req)) || (req.mode === 'navigate' && await caches.match('/')) || new Response('Offline', { status: 503 }))
+      .catch(async () => (await caches.match(req)) || new Response('Offline', { status: 503 }))
   )
 })
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/backgroundColor" />
+    <item
+        android:drawable="@drawable/splash_mark"
+        android:gravity="top|center_horizontal"
+        android:top="@dimen/splash_mark_top" />
+</layer-list>

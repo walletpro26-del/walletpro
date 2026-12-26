@@ -3,27 +3,24 @@ import { normalizeLendingType } from '../api/lending'
 import { openWhatsApp, openEmail } from '../utils/commUtils'
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 import { findMatchingBankProof } from '../api/bankProofMatcher'
-import { loadSnapshot } from '../api/localCache'
 
-export default function TransactionList({ items = [], title, onSelect }) {
+export default function TransactionList({ items = [], bankRecords = [], title, onSelect }) {
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '', item: null })
-
-  const cachedBankRecords = useMemo(() => loadSnapshot('bank') || [], [items])
 
   // Pre-calculate verified bank proof matches (>85% confidence) for all rendered items
   const bankMatchesMap = useMemo(() => {
-    if (!cachedBankRecords || cachedBankRecords.length === 0 || items.length === 0) {
+    if (!bankRecords || bankRecords.length === 0 || items.length === 0) {
       return {}
     }
     const map = {}
     items.forEach((item) => {
-      const matches = findMatchingBankProof(item, cachedBankRecords)
+      const matches = findMatchingBankProof(item, bankRecords)
       if (matches.length > 0 && matches[0].confidence > 85) {
         map[item.id || `${item.date}_${item.amount}_${item.category || item.person || ''}`] = matches[0]
       }
     })
     return map
-  }, [items, cachedBankRecords])
+  }, [items, bankRecords])
 
   function formatDate(iso) {
     try {

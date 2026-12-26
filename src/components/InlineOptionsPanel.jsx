@@ -13,11 +13,13 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
     if (!anchor || !surface) return
 
     let pendingDismiss = false
+    let switchingSibling = false
     let pointerDownInside = false
     let pendingTimer = null
 
     const clearPending = () => {
       pendingDismiss = false
+      switchingSibling = false
       if (pendingTimer !== null) {
         clearTimeout(pendingTimer)
         pendingTimer = null
@@ -32,6 +34,15 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
 
     const inside = (target) => anchor.contains(target) || surface.contains(target)
 
+    const isSiblingComboboxTarget = (target) => {
+      if (!containerRef?.current || !(target instanceof Element)) return false
+      if (target.closest('button:not(.dropdown-toggle)')) return false
+      const anchorRow = anchor.closest('.entry-field-row')
+      const targetField = target.closest('.entry-field')
+      if (!anchorRow || !targetField || targetField === anchor.closest('.entry-field')) return false
+      return targetField.closest('.entry-field-row') === anchorRow && Boolean(targetField.querySelector('[role="combobox"]'))
+    }
+
     const onPointerDown = (event) => {
       if (inside(event.target)) {
         pointerDownInside = true
@@ -39,16 +50,30 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
         return
       }
       pointerDownInside = false
+      if (isSiblingComboboxTarget(event.target)) {
+        clearPending()
+        switchingSibling = true
+        return
+      }
+      switchingSibling = false
       pendingDismiss = true
     }
 
     const onPointerUp = () => {
+      if (switchingSibling) {
+        // Safety cleanup in case the pointer lifted off-target and no click fires.
+        if (pendingTimer !== null) clearTimeout(pendingTimer)
+        pendingTimer = setTimeout(() => {
+          if (switchingSibling) dismiss()
+        }, 500)
+        return
+      }
       if (!pendingDismiss) return
       // Fallback for native controls (Android <select>/date pickers) or non-interactive taps that omit click.
       if (pendingTimer !== null) clearTimeout(pendingTimer)
       pendingTimer = setTimeout(() => {
         if (pendingDismiss) dismiss()
-      }, 150)
+      }, 400)
     }
 
     const onPointerCancel = () => {
@@ -67,6 +92,11 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
         clearPending()
         return
       }
+      if (switchingSibling || isSiblingComboboxTarget(event.target)) {
+        // Let the sibling combobox open in the same React commit so the shared tray never collapses mid-switch.
+        clearPending()
+        return
+      }
       // Collapse after click lands so the bottom-anchored drawer never shifts onto its backdrop mid-tap.
       dismiss()
     }
@@ -75,6 +105,7 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
       if (inside(event.target)) return
       // Defer dismissal during an active pointer tap; dismiss immediately for keyboard Tab navigation.
       if (pendingDismiss) return
+      if (switchingSibling) return
       dismiss()
     }
 
@@ -97,11 +128,12 @@ export default function InlineOptionsPanel({ open, anchorRef, containerRef, onDi
       const topLimit = sRect.top + 6
       const bottomLimit = sRect.bottom - 6
       // Keep the active field fully visible, and reveal as many rows directly beneath it as fit.
-      if (pRect.bottom > bottomLimit) {
+      if (pRect.bottom > bottomLimit + 1) {
         const needed = pRect.bottom - bottomLimit
         const maxShift = Math.max(0, aRect.top - topLimit)
-        scroller.scrollTop += Math.min(needed, maxShift)
-      } else if (aRect.top < topLimit) {
+        const delta = Math.min(needed, maxShift)
+        if (delta > 1) scroller.scrollTop += delta
+      } else if (aRect.top < topLimit - 1) {
         scroller.scrollTop += aRect.top - topLimit
       }
     }

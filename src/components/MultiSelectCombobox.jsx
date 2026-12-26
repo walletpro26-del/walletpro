@@ -1,15 +1,32 @@
-import { useMemo, useRef, useState, useId } from 'react'
+import { useEffect, useMemo, useRef, useState, useId } from 'react'
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import EntryOptions from './EntryOptions.jsx'
 import InlineOptionsPanel from './InlineOptionsPanel.jsx'
 
-export default function MultiSelectCombobox({ label, value, onChange, suggestions = [], placeholder, allowMulti = true, inlineContainer }) {
+export default function MultiSelectCombobox({
+  label, value, onChange, suggestions = [], placeholder, allowMulti = true, inlineContainer,
+  isOpen: controlledOpen, onOpenChange,
+}) {
   const id = useId()
   const listId = id + '-options'
   const inputWrap = useRef(null)
   const inputRef = useRef(null)
   const multipleButton = useRef(null)
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? Boolean(controlledOpen) : uncontrolledOpen
+  const setOpen = (next) => {
+    if (isControlled) onOpenChange?.(next)
+    else setUncontrolledOpen(next)
+  }
+
+  useEffect(() => {
+    if (!open && isControlled) {
+      setQuery('')
+      setMultiple(false)
+      setActiveIndex(-1)
+    }
+  }, [open, isControlled])
   const [query, setQuery] = useState('')
   const [multiple, setMultiple] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -149,7 +166,7 @@ export default function MultiSelectCombobox({ label, value, onChange, suggestion
               </div>
             )}
           </div>}
-          <EntryOptions id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
+          <EntryOptions key={listId} id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
             selected={selected} multiple={multiple} onSelect={choose} customOption={custom}
             emptyText={search ? 'No matching suggestions' : 'Type a name to get started'} />
         </InlineOptionsPanel>

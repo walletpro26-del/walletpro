@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <!-- Subtle ambient forest-green glow (solid alpha layers for API 21+ compatibility) -->
+    <path
+        android:fillColor="#12286348"
+        android:pathData="M32,32m-30,0a30,30 0,1 1,60 0a30,30 0,1 1,-60 0" />
+    <path
+        android:fillColor="#20286348"
+        android:pathData="M32,32m-24.5,0a24.5,24.5 0,1 1,49 0a24.5,24.5 0,1 1,-49 0" />
+
+    <!-- Delicate sage accent halo ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#2BB7D7C4"
+        android:strokeWidth="0.45"
+        android:pathData="M32,32m-22.5,0a22.5,22.5 0,1 1,45 0a22.5,22.5 0,1 1,-45 0" />
+
+    <!-- Soft grounded drop rim behind badge -->
+    <path
+        android:fillColor="#440C120F"
+        android:pathData="M22,15h20a8,8 0,0 1,8 8v20a8,8 0,0 1,-8 8h-20a8,8 0,0 1,-8 -8v-20a8,8 0,0 1,8 -8z" />
+
+    <!-- Main WalletVibe emblem translated from public/favicon.svg (36x36 centered at 32,32) -->
+    <group
+        android:translateX="12"
+        android:translateY="12">
+        <path
+            android:fillColor="#286348"
+            android:pathData="M10,2h20a8,8 0,0 1,8 8v20a8,8 0,0 1,-8 8h-20a8,8 0,0 1,-8 -8v-20a8,8 0,0 1,8 -8z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#26FFFFFF"
+            android:strokeWidth="0.55"
+            android:pathData="M10,2.35h20a7.65,7.65 0,0 1,7.65 7.65v20a7.65,7.65 0,0 1,-7.65 7.65h-20a7.65,7.65 0,0 1,-7.65 -7.65v-20a7.65,7.65 0,0 1,7.65 -7.65z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="1.95"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M14,11H26M14,15.5H26M17.5,11L20.5,12.5L21.5,15L20.5,18L18,19.5H14.5L24,27" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#BDD9C9"
+            android:strokeWidth="1.15"
+            android:strokeLineCap="round"
+            android:pathData="M9,30Q14.5,32.4 20,30T31,30" />
+    </group>
+</vector>

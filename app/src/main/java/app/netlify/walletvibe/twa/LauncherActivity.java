@@ -18,9 +18,15 @@ package app.netlify.walletvibe.twa;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Matrix;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
+import android.widget.ImageView;
+
+import androidx.core.content.ContextCompat;
 
 
 
@@ -42,6 +48,32 @@ public class LauncherActivity
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
+    }
+
+    @Override
+    protected ImageView.ScaleType getSplashImageScaleType() {
+        return ImageView.ScaleType.MATRIX;
+    }
+
+    @Override
+    protected Matrix getSplashImageTransformationMatrix() {
+        Drawable drawable = ContextCompat.getDrawable(this, R.drawable.splash_mark);
+        if (drawable == null) {
+            return null;
+        }
+        int width = drawable.getIntrinsicWidth();
+        int height = drawable.getIntrinsicHeight();
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        float dx = (metrics.widthPixels - width) / 2f;
+        float desiredTop = getResources().getDimensionPixelSize(R.dimen.splash_mark_top);
+        // Clamp vertically on short split-screen or multi-window layouts so the emblem stays unobstructed.
+        float maxTop = Math.max(0f, (metrics.heightPixels - height) * 0.45f);
+        Matrix matrix = new Matrix();
+        matrix.setTranslate(dx, Math.min(desiredTop, maxTop));
+        return matrix;
     }
 
     @Override

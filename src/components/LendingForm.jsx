@@ -5,13 +5,25 @@ import MultiSelectCombobox from './MultiSelectCombobox'
 import EntryForm from './EntryForm'
 import EntrySelect from './EntrySelect'
 import { normalizePersonName } from '../api/entityNormalizer'
+import { normalizeLendingType } from '../api/lending'
 import { getLendingRemarkSuggestions } from '../utils/personContacts'
+
+const NORM_TO_FORM_TYPE = {
+  LEND: 'Lend',
+  BORROW: 'Borrow',
+  THEY_RETURN: 'They Return',
+  I_RETURN: 'I Return',
+  FORGIVE: 'Forgive',
+}
 
 export default function LendingForm({ suggestions, allLending = [], onSave, loading, editData, onCancelEdit, defaultType = 'Lend' }) {
   const today = new Date().toISOString().split('T')[0]
-  const [transactionType, setTransactionType] = useState(
-    ['Lend', 'They Return', 'Borrow', 'I Return', 'Forgive'].includes(editData?.type) ? editData.type : defaultType
-  )
+  const [transactionType, setTransactionType] = useState(() => {
+    if (editData?.type || editData?.label) {
+      return NORM_TO_FORM_TYPE[normalizeLendingType(editData.type || editData.label)] || defaultType
+    }
+    return defaultType
+  })
 
   const [form, setForm] = useState({
     date: editData?.date?.split('T')[0] || today,
@@ -33,6 +45,10 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
   const [editingContact, setEditingContact] = useState(false)
   const [contactDirty, setContactDirty] = useState(false)
   const rowTrayRef = useRef(null)
+  const personSuggestions = useMemo(() => Array.from(new Set([
+    'Father', 'Mother', 'Brother', 'Sister', 'Friend', 'Colleague', 'Spouse', 'Relative',
+    ...(suggestions?.persons || [])
+  ])), [suggestions?.persons])
   const personContacts = useMemo(() => getPersonContactMap(allLending), [allLending])
   const savedContact = personContacts[normalizePersonName(form.person || '').trim().toLowerCase()]
   const hasSavedContact = !!(savedContact?.mobileNo || savedContact?.email || (editData?.person === form.person && (editData?.mobileNo || editData?.phone || editData?.email)))
@@ -260,10 +276,7 @@ export default function LendingForm({ suggestions, allLending = [], onSave, load
             onChange={changePerson}
             allowMulti={false}
             inlineContainer={rowTrayRef}
-            suggestions={Array.from(new Set([
-              'Father', 'Mother', 'Brother', 'Sister', 'Friend', 'Colleague', 'Spouse', 'Relative',
-              ...(suggestions?.persons || [])
-            ]))}
+            suggestions={personSuggestions}
           />
         </div>
         <div ref={rowTrayRef} className="entry-inline-tray" />

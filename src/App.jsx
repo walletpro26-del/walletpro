@@ -7,7 +7,7 @@ import {
 } from './api/expenses'
 import {
   addLending, updateLending, deleteLending,
-  getAllLending, computeLendingStatsLocally,
+  getAllLending, computeLendingStatsLocally, getLendingLabel,
 } from './api/lending'
 
 import { getSubscriptionStatus, listenSubscriptionStatus, isAdminEmail, ensureUserProfile } from './api/subscription'
@@ -31,8 +31,23 @@ import { buildExpenseStatDetail, buildLendingStatDetail } from './utils/overview
 import TransactionModal from './components/TransactionModal'
 import TransactionSearch from './components/TransactionSearch'
 import { getDefaultScopesForTab } from './utils/transactionSearch'
+import {
+  getNextTabOnSwipe,
+  isEdgeTouch,
+  isSwipeEligibleViewport,
+  resolveHorizontalSwipe,
+  shouldIgnoreSwipeTarget,
+} from './utils/tabSwipe'
 import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
+import AppLockScreen from './components/AppLockScreen'
+import {
+  clearAppHidden,
+  clearAppLock,
+  isAppLockEnabled,
+  recordAppHidden,
+  shouldLockAfterResume,
+} from './utils/appLock'
 
 // Code-split heavy views & modals for ultra-fast mobile initial page load
 const SubscriptionModal = lazy(() => import('./components/SubscriptionModal'))
@@ -61,6 +76,8 @@ export default function App() {
   // Auth
   const [authState, setAuthState] = useState({ loggedIn: false, uid: null, email: '', name: '' })
   const [authReady, setAuthReady] = useState(false)
+  const [isAppLocked, setIsAppLocked] = useState(false)
+  const biometricPromptActiveRef = useRef(false)
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
 
@@ -75,7 +92,10 @@ export default function App() {
   const [searchScopes, setSearchScopes] = useState(() => getDefaultScopesForTab(initialTab))
   const [tabSearchQueries, setTabSearchQueries] = useState({ expense: '', lending: '', bank: '', reports: '' })
   const [reportsSearchMeta, setReportsSearchMeta] = useState({ ready: false, type: 'expense', items: [] })
+  const [tabTransition, setTabTransition] = useState('')
   const entryDefaults = useRef({})
+  const mainContentRef = useRef(null)
+  const swipeStateRef = useRef(null)
 
   function setActiveTab(tab) {
     if (tab !== activeTab) {
@@ -254,7 +274,9 @@ export default function App() {
   // Auth listener
   useEffect(() => {
     const unsub = onAuthChange((state) => {
-      activeAccount.current = state.uid || ''
+      const nextUid = state.uid || ''
+      const prevUid = activeAccount.current
+      activeAccount.current = nextUid
       dashboardRequest.current++
       setLoading(false)
       setSubscriptionState({ active: false, isAdmin: false, status: 'checking', plan: 'none' })
@@ -264,17 +286,9 @@ export default function App() {
       setNewEntryOpen(false)
       entryDefaults.current = {}
       setShowAdminPanel(false)
-      setAllExpenses([])
-      setAllLending([])
-      setRecentExpenses([])
-      setRecentLending([])
-      setBankRecords([])
       setTabSearchQueries({ expense: '', lending: '', bank: '', reports: '' })
       setReportsSearchMeta({ ready: false, type: 'expense', items: [] })
-      setStats({ expense: computeExpenseStatsLocally([]), lending: computeLendingStatsLocally([]) })
-      setAuthState(state)
-      document.getElementById('startup-loader')?.remove()
-      setAuthReady(true)
+
       if (state.loggedIn && state.uid) {
         try {
           localStorage.setItem('wv_last_uid', state.uid)
@@ -287,33 +301,39 @@ export default function App() {
           try { localStorage.setItem('wv_sub_status', JSON.stringify(adminSub)) } catch {}
         }
 
-        // Fast instant local snapshot re-hydration for the logged in user
-        const cachedExp = loadSnapshot('expenses', state.uid)
-        const cachedLend = loadSnapshot('lending', state.uid)
-        const cachedBank = loadSnapshot('bank', state.uid)
-        if (cachedExp && cachedExp.length > 0) {
-          const parsedExp = cachedExp.map((e) => ({ ...e, dateObj: parseSafeDate(e.dateObj || e.date) })).sort((a, b) => b.dateObj - a.dateObj)
-          setAllExpenses(parsedExp)
-          setRecentExpenses(parsedExp.slice(0, 20))
-          setStats((prev) => ({ ...prev, expense: computeExpenseStatsLocally(parsedExp) }))
-        }
-        if (cachedLend && cachedLend.length > 0) {
-          const parsedLend = cachedLend.map((l) => ({ ...l, dateObj: parseSafeDate(l.dateObj || l.date) })).sort((a, b) => b.dateObj - a.dateObj)
-          setAllLending(parsedLend)
-          setRecentLending(parsedLend.slice(0, 20))
-          setStats((prev) => ({ ...prev, lending: computeLendingStatsLocally(parsedLend) }))
-        }
-        if (cachedBank && cachedBank.length > 0) {
-          setBankRecords(cachedBank.map((b) => ({
-            ...b,
-            sheet: 'bank',
-            isLend: false,
-            amount: parseFloat(b.debit || b.credit || 0),
-            category: b.bank || 'Bank',
-            details: b.description || b.narration || '',
-            dateObj: parseSafeDate(b.dateObj || b.date),
-          })))
-        }
+        // Fast instant local snapshot re-hydration for the logged in user without flashing empty arrays first
+        const cachedExp = loadSnapshot('expenses', state.uid) || []
+        const cachedLend = loadSnapshot('lending', state.uid) || []
+        const cachedBank = loadSnapshot('bank', state.uid) || []
+        const parsedExp = cachedExp
+          .map((e) => ({ ...e, amount: parseFloat(e.amount) || 0, dateObj: parseSafeDate(e.dateObj || e.date) }))
+          .sort((a, b) => b.dateObj - a.dateObj)
+        const parsedLend = cachedLend
+          .map((l) => ({ ...l, amount: parseFloat(l.amount) || 0, dateObj: parseSafeDate(l.dateObj || l.date) }))
+          .sort((a, b) => b.dateObj - a.dateObj)
+        const parsedBank = cachedBank.map((b) => ({
+          ...b,
+          sheet: 'bank',
+          isLend: false,
+          amount: parseFloat(b.debit || b.credit || 0),
+          category: b.bank || 'Bank',
+          details: b.description || b.narration || '',
+          dateObj: parseSafeDate(b.dateObj || b.date),
+        }))
+
+        setAllExpenses(parsedExp)
+        setRecentExpenses(parsedExp.slice(0, 20))
+        setAllLending(parsedLend)
+        setRecentLending(parsedLend.slice(0, 20))
+        setBankRecords(parsedBank)
+        setStats({
+          expense: computeExpenseStatsLocally(parsedExp),
+          lending: computeLendingStatsLocally(parsedLend),
+        })
+        setIsAppLocked(isAppLockEnabled(state.uid))
+        clearAppHidden()
+        setAuthState(state)
+        setAuthReady(true)
 
         registerDeviceSession(state).catch(() => {})
 
@@ -321,16 +341,72 @@ export default function App() {
           if (err?.code === 'REGISTRATION_CLOSED_LIMIT_REACHED' || err?.message?.includes('REGISTRATION_CLOSED_LIMIT_REACHED')) {
             signOut().catch(() => {})
             setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
+            setIsAppLocked(false)
             const limitVal = err?.message?.split(':')[1] || '30'
             setRegistrationError(
               `🚫 Registration Paused: Online subscriber capacity is full (${limitVal} active accounts max). Brand new account registrations are currently paused. Please contact admin (walletpro26@gmail.com) for direct account access.`
             )
           }
         })
+      } else {
+        if (prevUid || !state.loggedIn) {
+          setAllExpenses([])
+          setAllLending([])
+          setRecentExpenses([])
+          setRecentLending([])
+          setBankRecords([])
+          setStats({ expense: computeExpenseStatsLocally([]), lending: computeLendingStatsLocally([]) })
+        }
+        setIsAppLocked(false)
+        clearAppHidden()
+        setAuthState(state)
+        setAuthReady(true)
       }
     })
     return unsub
   }, [])
+
+  // Fade out startup loader only after React has painted the ready view (prevents blank frame flicker)
+  useEffect(() => {
+    if (authReady) {
+      const loader = document.getElementById('startup-loader')
+      if (loader) {
+        let removeTimer
+        const frame1 = requestAnimationFrame(() => {
+          const frame2 = requestAnimationFrame(() => {
+            loader.classList.add('is-hiding')
+            removeTimer = setTimeout(() => loader.remove(), 220)
+          })
+          loader._wvFadeFrame = frame2
+        })
+        return () => {
+          cancelAnimationFrame(frame1)
+          if (loader._wvFadeFrame) cancelAnimationFrame(loader._wvFadeFrame)
+          clearTimeout(removeTimer)
+        }
+      }
+    }
+  }, [authReady])
+
+  // Auto-lock when returning from background after configured timeout
+  useEffect(() => {
+    if (!authState.loggedIn || !authState.uid) return
+    const handleVisibility = () => {
+      if (biometricPromptActiveRef.current) return
+      if (document.visibilityState === 'hidden') {
+        if (isAppLockEnabled(authState.uid)) recordAppHidden(Date.now())
+      } else if (document.visibilityState === 'visible') {
+        if (shouldLockAfterResume(authState.uid)) {
+          clearAppHidden()
+          setIsAppLocked(true)
+        } else {
+          clearAppHidden()
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => document.removeEventListener('visibilitychange', handleVisibility)
+  }, [authState.loggedIn, authState.uid])
 
   // Apply saved theme
   useEffect(() => {
@@ -489,10 +565,74 @@ export default function App() {
     setTimeout(() => setToast(''), 3000)
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, direction = '') {
     if (tab === activeTab) return
+    setTabTransition(direction === 'next' ? 'is-slide-next' : direction === 'prev' ? 'is-slide-prev' : '')
     window.history.pushState({ ...window.history.state, walletVibeTab: tab }, '')
     setActiveTab(tab)
+    if (direction && mainContentRef.current) {
+      mainContentRef.current.scrollTop = 0
+    }
+  }
+
+  function handleTabTouchStart(event) {
+    swipeStateRef.current = null
+    if (event.touches.length !== 1) return
+    if (document.documentElement.classList.contains('drawer-scroll-locked')) return
+    const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+    if (!isSwipeEligibleViewport(window.innerWidth, isCoarse)) return
+
+    const touch = event.touches[0]
+    if (isEdgeTouch(touch.clientX, window.innerWidth)) return
+    if (shouldIgnoreSwipeTarget(event.target, mainContentRef.current)) return
+
+    swipeStateRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: Date.now(),
+      cancelled: false,
+    }
+  }
+
+  function handleTabTouchMove(event) {
+    const state = swipeStateRef.current
+    if (!state || state.cancelled) return
+    if (event.touches.length !== 1) {
+      state.cancelled = true
+      return
+    }
+    const touch = event.touches[0]
+    const absX = Math.abs(touch.clientX - state.startX)
+    const absY = Math.abs(touch.clientY - state.startY)
+    // Cancel early once vertical scrolling clearly dominates
+    if (absY > 12 && absY > absX * 0.9) {
+      state.cancelled = true
+    }
+  }
+
+  function handleTabTouchEnd(event) {
+    const state = swipeStateRef.current
+    swipeStateRef.current = null
+    if (!state || state.cancelled || event.changedTouches.length !== 1) return
+    if (document.documentElement.classList.contains('drawer-scroll-locked')) return
+    if (window.getSelection?.()?.toString()?.length > 0) return
+
+    const touch = event.changedTouches[0]
+    const direction = resolveHorizontalSwipe({
+      startX: state.startX,
+      startY: state.startY,
+      endX: touch.clientX,
+      endY: touch.clientY,
+      durationMs: Date.now() - state.startTime,
+    })
+    if (!direction) return
+
+    const nextTab = getNextTabOnSwipe(activeTabKey, direction)
+    if (nextTab) switchTab(nextTab, direction)
+  }
+
+  function handleTabTouchCancel() {
+    swipeStateRef.current = null
   }
 
   // Instant 0ms Optimistic Expense Save
@@ -586,8 +726,10 @@ export default function App() {
     if (isUpdate) {
       const updatedDate = parseSafeDate(data.date)
       const numericAmount = parseFloat(data.amount) || 0
+      const nextType = data.type || data.lendType || 'Lend'
+      const nextLabel = getLendingLabel(nextType)
       setAllLending((prev) => {
-        const updated = prev.map((l) => (l.id === data.id ? { ...l, ...data, amount: numericAmount, dateObj: updatedDate } : l))
+        const updated = prev.map((l) => (l.id === data.id ? { ...l, ...data, type: nextType, label: nextLabel, amount: numericAmount, dateObj: updatedDate } : l))
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentLending(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, lending: computeLendingStatsLocally(updated) }))
@@ -607,12 +749,13 @@ export default function App() {
     } else {
       const tempId = `lend_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       const newDate = parseSafeDate(data.date)
+      const nextType = data.type || data.lendType || 'Lend'
       const optimisticItem = {
         id: tempId,
         date: newDate.toISOString(),
         dateObj: newDate,
-        type: data.type || 'Lend',
-        label: data.type || 'Loan Given',
+        type: nextType,
+        label: getLendingLabel(nextType),
         person: data.person || '',
         amount: parseFloat(data.amount) || 0,
         remarks: data.remarks || '',
@@ -724,6 +867,9 @@ export default function App() {
   async function handleLogout() {
     clearDeviceSession()
     await signOut()
+    if (authState.uid) clearAppLock(authState.uid)
+    clearAppHidden()
+    setIsAppLocked(false)
     setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
     setRecentExpenses([])
     setRecentLending([])
@@ -759,6 +905,23 @@ export default function App() {
     </>
   }
 
+  // App Lock screen (unmounts all financial data from DOM while locked)
+  if (isAppLocked) {
+    return (
+      <AppLockScreen
+        user={authState}
+        onUnlock={() => {
+          clearAppHidden()
+          setIsAppLocked(false)
+        }}
+        onForgotPinLogout={handleLogout}
+        onBiometricPromptChange={(active) => {
+          biometricPromptActiveRef.current = active
+        }}
+      />
+    )
+  }
+
   const isEntryTab = activeTab === 'expense' || activeTab === 'lending'
   const isExpenseTab = activeTab === 'expense'
   const editingEntry = isExpenseTab ? editExpense : editLending
@@ -778,6 +941,7 @@ export default function App() {
         activeTab={activeTab}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
         onLogout={handleLogout}
+        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); setIsAppLocked(true) } : undefined}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
         onBankSearch={() => setShowBankSearch(true)}
@@ -951,7 +1115,15 @@ export default function App() {
       {error && <div className="error-banner">{error}</div>}
 
       {/* Content */}
-      <main className="content-area custom-scrollbar" aria-label="WalletVibe">
+      <main
+        ref={mainContentRef}
+        className="content-area custom-scrollbar"
+        aria-label="WalletVibe"
+        onTouchStart={handleTabTouchStart}
+        onTouchMove={handleTabTouchMove}
+        onTouchEnd={handleTabTouchEnd}
+        onTouchCancel={handleTabTouchCancel}
+      >
         <div className={`entry-toolbar entry-toolbar-${activeTabKey}`} role="group" aria-label="Transaction actions">
           <TransactionSearch
             activeTab={activeTabKey}
@@ -974,6 +1146,11 @@ export default function App() {
             <div className="entry-toolbar-slot" ref={setBottomToolbarSlot} />
           )}
         </div>
+        <div
+          key={activeTabKey}
+          className={`tab-panel-stage${tabTransition ? ` ${tabTransition}` : ''}`}
+          onAnimationEnd={() => setTabTransition('')}
+        >
         {isEntryTab && (
           <>
             <OverviewStats
@@ -984,6 +1161,7 @@ export default function App() {
             />
             <TransactionList
               items={isExpenseTab ? recentExpenses : recentLending}
+              bankRecords={bankRecords}
               allLending={isExpenseTab ? undefined : allLending}
               title={isExpenseTab ? 'Recent Expenses' : 'Recent Lend / Borrow'}
               onSelect={(item) => setSelectedTxn(item)}
@@ -1042,6 +1220,7 @@ export default function App() {
             />
           </Suspense>
         )}
+        </div>
 
         <footer className="app-footer" aria-label="WalletVibe footer">
           <span className="app-footer-copy">
@@ -1110,6 +1289,7 @@ export default function App() {
             subscription={subscriptionState}
             onClose={() => setShowSettings(false)}
             onSave={() => {}}
+            onLockNow={() => { clearAppHidden(); setIsAppLocked(true) }}
             onMigrate={(url) => {
               setMigrationUrl(url)
               setShowMigration(true)

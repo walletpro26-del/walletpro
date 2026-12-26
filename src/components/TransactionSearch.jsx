@@ -11,8 +11,10 @@ import {
   getScopeTriggerLabel,
   isGlobalSearchSelected,
   searchEntries,
+  summarizeSearchResults,
   toggleSearchScope,
 } from '../utils/transactionSearch'
+import { formatINR, normalizeLendingKind } from '../utils/overviewStats'
 
 export default function TransactionSearch({
   activeTab = 'expense',
@@ -63,9 +65,19 @@ export default function TransactionSearch({
     reports: reportItems.length,
   }), [globalCount, expenses.length, lending.length, bank.length, reportItems.length])
 
-  const results = useMemo(
-    () => searchEntries(scopedItems, deferredQuery, 50),
+  const allMatches = useMemo(
+    () => (deferredQuery.trim() ? searchEntries(scopedItems, deferredQuery, scopedItems.length) : []),
     [scopedItems, deferredQuery]
+  )
+
+  const results = useMemo(
+    () => (deferredQuery.trim() ? allMatches.slice(0, 50) : searchEntries(scopedItems, '', 6)),
+    [scopedItems, allMatches, deferredQuery]
+  )
+
+  const summary = useMemo(
+    () => (deferredQuery.trim() && allMatches.length ? summarizeSearchResults(allMatches) : null),
+    [allMatches, deferredQuery]
   )
 
   function handleScopeToggle(scopeId) {
@@ -116,6 +128,73 @@ export default function TransactionSearch({
         className="global-search-drawer"
         onClose={close}
       >
+        {summary && summary.sections.length > 0 && (
+          <div className="global-search-summary" role="region" aria-label="Search summary">
+            {summary.sections.map((section) => {
+              const hasBreakdown = Boolean(section.breakdown?.length)
+              return (
+                <div key={section.id} className="global-search-summary-block">
+                  <div className="global-search-summary-row">
+                    <div className="global-search-summary-main">
+                      <div className="global-search-summary-head">
+                        <strong className="global-search-summary-title">{section.title}</strong>
+                        <span className="global-search-summary-meta">{section.meta}</span>
+                      </div>
+                      {!hasBreakdown && section.details.length > 0 && (
+                        <div className="global-search-metrics">
+                          {section.details.map((metric) => (
+                            <span key={metric} className="global-search-metric">{metric}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className={`global-search-status-pill is-${section.tone}`}>
+                      {section.statusText}
+                    </span>
+                  </div>
+                  {hasBreakdown && (
+                    <div className="global-search-breakdown custom-scrollbar" role="list" aria-label={`Per-item breakdown for ${section.title}`}>
+                      {section.breakdown.map((entry) => {
+                        const metrics = Array.isArray(entry.details) ? entry.details : (entry.details ? [entry.details] : [])
+                        return (
+                          <button
+                            key={entry.label}
+                            type="button"
+                            role="listitem"
+                            className="global-search-breakdown-row"
+                            title={`Filter to ${entry.label}`}
+                            onClick={() => onQueryChange?.(entry.query)}
+                          >
+                            <div className="global-search-summary-main">
+                              <div className="global-search-summary-head">
+                                <span className="global-search-breakdown-name">{entry.label}</span>
+                                <span className="global-search-summary-meta">{entry.count}</span>
+                              </div>
+                              {metrics.length > 0 && (
+                                <div className="global-search-metrics">
+                                  {metrics.map((metric) => (
+                                    <span key={metric} className="global-search-metric">{metric}</span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <span className="global-search-breakdown-end">
+                              <span className={`global-search-status-pill is-compact is-${entry.tone}`}>
+                                {entry.statusText}
+                              </span>
+                              <span className="global-search-breakdown-chevron" aria-hidden="true">›</span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         <div
           className="global-search-results custom-scrollbar"
           role="region"
@@ -133,9 +212,20 @@ export default function TransactionSearch({
             const creditVal = Number(item.credit || 0)
             const isCredit = isBank && creditVal > 0 && !(debitVal > 0)
             const isDebit = isBank && debitVal > 0
+            const lendKind = isLend ? normalizeLendingKind(item.type || item.label) : ''
+            const isLendIn = isLend && (lendKind === 'THEY_RETURN' || lendKind === 'BORROW')
+            const isLendOut = isLend && (lendKind === 'LEND' || lendKind === 'I_RETURN')
             const amount = isBank ? (isCredit ? creditVal : debitVal || Number(item.amount || 0)) : Number(item.amount || 0)
-            const amountPrefix = isBank ? (isCredit ? '+' : isDebit ? '-' : '') : ''
-            const amountClass = isBank ? (isCredit ? 'is-positive' : isDebit ? 'is-negative' : '') : ''
+            const amountText = isBank
+              ? (isCredit ? `+${formatINR(amount)}` : isDebit ? `−${formatINR(amount)}` : formatINR(amount))
+              : isLend
+              ? (isLendIn ? `+${formatINR(amount)}` : isLendOut ? `−${formatINR(amount)}` : formatINR(amount))
+              : formatINR(amount)
+            const amountClass = isBank
+              ? (isCredit ? 'is-positive' : isDebit ? 'is-negative' : '')
+              : isLend
+              ? (isLendIn ? 'is-positive' : isLendOut ? 'is-negative' : '')
+              : ''
             const titleText = isBank
               ? (item.bank || 'Bank transaction')
               : (item.category || item.person || item.label || item.type || 'Transaction')
@@ -152,7 +242,7 @@ export default function TransactionSearch({
                   {detail && <span className="global-search-detail">{detail}</span>}
                 </span>
                 <span>
-                  <strong className={amountClass}>{amountPrefix}₹{amount.toLocaleString('en-IN')}</strong>
+                  <strong className={amountClass}>{amountText}</strong>
                   <span className="global-search-meta">{[kind, formatSearchDate(item)].filter(Boolean).join(' · ')}</span>
                 </span>
               </button>

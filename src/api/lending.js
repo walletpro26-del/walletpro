@@ -40,17 +40,19 @@ export function normalizeLendingType(typeStr) {
   return 'LEND'
 }
 
+export function getLendingLabel(typeStr) {
+  const norm = normalizeLendingType(typeStr)
+  if (norm === 'BORROW') return 'Borrowed'
+  if (norm === 'THEY_RETURN') return 'Received Return'
+  if (norm === 'I_RETURN') return 'I Returned'
+  if (norm === 'FORGIVE') return 'Forgiven'
+  return 'Loan Given'
+}
+
 function fromFirestore(docSnap) {
   const d = docSnap.data()
   const ts = d.timestamp?.toDate?.() || new Date()
-  const norm = normalizeLendingType(d.type)
-
-  let label = d.type || ''
-  if (norm === 'LEND') label = 'Loan Given'
-  else if (norm === 'BORROW') label = 'Borrowed'
-  else if (norm === 'THEY_RETURN') label = 'Received Return'
-  else if (norm === 'I_RETURN') label = 'I Returned'
-  else if (norm === 'FORGIVE') label = 'Forgiven'
+  const label = getLendingLabel(d.type)
 
   return {
     id: docSnap.id,
@@ -107,14 +109,7 @@ export async function addLending(data, uidOverride = '') {
 
   const tempId = data.id || `lend_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
   const ts = data.date ? new Date(data.date) : new Date()
-  const norm = normalizeLendingType(data.type || data.lendType || 'Lend')
-
-  let label = data.type || ''
-  if (norm === 'LEND') label = 'Loan Given'
-  else if (norm === 'BORROW') label = 'Borrowed'
-  else if (norm === 'THEY_RETURN') label = 'Received Return'
-  else if (norm === 'I_RETURN') label = 'I Returned'
-  else if (norm === 'FORGIVE') label = 'Forgiven'
+  const label = getLendingLabel(data.type || data.lendType || 'Lend')
 
   // Full unpacked optimistic item for instant UI & local cache
   const optimisticItem = {
@@ -207,9 +202,12 @@ export async function updateLending(id, data, uidOverride = '') {
   let updatedItem = null
   if (idx !== -1) {
     const ts = data.date ? new Date(data.date) : (snapshot[idx].dateObj || new Date(snapshot[idx].date))
+    const nextType = data.type || data.lendType || snapshot[idx].type || 'Lend'
     updatedItem = {
       ...snapshot[idx],
       ...data,
+      type: nextType,
+      label: getLendingLabel(nextType),
       date: ts.toISOString(),
       dateObj: ts,
       amount: parseFloat(data.amount) || snapshot[idx].amount,
@@ -260,6 +258,7 @@ function unpackLendingDoc(docSnap) {
         dateObj: ts,
         person: item.person || '',
         type: item.type || 'Lent',
+        label: getLendingLabel(item.type || 'Lent'),
         amount: parseFloat(item.amount) || 0,
         remarks: item.remarks || '',
         status: item.isSettled ? 'Settled' : (item.status || 'Pending'),
@@ -447,6 +446,7 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
         date: ts.toISOString(),
         person: item.person || '',
         type: item.type || 'Lent',
+        label: getLendingLabel(item.type || 'Lent'),
         amount: parseFloat(item.amount) || 0,
         remarks: item.remarks || '',
         isSettled: Boolean(item.isSettled),
@@ -480,7 +480,7 @@ export function computeLendingStatsLocally(all) {
 
   for (const t of all) {
     const amt = parseFloat(t.amount) || 0
-    const norm = normalizeLendingType(t.type)
+    const norm = normalizeLendingType(t.type || t.label)
     if (norm === 'LEND') receivable += amt
     else if (norm === 'BORROW') payable += amt
     else if (norm === 'THEY_RETURN') receivable -= amt

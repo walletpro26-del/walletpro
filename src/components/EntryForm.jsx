@@ -39,7 +39,16 @@ export default function EntryForm({ onSubmit, submitLabel, loading, isSubmitting
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => revealFocusedField(event))
     }
-    const observer = new ResizeObserver(() => scheduleReveal())
+    let lastWidth = scroller.clientWidth
+    let lastHeight = scroller.clientHeight
+    const observer = new ResizeObserver(() => {
+      const nextWidth = scroller.clientWidth
+      const nextHeight = scroller.clientHeight
+      if (nextWidth === lastWidth && nextHeight === lastHeight) return
+      lastWidth = nextWidth
+      lastHeight = nextHeight
+      scheduleReveal()
+    })
     observer.observe(scroller)
     scroller.addEventListener('focusin', scheduleReveal)
     scroller.addEventListener('input', scheduleReveal)

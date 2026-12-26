@@ -7,7 +7,7 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 
 export default function Header({
   auth, stats, activeTab, allowNonCsvImport = true,
-  onLogout, onRefresh, onSettings, onBankSearch,
+  onLogout, onLockApp, onRefresh, onSettings, onBankSearch,
   onManageSubscription, onAdminPanel, onOpenCsvImport, onOpenRatingModal, onMergeRecords, onAbout,
   onSelectStat,
   children,
@@ -35,6 +35,7 @@ export default function Header({
     ['Merge records', onMergeRecords],
     ['Refresh data', onRefresh],
     ['Settings', onSettings],
+    ['Lock app', onLockApp],
     ['Ratings & reviews', onOpenRatingModal],
     ['About', onAbout],
     ['Log out', onLogout],
