@@ -1,4 +1,5 @@
 import useToolDialog from './useToolDialog'
+import AppSelect from './AppSelect.jsx'
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { db, auth } from '../firebase'
@@ -631,15 +632,22 @@ export default function PersonMergeModal({
           {/* TAB 2: Manual Merge */}
           {activeTab === 'manual' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label className="merge-field">
+              <div className="merge-field">
                 <span>Source {entityType === 'bank' ? 'bank name' : entityType === 'category' ? 'category' : 'name'} to replace</span>
-                <select value={srcName} onChange={(e) => setSrcName(e.target.value)}>
+                <AppSelect
+                  ariaLabel={`Source ${entityType}`}
+                  value={srcName}
+                  onChange={setSrcName}
+                  minWidth={220}
+                  searchable={allUniqueNames.length > 6}
+                  placeholder={`Select source ${entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}`}
+                >
                   <option value="">Select source {entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}</option>
                   {allUniqueNames.map((n) => (
                     <option key={n} value={n}>{n}</option>
                   ))}
-                </select>
-              </label>
+                </AppSelect>
+              </div>
 
               <div className="merge-field">
                 <label htmlFor="merge-target-input">Target {entityType === 'bank' ? 'bank name' : entityType === 'category' ? 'category' : 'name'}</label>
@@ -650,16 +658,19 @@ export default function PersonMergeModal({
                   value={targetName}
                   onChange={(e) => setTargetName(e.target.value)}
                 />
-                <select
-                  aria-label={`Choose existing ${entityType}`}
+                <AppSelect
+                  ariaLabel={`Choose existing ${entityType}`}
                   value={targetName}
-                  onChange={(e) => setTargetName(e.target.value)}
+                  onChange={setTargetName}
+                  minWidth={220}
+                  searchable={allUniqueNames.length > 6}
+                  placeholder={`Or pick an existing ${entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}`}
                 >
                   <option value="">Or pick an existing {entityType === 'bank' ? 'bank' : entityType === 'category' ? 'category' : 'name'}</option>
                   {allUniqueNames.map((n) => (
                     <option key={n} value={n}>{n}</option>
                   ))}
-                </select>
+                </AppSelect>
               </div>
 
               {/* Live Preview Card */}

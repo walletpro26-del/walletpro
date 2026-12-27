@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, useRef, memo } from 'react'
 import { createPortal } from 'react-dom'
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
+import AppSelect from './AppSelect.jsx'
 import { auth } from '../firebase'
 import { loadSnapshot, saveSnapshot } from '../api/localCache'
 import { fetchBankTransactionsFromFirestore, deleteBankTransaction, deleteBankTransactionsBulk, parseSafeDate } from '../api/bankTransactions'
@@ -11,7 +12,11 @@ import { downloadBankCsvTemplate } from '../utils/csvTemplate'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
 import StatDetailDrawer from './StatDetailDrawer'
-import StatBreakdownViz, { VizModeSwitch, readPreferredVizMode, savePreferredVizMode } from './StatBreakdownViz'
+import StatBreakdownViz, {
+  VIZ_DEFAULT_CHANGE_EVENT,
+  VizModeSwitch,
+  readDefaultVizMode,
+} from './StatBreakdownViz'
 import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
 import { DRAWER_BREAKDOWN_MODES, buildDynamicStatDetail } from '../utils/drawerFilters'
 import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
@@ -374,7 +379,16 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
 
   // Summary metrics for current filtered view
   const [statFocus, setStatFocus] = useState(null)
-  const [bankVizMode, setBankVizMode] = useState(() => readPreferredVizMode('wv_bank_viz_mode', 'bars'))
+  const [bankVizMode, setBankVizMode] = useState(() => readDefaultVizMode('bank'))
+  useEffect(() => {
+    const onDefaultChange = (event) => {
+      if (event?.detail?.scope === 'bank' && event.detail.mode) {
+        setBankVizMode(event.detail.mode)
+      }
+    }
+    window.addEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+    return () => window.removeEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+  }, [])
   const [bankBreakdownBy, setBankBreakdownBy] = useState('bank')
   const metrics = useMemo(() => {
     let totalDebit = 0
@@ -580,9 +594,10 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 }}>
                             <input
                               type="checkbox"
+                              className="is-danger-check"
                               checked={dup.selected}
                               onChange={() => {}}
-                              style={{ accentColor: 'var(--fin-negative)', width: 15, height: 15, cursor: 'pointer', flexShrink: 0 }}
+                              style={{ cursor: 'pointer', flexShrink: 0 }}
                             />
                             <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--fin-negative)', background: 'var(--bg-card)', border: '1px solid var(--fin-negative-border)', padding: '1px 6px', borderRadius: 99, flexShrink: 0 }}>
                               Copy
@@ -697,24 +712,19 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
         {bankOverviewDetail && bankOverviewDetail.breakdown?.length > 0 && (
           <section className="overview-card bank-viz-card" aria-label="Bank breakdown overview">
             <div className="sd-breakdown-bar">
-              <label className="sd-criterion-select-wrap">
-                <span>By</span>
-                <select
-                  aria-label="Bank breakdown criteria"
-                  value={bankBreakdownBy}
-                  onChange={(e) => setBankBreakdownBy(e.target.value)}
-                >
-                  {DRAWER_BREAKDOWN_MODES.bank.map((bm) => (
-                    <option key={bm.id} value={bm.id}>{bm.label}</option>
-                  ))}
-                </select>
-              </label>
+              <AppSelect
+                size="compact"
+                prefix="By"
+                ariaLabel="Bank breakdown criteria"
+                value={bankBreakdownBy}
+                onChange={setBankBreakdownBy}
+                align="start"
+                minWidth={142}
+                options={DRAWER_BREAKDOWN_MODES.bank.map((bm) => ({ value: bm.id, label: bm.label }))}
+              />
               <VizModeSwitch
                 value={bankVizMode}
-                onChange={(next) => {
-                  setBankVizMode(next)
-                  savePreferredVizMode(next, 'wv_bank_viz_mode')
-                }}
+                onChange={setBankVizMode}
                 ariaLabel="Bank chart style"
               />
             </div>

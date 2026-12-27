@@ -1,9 +1,14 @@
 import useToolDialog from './useToolDialog'
 import { createPortal } from 'react-dom'
+import AppSelect from './AppSelect.jsx'
 import './admin-panel.css'
 
 function Field({ label, children }) {
   return <label className="admin-field"><span>{label}</span>{children}</label>
+}
+
+function SelectField({ label, children }) {
+  return <div className="admin-field"><span>{label}</span>{children}</div>
 }
 
 function DrawerSection({ title, summary, tone, defaultOpen = false, children }) {
@@ -81,26 +86,25 @@ export default function AdminPanelView({
             {showQuickActivate && <section className="admin-inline-panel">
               <h4>Account access</h4>
               <Field label="Email or user ID"><input value={manualUser} onChange={event => onManualUserChange(event.target.value)} /></Field>
-              <div className="admin-inline-actions"><select aria-label="Activation plan" value={manualPlan} onChange={event => onManualPlanChange(event.target.value)}>
+              <div className="admin-inline-actions"><AppSelect ariaLabel="Activation plan" value={manualPlan} onChange={onManualPlanChange} minWidth={158}>
                 <option value="monthly">Pro · 30 days</option><option value="yearly">Pro · 1 year</option>
                 {[7, 15, 60, 90, 180].map(days => <option key={days} value={days}>Pro · {days} days</option>)}
                 <option value="ultra_monthly">Ultra · 30 days</option><option value="ultra_yearly">Ultra · 1 year</option>
-              </select><button type="button" disabled={manualSubmitting || !manualUser.trim()} onClick={() => onManualSet('active')}>Activate</button><button type="button" className="admin-danger" disabled={manualSubmitting || !manualUser.trim()} onClick={() => onManualSet('revoked')}>Deactivate</button></div>
+              </AppSelect><button type="button" disabled={manualSubmitting || !manualUser.trim()} onClick={() => onManualSet('active')}>Activate</button><button type="button" className="admin-danger" disabled={manualSubmitting || !manualUser.trim()} onClick={() => onManualSet('revoked')}>Deactivate</button></div>
             </section>}
             {showSyncPanel && <section className="admin-inline-panel"><h4>Import users</h4><Field label="Email addresses, separated by commas or new lines"><textarea rows={3} value={syncEmails} onChange={event => onSyncEmailsChange(event.target.value)} /></Field><button type="button" disabled={syncing || !syncEmails.trim()} onClick={onSyncUsers}>{syncing ? 'Importing…' : 'Import'}</button></section>}
             <div className="admin-account-list" aria-label="Accounts">
               {accounts.map(account => <article className="admin-account-row" key={account.id || account.userId || account.email}>
                 <div className="admin-account-copy"><strong title={account.email || account.userId}>{account.email || account.userId}</strong><span>{account.isSuperAdmin ? 'Administrator' : (account.plan || 'No plan').replaceAll('_', ' ')}{account.expiresDate && ` · Ends ${account.expiresDate.toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'})}`}</span></div>
                 <span className={`admin-status is-${account.isActive ? 'active' : account.isPending ? 'pending' : 'inactive'}`}>{account.isActive ? 'Active' : account.isPending ? 'Pending' : 'Inactive'}</span>
-                <select aria-label={`Actions for ${account.email || account.userId}`} className="admin-account-actions" value="" disabled={manualSubmitting} onChange={event => onAccountAction(event.target.value, account)}>
-                  <option value="" disabled>Actions</option>
+                <AppSelect ariaLabel={`Actions for ${account.email || account.userId}`} className="admin-account-actions" value="" placeholder="Actions" resetOnSelect disabled={manualSubmitting} align="end" minWidth={172} onChange={val => onAccountAction(val, account)}>
                   <option value="monthly">{account.isActive ? 'Extend 30 days' : 'Activate 30 days'}</option>
                   <option value="yearly">{account.isActive ? 'Extend 1 year' : 'Activate 1 year'}</option>
                   <option value="custom">Custom duration…</option>
                   {!account.isSuperAdmin && <option value="nudge">WhatsApp reminder</option>}
-                  {!account.isSuperAdmin && account.isActive && <option value="deactivate">Deactivate</option>}
-                  {!account.isSuperAdmin && <option value="delete">Delete account…</option>}
-                </select>
+                  {!account.isSuperAdmin && account.isActive && <option value="deactivate" data-tone="danger">Deactivate</option>}
+                  {!account.isSuperAdmin && <option value="delete" data-tone="danger">Delete account…</option>}
+                </AppSelect>
               </article>)}
               {!accounts.length && <p className="admin-empty">{loading ? 'Loading accounts…' : 'No accounts match this filter.'}</p>}
             </div>
@@ -135,13 +139,13 @@ export default function AdminPanelView({
 
               <DrawerSection title="Announcement" summary={announcementSummary} tone={settings.announcement?.trim() ? 'active' : undefined}>
                 <div className="admin-announcement-grid">
-                  <Field label="Type">
-                    <select value={settings.announcementType} onChange={event => onSettingChange('announcementType', event.target.value)}>
+                  <SelectField label="Type">
+                    <AppSelect ariaLabel="Announcement type" value={settings.announcementType} onChange={val => onSettingChange('announcementType', val)} minWidth={132}>
                       <option value="info">Info</option>
                       <option value="warning">Warning</option>
                       <option value="success">Success</option>
-                    </select>
-                  </Field>
+                    </AppSelect>
+                  </SelectField>
                   <Field label="Message">
                     <input value={settings.announcement} onChange={event => onSettingChange('announcement', event.target.value)} placeholder="Leave empty to hide" />
                   </Field>
@@ -155,13 +159,13 @@ export default function AdminPanelView({
                 </div>
                 {settings.razorpayEnabled && (
                   <div className="admin-grid">
-                    <Field label="Razorpay mode"><select value={settings.razorpayMode} onChange={event => onSettingChange('razorpayMode', event.target.value)}><option value="test">Test</option><option value="live">Live</option></select></Field>
+                    <SelectField label="Razorpay mode"><AppSelect ariaLabel="Razorpay mode" value={settings.razorpayMode} onChange={val => onSettingChange('razorpayMode', val)} minWidth={140}><option value="test">Test</option><option value="live">Live</option></AppSelect></SelectField>
                     <Field label="Key ID"><input value={settings.razorpayKeyId} onChange={event => onSettingChange('razorpayKeyId', event.target.value)} /></Field>
                   </div>
                 )}
                 {settings.cashfreeEnabled && (
                   <div className="admin-grid">
-                    <Field label="Cashfree mode"><select value={settings.cashfreeMode} onChange={event => onSettingChange('cashfreeMode', event.target.value)}><option value="sandbox">Sandbox</option><option value="production">Production</option></select></Field>
+                    <SelectField label="Cashfree mode"><AppSelect ariaLabel="Cashfree mode" value={settings.cashfreeMode} onChange={val => onSettingChange('cashfreeMode', val)} minWidth={140}><option value="sandbox">Sandbox</option><option value="production">Production</option></AppSelect></SelectField>
                     <Field label="App ID"><input value={settings.cashfreeAppId} onChange={event => onSettingChange('cashfreeAppId', event.target.value)} /></Field>
                   </div>
                 )}

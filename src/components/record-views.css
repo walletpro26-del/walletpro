@@ -61,7 +61,7 @@
 .bank-summary-amount.is-positive { color: var(--fin-positive); }
 .bank-summary-amount.is-negative { color: var(--fin-negative); }
 
-.bank-record-row { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--border-color); transition: background 0.12s ease; }
+.bank-record-row { display: flex; flex-direction: column; gap: 2px; padding: 6px var(--content-pad-x, 8px); border-bottom: 1px solid var(--border-color); transition: background 0.12s ease; }
 .bank-record-row:hover { background: var(--bg-subtle); }
 .bank-record-row:last-child { border-bottom: 0; }
 .bank-record-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
@@ -76,7 +76,7 @@
 
 
 /* ── Reports View ───────────────────────────────────────────── */
-.reports-view .report-card { padding: 12px; margin-bottom: 12px; border-radius: 14px; box-shadow: none; background: var(--bg-card); border: 1px solid var(--border-color); }
+.reports-view .report-card { padding: 8px; margin-bottom: 6px; border-radius: 0; box-shadow: none; background: transparent; border: 0; border-bottom: 1px solid var(--border-color); }
 .reports-view .report-card > :last-child { margin-bottom: 0 !important; }
 .reports-view .report-title { font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; color: var(--text-primary); letter-spacing: -0.15px; }
 .reports-view .report-compact-header { margin-bottom: 12px; gap: 8px; }
@@ -97,7 +97,9 @@
 .report-filters-drawer .report-type-switcher { margin: 0; }
 .report-drawer-header { justify-content: flex-start; align-items: center; gap: 8px; }
 .report-export-scope { display: grid; gap: 5px; font-size: 12px; font-weight: 600; }
-.report-export-scope select { width: 100%; min-height: 38px; padding: 6px 8px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-subtle); color: var(--text-primary); font: inherit; }
+.report-export-scope select { width: 100%; min-height: 38px; padding: 6px 26px 6px 9px; border: 1px solid var(--border-color); border-radius: 8px; background-color: var(--bg-subtle); color: var(--text-primary); font: inherit; }
+.report-export-scope .app-select { width: 100%; }
+.report-export-scope .app-select-trigger { min-height: 38px; padding: 6px 9px 6px 10px; border-radius: 8px; background-color: var(--bg-subtle); font-size: 12.5px; }
 
 /* Filters Drawer Contents */
 .filter-drawer-section { display: flex; flex-direction: column; gap: 9px; }
@@ -125,15 +127,16 @@
 .report-range-controls { margin-bottom: 10px; }
 .report-period-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 10.5px; font-weight: 600; }
 .report-select-wrap { position: relative; display: flex; align-items: center; }
-.report-period-field select { width: 100%; min-height: 36px; padding: 7px 10px 7px 11px; border: 1px solid var(--border-color); border-radius: 9px; font: inherit; font-size: 12.5px; font-weight: 550; background: var(--bg-input); color: var(--text-primary); cursor: pointer; outline: none; }
+.report-period-field select { width: 100%; min-height: 36px; padding: 7px 26px 7px 11px; border: 1px solid var(--border-color); border-radius: 9px; font: inherit; font-size: 12.5px; font-weight: 550; background-color: var(--bg-input); color: var(--text-primary); cursor: pointer; outline: none; }
 .report-period-field select:focus { border-color: var(--accent-400); box-shadow: 0 0 0 3px var(--focus-ring); }
-.report-select-chevron { position: absolute; right: 10px; pointer-events: none; color: var(--text-muted); display: inline-flex; align-items: center; }
+.report-select-chevron { display: none; }
 .report-range-controls .date-range-row { margin-top: 8px; }
 
 .reports-view .multi-select { margin-bottom: 0; }
 .reports-view .multi-select-label { font-size: 10.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
 .reports-view .multi-select-trigger { width: 100%; min-height: 36px; padding: 7px 10px 7px 11px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-input); font: inherit; font-size: 12.5px; font-weight: 550; color: var(--text-primary); gap: 6px; }
-.reports-view .multi-select-trigger:hover { border-color: var(--accent-300); }
+.reports-view .multi-select-trigger:hover { border-color: var(--accent-border); }
+.reports-view .multi-select-trigger[aria-expanded="true"] { border-color: var(--accent-600); background: var(--accent-50); color: var(--accent-700); }
 .reports-view .multi-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reports-view .multi-select-trigger .filter-placeholder { font-size: 12px !important; font-weight: 500 !important; color: var(--text-secondary); }
 
@@ -252,10 +255,10 @@
 .reports-view .report-search-wrap input { width: 100%; min-height: 34px; padding: 6px 26px 6px 30px; font: inherit; font-size: 12px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text-primary); outline: none; box-sizing: border-box; }
 .reports-view .report-search-wrap input:focus { border-color: var(--accent-400); box-shadow: 0 0 0 3px var(--focus-ring); }
 
-.reports-view .breakdown-list { border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); overflow: hidden; }
+.reports-view .breakdown-list { margin-inline: calc(-1 * var(--content-pad-x, 8px)); border: 0; border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); border-radius: 0; background: transparent; overflow: hidden; }
 .reports-view .breakdown-group { margin-bottom: 0; border-bottom: 1px solid var(--border-color); }
 .reports-view .breakdown-group:last-child { border-bottom: 0; }
-.reports-view .breakdown-header { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 7px 10px; border: 0; border-radius: 0; box-shadow: none; background: transparent; cursor: pointer; transition: background 0.14s ease; }
+.reports-view .breakdown-header { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 6px var(--content-pad-x, 8px); border: 0; border-radius: 0; box-shadow: none; background: transparent; cursor: pointer; transition: background 0.14s ease; }
 .reports-view .breakdown-header:hover { background: var(--bg-subtle); }
 .reports-view .breakdown-top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .reports-view .breakdown-header .group-name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

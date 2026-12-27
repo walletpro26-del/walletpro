@@ -1,11 +1,28 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { buildExpenseOverview, buildLendingOverview, formatCompactINR, formatINR } from '../utils/overviewStats'
-import StatBreakdownViz, { VizModeSwitch, readPreferredVizMode, savePreferredVizMode } from './StatBreakdownViz'
+import StatBreakdownViz, {
+  VIZ_DEFAULT_CHANGE_EVENT,
+  VizModeSwitch,
+  readDefaultVizMode,
+} from './StatBreakdownViz'
 
 export default function OverviewStats({ mode, items = [], onSelectDetail }) {
   const [view, setView] = useState(mode === 'expense' ? 'months' : 'balances')
-  const vizKey = `wv_overview_viz_${mode}`
-  const [vizOverride, setVizOverride] = useState(() => readPreferredVizMode(vizKey, ''))
+  const [vizMode, setVizMode] = useState(() => readDefaultVizMode(mode))
+
+  useEffect(() => {
+    setVizMode(readDefaultVizMode(mode))
+  }, [mode])
+
+  useEffect(() => {
+    const onDefaultChange = (event) => {
+      if (event?.detail?.scope === mode && event.detail.mode) {
+        setVizMode(event.detail.mode)
+      }
+    }
+    window.addEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+    return () => window.removeEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+  }, [mode])
 
   const data = useMemo(() => {
     if (!items.length) return null
@@ -15,14 +32,12 @@ export default function OverviewStats({ mode, items = [], onSelectDetail }) {
   if (!data || !data.totalCount) return null
 
   const handleVizChange = (next) => {
-    setVizOverride(next)
-    savePreferredVizMode(next, vizKey)
+    setVizMode(next)
   }
 
   if (mode === 'expense') {
     const activeView = view === 'categories' ? 'categories' : 'months'
-    const defaultViz = activeView === 'months' ? 'columns' : 'bars'
-    const effectiveViz = vizOverride || defaultViz
+    const effectiveViz = vizMode
     const subtitle = activeView === 'months'
       ? `Avg ${formatCompactINR(data.avgMonthly)}/mo · ${data.currentMonthCount} this month`
       : `${data.scope} · ${formatCompactINR(data.scopeTotal)}`
@@ -119,8 +134,7 @@ export default function OverviewStats({ mode, items = [], onSelectDetail }) {
   }
 
   const activeView = view === 'flow' ? 'flow' : 'balances'
-  const defaultViz = activeView === 'flow' ? 'columns' : 'bars'
-  const effectiveViz = vizOverride || defaultViz
+  const effectiveViz = vizMode
   const subtitle = activeView === 'balances'
     ? (data.openPeopleCount ? `${data.openPeopleCount} open ${data.openPeopleCount === 1 ? 'balance' : 'balances'}` : 'All balances settled')
     : 'Cash out vs cash in'

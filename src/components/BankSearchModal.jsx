@@ -3,6 +3,7 @@ import { useState, useEffect, useId, useMemo, useRef, useDeferredValue } from 'r
 import { createPortal } from 'react-dom'
 import EntryDrawer from './EntryDrawer'
 import FloatingPanel from './FloatingPanel'
+import AppSelect from './AppSelect.jsx'
 import { db, auth } from '../firebase'
 import { collection, getDocs, query, where, writeBatch, doc, addDoc, Timestamp, deleteDoc } from 'firebase/firestore'
 import { saveSnapshot, loadSnapshot, invalidateSnapshot } from '../api/localCache'
@@ -1051,9 +1052,10 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
                           <input
                             type="checkbox"
+                            className="is-danger-check"
                             checked={dup.selected}
                             onChange={() => {}}
-                            style={{ accentColor: '#ef4444', width: 15, height: 15, cursor: 'pointer' }}
+                            style={{ cursor: 'pointer' }}
                           />
                           <span style={{ fontSize: 9, fontWeight: 800, color: '#b91c1c', background: '#ffe4e6', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
                             DUPLICATE COPY
@@ -1206,14 +1208,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             </p>
 
             {/* Source Bank Select */}
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, marginBottom: 4, color: 'var(--text-secondary)' }}>
+            <div className="merge-field" style={{ marginBottom: 12 }}>
+              <span style={{ display: 'block', fontSize: 11, fontWeight: 700, marginBottom: 4, color: 'var(--text-secondary)' }}>
                 1. Select Source Bank to Rename (Existing)
-              </label>
-              <select
+              </span>
+              <AppSelect
+                ariaLabel="Source bank to rename"
                 value={mergeSourceBank}
-                onChange={(e) => setMergeSourceBank(e.target.value)}
-                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border-color)', fontSize: 12, background: 'var(--bg-subtle)' }}
+                onChange={setMergeSourceBank}
+                minWidth={220}
+                searchable={Object.keys(latestByBank).length > 8}
               >
                 {Object.keys(latestByBank).map((b) => {
                   const cnt = (allRecords || []).filter((r) => r.bank.toLowerCase() === b.toLowerCase()).length
@@ -1223,24 +1227,27 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                     </option>
                   )
                 })}
-              </select>
+              </AppSelect>
             </div>
 
             {/* Target Bank Select / Input */}
-            <div style={{ marginBottom: 14 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, marginBottom: 4, color: 'var(--text-secondary)' }}>
+            <div className="merge-field" style={{ marginBottom: 14 }}>
+              <span style={{ display: 'block', fontSize: 11, fontWeight: 700, marginBottom: 4, color: 'var(--text-secondary)' }}>
                 2. Select or Type Target Bank Name (Destination)
-              </label>
-              <select
+              </span>
+              <AppSelect
+                ariaLabel="Target bank name"
                 value={mergeTargetBank}
-                onChange={(e) => setMergeTargetBank(e.target.value)}
-                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border-color)', fontSize: 12, background: 'var(--bg-subtle)', marginBottom: 6 }}
+                onChange={setMergeTargetBank}
+                minWidth={220}
+                searchable={Object.keys(latestByBank).length > 8}
+                style={{ marginBottom: 6 }}
               >
                 {Object.keys(latestByBank).map((b) => (
                   <option key={b} value={b}>{b}</option>
                 ))}
                 <option value="__custom__">+ Custom Bank Name...</option>
-              </select>
+              </AppSelect>
 
               {(mergeTargetBank === '__custom__' || !Object.keys(latestByBank).includes(mergeTargetBank)) && (
                 <input

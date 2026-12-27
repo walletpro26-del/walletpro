@@ -141,249 +141,224 @@ export default function TransactionModal({ item, allLending = [], onClose, onEdi
           </div>
 
           <div className="modal-body custom-scrollbar">
-            <div className="amount-display">
-              <span className="amount-type">Amount</span>
-              <div className="amount-value" style={{ color: isBank ? (item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)') : undefined }}>
-                {isBank ? (item.debit ? `-₹${parseFloat(item.debit).toLocaleString('en-IN')}` : `+₹${parseFloat(item.credit || 0).toLocaleString('en-IN')}`) : `₹${(item.amount || 0).toLocaleString('en-IN')}`}
+            <div className="txn-summary-band">
+              <div className="txn-summary-meta">
+                <span className="txn-kind-tag">
+                  {isBank ? (item.debit ? 'Bank debit' : 'Bank credit') : isLending ? 'Lending' : 'Expense'}
+                </span>
+                {!isBank && item.paymentMode && (
+                  <span className="txn-summary-sub">{item.paymentMode}</span>
+                )}
+                {isBank && item.bank && (
+                  <span className="txn-summary-sub">{item.bank}</span>
+                )}
+              </div>
+              <div
+                className="txn-summary-amount"
+                style={{ color: isBank ? (item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)') : undefined }}
+              >
+                {isBank
+                  ? (item.debit ? `−₹${parseFloat(item.debit).toLocaleString('en-IN')}` : `+₹${parseFloat(item.credit || 0).toLocaleString('en-IN')}`)
+                  : `₹${(item.amount || 0).toLocaleString('en-IN')}`}
               </div>
             </div>
 
-            <div className="detail-grid">
-              {isBank ? (
-                <>
-                  <div className="detail-item">
-                    <label>Transaction Type</label>
-                    <span style={{ fontWeight: 650, color: item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
-                      {item.debit ? 'Debit (Withdrawal)' : 'Credit (Deposit)'}
-                    </span>
-                  </div>
-                  {item.balance != null && item.balance !== '' && (
-                    <div className="detail-item">
-                      <label>Balance After Txn</label>
-                      <span>₹{parseFloat(item.balance).toLocaleString('en-IN')}</span>
-                    </div>
-                  )}
-                  <div className="detail-item transaction-detail-wide">
-                    <label>Description</label>
-                    <span>{item.description || item.details || '—'}</span>
-                  </div>
-                </>
-              ) : isLending ? (
-                <>
-                  <div className="detail-item">
-                    <label>Person</label>
-                    <span>
-                      {item.person || '—'}
-                      {contactSummary && (
-                        <small className="transaction-person-contact">{contactSummary}</small>
-                      )}
-                    </span>
-                  </div>
-                  {item.type && item.type !== typeLabel && <div className="detail-item">
-                    <label>Type</label>
-                    <span>{item.type}</span>
-                  </div>}
-                  {effectiveContact.mobileNo && (
-                    <div className="detail-item">
-                      <label>Mobile (WhatsApp)</label>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--fin-positive)' }}>
-                        <i className="fab fa-whatsapp" />
-                        {effectiveContact.mobileNo}
-                      </span>
-                    </div>
-                  )}
-                  {effectiveContact.email && (
-                    <div className="detail-item">
-                      <label>Email Address</label>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)' }}>
-                        <i className="fas fa-envelope" style={{ color: 'var(--text-muted)' }} />
-                        {effectiveContact.email}
-                      </span>
-                    </div>
-                  )}
-                  {item.remarks && <div className="detail-item transaction-detail-wide">
-                    <label>Remarks</label>
-                    <span>{item.remarks}</span>
-                  </div>}
-                </>
-              ) : (
-                <>
-                  <div className="detail-item">
-                    <label>For Whom</label>
-                    <span>{recipient}</span>
-                  </div>
-                  <div className="detail-item">
-                    <label>Payment</label>
-                    <span>{item.paymentMode || '—'}</span>
-                  </div>
-                  {item.details && <div className="detail-item transaction-detail-wide">
-                    <label>Details</label>
-                    <span>{item.details}</span>
-                  </div>}
-                  {item.remarks && (
-                    <div className="detail-item transaction-detail-wide">
-                      <label>Remarks</label>
-                      <span>{item.remarks}</span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+            <table className="txn-detail-table" aria-label="Entry details">
+              <tbody>
+                {isBank ? (
+                  <>
+                    <tr>
+                      <th scope="row">Flow</th>
+                      <td style={{ fontWeight: 650, color: item.debit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
+                        {item.debit ? 'Debit (Withdrawal)' : 'Credit (Deposit)'}
+                      </td>
+                    </tr>
+                    {item.balance != null && item.balance !== '' && (
+                      <tr>
+                        <th scope="row">Balance</th>
+                        <td className="is-num">₹{parseFloat(item.balance).toLocaleString('en-IN')}</td>
+                      </tr>
+                    )}
+                    <tr>
+                      <th scope="row">Description</th>
+                      <td>{item.description || item.details || '—'}</td>
+                    </tr>
+                  </>
+                ) : isLending ? (
+                  <>
+                    <tr>
+                      <th scope="row">Person</th>
+                      <td>
+                        <span>{item.person || '—'}</span>
+                        {contactSummary && (
+                          <small className="transaction-person-contact">{contactSummary}</small>
+                        )}
+                      </td>
+                    </tr>
+                    {item.type && item.type !== typeLabel && (
+                      <tr>
+                        <th scope="row">Type</th>
+                        <td>{item.type}</td>
+                      </tr>
+                    )}
+                    {effectiveContact.mobileNo && (
+                      <tr>
+                        <th scope="row">Mobile</th>
+                        <td className="is-num" style={{ color: 'var(--fin-positive)' }}>
+                          {effectiveContact.mobileNo}
+                        </td>
+                      </tr>
+                    )}
+                    {effectiveContact.email && (
+                      <tr>
+                        <th scope="row">Email</th>
+                        <td>{effectiveContact.email}</td>
+                      </tr>
+                    )}
+                    {item.remarks && (
+                      <tr>
+                        <th scope="row">Remarks</th>
+                        <td>{item.remarks}</td>
+                      </tr>
+                    )}
+                    <tr>
+                      <th scope="row">Bank proof</th>
+                      <td className={bankMatches.length > 0 ? 'is-positive' : 'is-muted'}>
+                        {bankMatches.length > 0
+                          ? `${bankMatches.length} matched · ${bankMatches[0].confidence}% top`
+                          : 'No matching bank entry'}
+                      </td>
+                    </tr>
+                  </>
+                ) : (
+                  <>
+                    <tr>
+                      <th scope="row">For whom</th>
+                      <td>{recipient}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Payment</th>
+                      <td>{item.paymentMode || '—'}</td>
+                    </tr>
+                    {item.details && (
+                      <tr>
+                        <th scope="row">Details</th>
+                        <td>{item.details}</td>
+                      </tr>
+                    )}
+                    {item.remarks && (
+                      <tr>
+                        <th scope="row">Remarks</th>
+                        <td>{item.remarks}</td>
+                      </tr>
+                    )}
+                    <tr>
+                      <th scope="row">Bank proof</th>
+                      <td className={bankMatches.length > 0 ? 'is-positive' : 'is-muted'}>
+                        {bankMatches.length > 0
+                          ? `${bankMatches.length} matched · ${bankMatches[0].confidence}% top`
+                          : 'No matching bank entry'}
+                      </td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
 
             {/* Attachment */}
             {(item.hasAttachment || attachmentData || loadingAttachment || attachmentError) && (
-              <div style={{ marginTop: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                    Attachment
-                  </span>
+              <div className="txn-section-block">
+                <div className="txn-section-head">
+                  <span>Attachment</span>
                   {attachmentSuccess && (
-                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--emerald-600)' }}>
-                      {attachmentSuccess}
-                    </span>
+                    <span className="txn-section-status">{attachmentSuccess}</span>
                   )}
                 </div>
 
                 {loadingAttachment && (
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <i className="fas fa-spinner fa-spin"></i> Fetching attachment data...
-                  </div>
+                  <div className="txn-attachment-loading">Fetching attachment…</div>
                 )}
 
                 {attachmentError && (
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--red-600)', background: 'var(--red-50)', padding: '8px 12px', borderRadius: 'var(--radius-sm)' }}>
-                    {attachmentError}
-                  </div>
+                  <div className="txn-attachment-error">{attachmentError}</div>
                 )}
 
                 {!loadingAttachment && attachmentData && (
-                  <div
-                    style={{
-                      borderRadius: 'var(--radius-md)', overflow: 'hidden', border: '1px solid var(--border-color)',
-                      cursor: 'pointer', maxHeight: 200,
-                    }}
+                  <button
+                    type="button"
+                    className="txn-attachment-preview"
                     onClick={() => setFullscreen(true)}
                   >
                     {attachmentData.includes('application/pdf') ? (
-                      <div style={{ padding: 16, textAlign: 'center', background: 'var(--slate-50)' }}>
-                        <i className="fas fa-file-pdf" style={{ fontSize: 32, color: 'var(--red-500)' }}></i>
-                        <div style={{ fontSize: 11, marginTop: 6, fontWeight: 600 }}>{item.fileName || 'PDF Attachment (Tap to view)'}</div>
+                      <div className="txn-pdf-tile">
+                        <strong>PDF</strong>
+                        <span>{item.fileName || 'PDF Attachment (Tap to view)'}</span>
                       </div>
                     ) : (
-                      <img src={attachmentData} alt="Receipt" style={{ width: '100%', objectFit: 'cover', maxHeight: 200 }} />
+                      <img src={attachmentData} alt="Receipt" />
                     )}
-                  </div>
+                  </button>
                 )}
               </div>
             )}
 
-            {/* Bank Proof Match Section */}
-            {bankMatches.length > 0 ? (
-              <div style={{ marginTop: 14, borderTop: '1px solid var(--border-color)', paddingTop: 12 }}>
-                <div style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <i className="fas fa-university" style={{ color: 'var(--accent-600)' }} /> Bank Proofs ({bankMatches.length})
-                  </span>
-                  <span style={{ fontSize: 8.5, color: 'var(--text-muted)' }}>Sorted by Match %</span>
+            {/* Bank Proof Match Table */}
+            {bankMatches.length > 0 && (
+              <div className="txn-section-block">
+                <div className="txn-section-head">
+                  <span>Bank proofs ({bankMatches.length})</span>
+                  <span className="txn-section-hint">By match %</span>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }} className="custom-scrollbar">
-                  {displayBankMatches.map((m, idx) => {
-                    const b = m.bankTransaction
-                    const amt = (b.debit || b.credit || 0).toLocaleString('en-IN')
-                    const isDebit = b.debit > 0
-                    const conf = m.confidence
-                    const badgeBg = conf >= 95 ? 'rgba(16,185,129,0.14)' : 'var(--accent-50)'
-                    const badgeColor = conf >= 95 ? '#059669' : 'var(--accent-700)'
-                    const badgeBorder = conf >= 95 ? 'rgba(16,185,129,0.35)' : 'var(--accent-200)'
-
-                    return (
-                      <div
-                        key={idx}
-                        style={{
-                          padding: '8px 10px',
-                          borderRadius: 8,
-                          background: 'var(--bg-subtle, #f8fafc)',
-                          border: '1px solid var(--border-color, #e2e8f0)',
-                          fontSize: 10.5,
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                          <span style={{ fontWeight: 650, color: 'var(--text-primary)', fontSize: 11 }}>
-                            {b.bank || 'Bank Statement'}
-                          </span>
-                          <span style={{ fontSize: 9.5, fontWeight: 650, color: badgeColor, background: badgeBg, padding: '1px 7px', borderRadius: 99, border: `1px solid ${badgeBorder}` }}>
-                            Verified ({conf}%)
-                          </span>
-                        </div>
-
-                        <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginBottom: 3, fontWeight: 450, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={b.description || b.narration}>
-                          {b.description || b.narration || 'Bank Entry'}
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: 'var(--text-muted)' }}>
-                          <span>{new Date(b.dateObj || b.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                          <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: isDebit ? 'var(--fin-negative)' : 'var(--fin-positive)' }}>
-                            {isDebit ? `-₹${amt}` : `+₹${amt}`} {b.balance ? `(Bal ₹${b.balance.toLocaleString('en-IN')})` : ''}
-                          </span>
-                        </div>
-
-                        {/* Match Reasons Chips */}
-                        {m.reasons && m.reasons.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 4 }}>
-                            {m.reasons.map((r, rIdx) => (
-                              <span
-                                key={rIdx}
-                                style={{
-                                  fontSize: 8,
-                                  fontWeight: 700,
-                                  padding: '1px 5px',
-                                  borderRadius: 4,
-                                  background: 'var(--accent-50)',
-                                  color: 'var(--accent-700)',
-                                  border: '1px solid var(--accent-200)',
-                                }}
-                              >
-                                ✓ {r}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
+                <div className="txn-proof-wrap custom-scrollbar">
+                  <table className="txn-proof-table" aria-label="Matched bank entries">
+                    <tbody>
+                      {displayBankMatches.map((m, idx) => {
+                        const b = m.bankTransaction
+                        const amt = (b.debit || b.credit || 0).toLocaleString('en-IN')
+                        const isDebit = b.debit > 0
+                        const conf = m.confidence
+                        return (
+                          <tr key={idx}>
+                            <td className="txn-proof-main">
+                              <div className="txn-proof-top">
+                                <strong>{b.bank || 'Bank Statement'}</strong>
+                                <span className={`txn-proof-badge${conf >= 95 ? ' is-high' : ''}`}>{conf}%</span>
+                              </div>
+                              <div className="txn-proof-desc" title={b.description || b.narration}>
+                                {b.description || b.narration || 'Bank Entry'}
+                              </div>
+                              <div className="txn-proof-meta">
+                                <span>{new Date(b.dateObj || b.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                                {m.reasons?.length > 0 && (
+                                  <span className="txn-proof-reasons">{m.reasons.join(' · ')}</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className={`txn-proof-amt ${isDebit ? 'is-negative' : 'is-positive'}`}>
+                              <div>{isDebit ? `−₹${amt}` : `+₹${amt}`}</div>
+                              {b.balance ? <small>Bal ₹{b.balance.toLocaleString('en-IN')}</small> : null}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
                 </div>
 
-                {/* Show All Matches Toggle */}
                 {bankMatches.length > 3 && (
                   <button
                     type="button"
+                    className="txn-proof-toggle"
                     onClick={() => setShowAllBankMatches(!showAllBankMatches)}
-                    style={{
-                      width: '100%',
-                      padding: '5px',
-                      marginTop: 6,
-                      borderRadius: 6,
-                      border: '1px solid var(--accent-200)',
-                      background: 'var(--accent-50)',
-                      color: 'var(--accent-700)',
-                      fontSize: 9.5,
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 4,
-                      transition: 'all 0.15s',
-                    }}
                   >
                     {showAllBankMatches
-                      ? '▲ Show Top 3 Matches Only'
-                      : `▼ Show Top Matches (${bankMatches.length} available)`}
+                      ? 'Show top 3 matches'
+                      : `Show more matches (${bankMatches.length} total)`}
                   </button>
                 )}
               </div>
-            ) : !isBank && <p className="transaction-bank-status">No matching bank entry</p>}
+            )}
           </div>
 
           <div className="modal-footer">

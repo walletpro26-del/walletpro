@@ -1,5 +1,6 @@
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
+import AppSelect from './AppSelect.jsx'
 import WalletVibeLogo from './WalletVibeLogo.jsx'
 import { lazy, Suspense, useState, useEffect, useMemo, useRef, memo } from 'react'
 import { createPortal, flushSync } from 'react-dom'
@@ -14,7 +15,11 @@ import './record-views.css'
 import { showAlert } from './CustomDialogModal'
 import useToolDialog from './useToolDialog'
 import StatDetailDrawer from './StatDetailDrawer'
-import StatBreakdownViz, { VizModeSwitch, readPreferredVizMode, savePreferredVizMode } from './StatBreakdownViz'
+import StatBreakdownViz, {
+  VIZ_DEFAULT_CHANGE_EVENT,
+  VizModeSwitch,
+  readDefaultVizMode,
+} from './StatBreakdownViz'
 import {
   buildExpenseStatDetail,
   buildLendingStatDetail,
@@ -50,7 +55,16 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
   const [reportStatStack, setReportStatStack] = useState([])
-  const [reportVizMode, setReportVizMode] = useState(() => readPreferredVizMode('wv_reports_viz_mode', 'bars'))
+  const [reportVizMode, setReportVizMode] = useState(() => readDefaultVizMode('reports'))
+  useEffect(() => {
+    const onDefaultChange = (event) => {
+      if (event?.detail?.scope === 'reports' && event.detail.mode) {
+        setReportVizMode(event.detail.mode)
+      }
+    }
+    window.addEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+    return () => window.removeEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+  }, [])
   const [bankReportBreakdownBy, setBankReportBreakdownBy] = useState('bank')
   const [isPrinting, setIsPrinting] = useState(false)
 
@@ -1490,16 +1504,21 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
                 </div>
               </div>
               <div className="export-sheet-body custom-scrollbar">
-                <label className="report-export-scope">
-                  <span>Records to export</span>
-                  <select value={exportScope} onChange={event => setExportScope(event.target.value)}>
+                <div className="report-export-scope">
+                  <span id="report-export-scope-label">Records to export</span>
+                  <AppSelect
+                    ariaLabelledBy="report-export-scope-label"
+                    value={exportScope}
+                    onChange={setExportScope}
+                    minWidth={200}
+                  >
                     <option value="range">Current report</option>
                     <option value="full">All records</option>
                     <option value="expense">All expenses</option>
                     <option value="lending">All lending records</option>
                     <option value="bank">All bank transactions</option>
-                  </select>
-                </label>
+                  </AppSelect>
+                </div>
                 <div className="export-btn-pair" role="group" aria-label="Download format">
                   <button type="button" className="export-action-btn is-csv" onClick={() => { setExportMenuOpen(false); exportToExcelCSV(exportScope) }}>Download CSV</button>
                   <button type="button" className="export-action-btn is-pdf" disabled={downloading} onClick={async () => {
@@ -1729,10 +1748,7 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
             </div>
             <VizModeSwitch
               value={reportVizMode}
-              onChange={(next) => {
-                setReportVizMode(next)
-                savePreferredVizMode(next, 'wv_reports_viz_mode')
-              }}
+              onChange={setReportVizMode}
               ariaLabel="Expense report chart style"
             />
           </div>
@@ -1944,10 +1960,7 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
             <div className="section-title" style={{ margin: 0 }}>By Person</div>
             <VizModeSwitch
               value={reportVizMode}
-              onChange={(next) => {
-                setReportVizMode(next)
-                savePreferredVizMode(next, 'wv_reports_viz_mode')
-              }}
+              onChange={setReportVizMode}
               ariaLabel="Lending report chart style"
             />
           </div>
@@ -2113,24 +2126,19 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
                 return (
                   <div className="report-viz-panel" style={{ marginBottom: 10 }}>
                     <div className="sd-breakdown-bar" style={{ marginBottom: 6 }}>
-                      <label className="sd-criterion-select-wrap">
-                        <span>By</span>
-                        <select
-                          aria-label="Bank report breakdown criteria"
-                          value={bankReportBreakdownBy}
-                          onChange={(e) => setBankReportBreakdownBy(e.target.value)}
-                        >
-                          {DRAWER_BREAKDOWN_MODES.bank.map((bm) => (
-                            <option key={bm.id} value={bm.id}>{bm.label}</option>
-                          ))}
-                        </select>
-                      </label>
+                      <AppSelect
+                        size="compact"
+                        prefix="By"
+                        ariaLabel="Bank report breakdown criteria"
+                        value={bankReportBreakdownBy}
+                        onChange={setBankReportBreakdownBy}
+                        align="start"
+                        minWidth={142}
+                        options={DRAWER_BREAKDOWN_MODES.bank.map((bm) => ({ value: bm.id, label: bm.label }))}
+                      />
                       <VizModeSwitch
                         value={reportVizMode}
-                        onChange={(next) => {
-                          setReportVizMode(next)
-                          savePreferredVizMode(next, 'wv_reports_viz_mode')
-                        }}
+                        onChange={setReportVizMode}
                         ariaLabel="Bank report chart style"
                       />
                     </div>

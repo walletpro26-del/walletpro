@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import EntryDrawer from './EntryDrawer'
+import AppSelect from './AppSelect.jsx'
 import StatBreakdownViz, {
+  VIZ_DEFAULT_CHANGE_EVENT,
   VizModeSwitch,
-  readPreferredVizMode,
-  savePreferredVizMode,
+  readDefaultVizMode,
 } from './StatBreakdownViz'
 import {
   DRAWER_PERIOD_OPTIONS,
@@ -53,7 +54,20 @@ function CompactFacetButton({ id, label, options = [], selected = [], activeFace
     >
       <span className="sd-field-btn-label">{label}</span>
       <span className="sd-field-btn-val">{summarizeSelection(options, selected)}</span>
-      <span className="sd-field-caret" aria-hidden="true">▾</span>
+      <svg
+        className="sd-field-caret"
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
     </button>
   )
 }
@@ -128,7 +142,17 @@ export default function StatDetailDrawer({
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [activeFacet, setActiveFacet] = useState('')
   const [facetQuery, setFacetQuery] = useState('')
-  const [vizMode, setVizMode] = useState(readPreferredVizMode)
+  const [vizMode, setVizMode] = useState(() => readDefaultVizMode('drawer'))
+
+  useEffect(() => {
+    const onDefaultChange = (event) => {
+      if (event?.detail?.scope === 'drawer' && event.detail.mode) {
+        setVizMode(event.detail.mode)
+      }
+    }
+    window.addEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+    return () => window.removeEventListener(VIZ_DEFAULT_CHANGE_EVENT, onDefaultChange)
+  }, [])
   const [filters, setFilters] = useState(() => (
     isDynamic ? createInitialDrawerFilters(mode, { kind, ...(initialQuery || {}) }) : null
   ))
@@ -153,7 +177,6 @@ export default function StatDetailDrawer({
 
   const handleVizChange = (nextViz) => {
     setVizMode(nextViz)
-    savePreferredVizMode(nextViz)
   }
 
   const handleBreakdownClick = (action) => {
@@ -286,16 +309,16 @@ export default function StatDetailDrawer({
                 </button>
               )}
             </div>
-            <select
+            <AppSelect
+              size="compact"
               className="sd-sort-select"
-              aria-label="Sort entries"
+              ariaLabel="Sort entries"
+              align="end"
+              minWidth={132}
               value={filters.sortBy}
-              onChange={(e) => patchFilters({ sortBy: e.target.value })}
-            >
-              {DRAWER_SORT_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>{opt.label}</option>
-              ))}
-            </select>
+              onChange={(val) => patchFilters({ sortBy: val })}
+              options={DRAWER_SORT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
+            />
           </div>
 
           {visibleChips.length > 0 && (
@@ -328,32 +351,35 @@ export default function StatDetailDrawer({
           {filtersOpen && facets && (
             <div className="sd-filter-panel">
               <div className="sd-compact-grid">
-                <label className={`sd-compact-field${filters.period === 'month' ? '' : ' is-span-2'}`}>
-                  <span className="sd-compact-label">Period</span>
-                  <select
-                    aria-label="Period"
-                    value={filters.period}
-                    onChange={(e) => handlePeriodChange(e.target.value)}
-                  >
-                    {DRAWER_PERIOD_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>{PERIOD_SELECT_LABELS[opt.id] || opt.label}</option>
-                    ))}
-                  </select>
-                </label>
+                <AppSelect
+                  size="compact"
+                  prefix="Period"
+                  className={`sd-compact-select${filters.period === 'month' ? '' : ' is-span-2'}`}
+                  ariaLabel="Period"
+                  minWidth={154}
+                  value={filters.period}
+                  onChange={handlePeriodChange}
+                  options={DRAWER_PERIOD_OPTIONS.map((opt) => ({
+                    value: opt.id,
+                    label: PERIOD_SELECT_LABELS[opt.id] || opt.label,
+                  }))}
+                />
 
                 {filters.period === 'month' && facets.months?.length > 0 && (
-                  <label className="sd-compact-field">
-                    <span className="sd-compact-label">Month</span>
-                    <select
-                      aria-label="Choose month"
-                      value={filters.monthKey}
-                      onChange={(e) => patchFilters({ monthKey: e.target.value, limit: 25 })}
-                    >
-                      {facets.months.map((m) => (
-                        <option key={m.value} value={m.value}>{m.label} ({m.count})</option>
-                      ))}
-                    </select>
-                  </label>
+                  <AppSelect
+                    size="compact"
+                    prefix="Month"
+                    className="sd-compact-select"
+                    ariaLabel="Choose month"
+                    align="end"
+                    minWidth={164}
+                    value={filters.monthKey}
+                    onChange={(val) => patchFilters({ monthKey: val, limit: 25 })}
+                    options={facets.months.map((m) => ({
+                      value: m.value,
+                      label: `${m.label} (${m.count})`,
+                    }))}
+                  />
                 )}
 
                 {filters.period === 'custom' && (
@@ -415,79 +441,88 @@ export default function StatDetailDrawer({
                 ))}
 
                 {mode === 'expense' && facets.hasAttachments && (
-                  <label className="sd-compact-field">
-                    <span className="sd-compact-label">Receipt</span>
-                    <select
-                      aria-label="Receipt filter"
-                      value={filters.hasAttachment}
-                      onChange={(e) => patchFilters({ hasAttachment: e.target.value, limit: 25 })}
-                    >
-                      <option value="all">All</option>
-                      <option value="yes">With receipt</option>
-                      <option value="no">No receipt</option>
-                    </select>
-                  </label>
+                  <AppSelect
+                    size="compact"
+                    prefix="Receipt"
+                    className="sd-compact-select"
+                    ariaLabel="Receipt filter"
+                    align="end"
+                    minWidth={140}
+                    value={filters.hasAttachment}
+                    onChange={(val) => patchFilters({ hasAttachment: val, limit: 25 })}
+                  >
+                    <option value="all">All</option>
+                    <option value="yes">With receipt</option>
+                    <option value="no">No receipt</option>
+                  </AppSelect>
                 )}
 
                 {mode === 'lending' && (
                   <>
-                    <label className="sd-compact-field">
-                      <span className="sd-compact-label">Status</span>
-                      <select
-                        aria-label="Balance status"
-                        value={filters.balanceStatus}
-                        onChange={(e) => patchFilters({ balanceStatus: e.target.value, limit: 25 })}
+                    <AppSelect
+                      size="compact"
+                      prefix="Status"
+                      className="sd-compact-select"
+                      ariaLabel="Balance status"
+                      align="end"
+                      minWidth={140}
+                      value={filters.balanceStatus}
+                      onChange={(val) => patchFilters({ balanceStatus: val, limit: 25 })}
+                    >
+                      <option value="all">All</option>
+                      <option value="receivable">They owe</option>
+                      <option value="payable">You owe</option>
+                      <option value="settled">Settled</option>
+                    </AppSelect>
+                    {facets.hasContacts && (
+                      <AppSelect
+                        size="compact"
+                        prefix="Contact"
+                        className="sd-compact-select"
+                        ariaLabel="Contact info filter"
+                        minWidth={144}
+                        value={filters.contactFilter}
+                        onChange={(val) => patchFilters({ contactFilter: val, limit: 25 })}
                       >
                         <option value="all">All</option>
-                        <option value="receivable">They owe</option>
-                        <option value="payable">You owe</option>
-                        <option value="settled">Settled</option>
-                      </select>
-                    </label>
-                    {facets.hasContacts && (
-                      <label className="sd-compact-field">
-                        <span className="sd-compact-label">Contact</span>
-                        <select
-                          aria-label="Contact info filter"
-                          value={filters.contactFilter}
-                          onChange={(e) => patchFilters({ contactFilter: e.target.value, limit: 25 })}
-                        >
-                          <option value="all">All</option>
-                          <option value="with">Has contact</option>
-                          <option value="missing">Missing</option>
-                        </select>
-                      </label>
+                        <option value="with">Has contact</option>
+                        <option value="missing">Missing</option>
+                      </AppSelect>
                     )}
                     {facets.hasAttachments && (
-                      <label className="sd-compact-field">
-                        <span className="sd-compact-label">Receipt</span>
-                        <select
-                          aria-label="Receipt filter"
-                          value={filters.hasAttachment}
-                          onChange={(e) => patchFilters({ hasAttachment: e.target.value, limit: 25 })}
-                        >
-                          <option value="all">All</option>
-                          <option value="yes">With receipt</option>
-                          <option value="no">No receipt</option>
-                        </select>
-                      </label>
+                      <AppSelect
+                        size="compact"
+                        prefix="Receipt"
+                        className="sd-compact-select"
+                        ariaLabel="Receipt filter"
+                        align="end"
+                        minWidth={140}
+                        value={filters.hasAttachment}
+                        onChange={(val) => patchFilters({ hasAttachment: val, limit: 25 })}
+                      >
+                        <option value="all">All</option>
+                        <option value="yes">With receipt</option>
+                        <option value="no">No receipt</option>
+                      </AppSelect>
                     )}
                   </>
                 )}
 
                 {mode === 'bank' && (
-                  <label className="sd-compact-field">
-                    <span className="sd-compact-label">Flow</span>
-                    <select
-                      aria-label="Bank flow filter"
-                      value={filters.bankFlow}
-                      onChange={(e) => patchFilters({ bankFlow: e.target.value, limit: 25 })}
-                    >
-                      <option value="all">All</option>
-                      <option value="credit">Credits only</option>
-                      <option value="debit">Debits only</option>
-                    </select>
-                  </label>
+                  <AppSelect
+                    size="compact"
+                    prefix="Flow"
+                    className="sd-compact-select"
+                    ariaLabel="Bank flow filter"
+                    align="end"
+                    minWidth={144}
+                    value={filters.bankFlow}
+                    onChange={(val) => patchFilters({ bankFlow: val, limit: 25 })}
+                  >
+                    <option value="all">All</option>
+                    <option value="credit">Credits only</option>
+                    <option value="debit">Debits only</option>
+                  </AppSelect>
                 )}
               </div>
 
@@ -566,18 +601,16 @@ export default function StatDetailDrawer({
             <section className="stat-detail-section" aria-label={detail.breakdownTitle || 'Breakdown'}>
               <div className="sd-breakdown-bar">
                 {isDynamic && detail.breakdownModes?.length > 0 ? (
-                  <label className="sd-criterion-select-wrap">
-                    <span>By</span>
-                    <select
-                      aria-label="Analyze by criteria"
-                      value={detail.breakdownMode}
-                      onChange={(e) => patchFilters({ breakdownBy: e.target.value, showAllBreakdown: false })}
-                    >
-                      {detail.breakdownModes.map((bm) => (
-                        <option key={bm.id} value={bm.id}>{bm.label}</option>
-                      ))}
-                    </select>
-                  </label>
+                  <AppSelect
+                    size="compact"
+                    prefix="By"
+                    ariaLabel="Analyze by criteria"
+                    align="start"
+                    minWidth={142}
+                    value={detail.breakdownMode}
+                    onChange={(val) => patchFilters({ breakdownBy: val, showAllBreakdown: false })}
+                    options={detail.breakdownModes.map((bm) => ({ value: bm.id, label: bm.label }))}
+                  />
                 ) : (
                   detail.breakdownTitle && <h5 className="stat-detail-section-title">{detail.breakdownTitle}</h5>
                 )}
@@ -619,6 +652,10 @@ export default function StatDetailDrawer({
             )}
             {detail.rows?.length > 0 ? (
               <>
+                <div className="sd-rows-cols" aria-hidden="true">
+                  <span>Entry</span>
+                  <span>Amount</span>
+                </div>
                 <ul className="stat-detail-rows">
                   {detail.rows.map((row) => {
                     const rowInner = (

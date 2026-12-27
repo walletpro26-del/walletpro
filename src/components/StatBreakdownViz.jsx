@@ -2,11 +2,55 @@ import { formatCompactINR } from '../utils/overviewStats'
 
 export const BREAKDOWN_VIZ_OPTIONS = [
   { id: 'bars', label: 'Horizontal bars' },
-  { id: 'columns', label: 'Vertical columns' },
+  { id: 'columns', label: 'Vertical bars' },
   { id: 'donut', label: 'Donut chart' },
   { id: 'trend', label: 'Line / area chart' },
-  { id: 'table', label: 'Compact table' },
+  { id: 'table', label: 'Table' },
 ]
+
+export const DEFAULT_VIZ_MODES = {
+  expense: 'columns',
+  lending: 'table',
+  bank: 'table',
+  reports: 'table',
+  drawer: 'table',
+}
+
+export const VIZ_SCOPE_KEYS = {
+  expense: 'wv_viz_default_expense',
+  lending: 'wv_viz_default_lending',
+  bank: 'wv_viz_default_bank',
+  reports: 'wv_viz_default_reports',
+  drawer: 'wv_viz_default_drawer',
+}
+
+export const VIZ_DEFAULT_CHANGE_EVENT = 'wv-viz-default-change'
+
+export function readDefaultVizMode(scope) {
+  const fallback = DEFAULT_VIZ_MODES[scope] || 'table'
+  const key = VIZ_SCOPE_KEYS[scope]
+  if (!key) return fallback
+  return readPreferredVizMode(key, fallback)
+}
+
+export function readAllDefaultVizModes() {
+  return {
+    expense: readDefaultVizMode('expense'),
+    lending: readDefaultVizMode('lending'),
+    bank: readDefaultVizMode('bank'),
+    reports: readDefaultVizMode('reports'),
+    drawer: readDefaultVizMode('drawer'),
+  }
+}
+
+export function saveDefaultVizMode(scope, mode) {
+  const key = VIZ_SCOPE_KEYS[scope]
+  if (!key || !BREAKDOWN_VIZ_OPTIONS.some((o) => o.id === mode)) return
+  savePreferredVizMode(mode, key)
+  try {
+    window.dispatchEvent(new CustomEvent(VIZ_DEFAULT_CHANGE_EVENT, { detail: { scope, mode } }))
+  } catch {}
+}
 
 // Theme-aware CSS token palette tuned consistently across light, dark, midnight, and forest themes
 const VIZ_COLORS = [
@@ -257,7 +301,7 @@ export default function StatBreakdownViz({
                   style={{ height: `${hPct}%`, ...(useSeriesColor ? { background: vizColorAt(idx) } : {}) }}
                 />
               </span>
-              <span className="sd-col-label" title={b.label}>{shortAxisLabel(b.label)}</span>
+              <span className="sd-col-label" title={b.label}>{b.label}</span>
             </>
           )
           return isBtn ? (

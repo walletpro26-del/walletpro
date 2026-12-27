@@ -1,4 +1,5 @@
 import useToolDialog from './useToolDialog'
+import AppSelect from './AppSelect.jsx'
 import { loadSnapshot, clearUserCache } from '../api/localCache'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
@@ -26,12 +27,18 @@ import {
   verifyBiometricUnlock,
 } from '../utils/appLock'
 import { pushCloudAppLock, resetCloudAppLock } from '../api/appLockSync'
+import {
+  BREAKDOWN_VIZ_OPTIONS,
+  readAllDefaultVizModes,
+  saveDefaultVizMode,
+} from './StatBreakdownViz'
 
 export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
   const dialogRef = useToolDialog(onClose)
   const [theme, setTheme] = useState(localStorage.getItem('wv_theme') || localStorage.getItem('wp_theme') || 'light')
   const [currency, setCurrency] = useState(localStorage.getItem('wv_currency') || localStorage.getItem('wp_currency') || '₹')
   const [startScreen, setStartScreen] = useState(localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense')
+  const [defaultCharts, setDefaultCharts] = useState(() => readAllDefaultVizModes())
   const [gasUrl, setGasUrl] = useState(localStorage.getItem('wv_gas_url') || localStorage.getItem('wp_gas_url') || import.meta.env.VITE_GAS_URL || '')
   const [geminiApiKey, setGeminiApiKey] = useState(
     localStorage.getItem('wv_custom_gemini_api_keys') || localStorage.getItem('wv_custom_gemini_api_key') || ''
@@ -316,6 +323,9 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
       localStorage.removeItem('wv_last_active_tab')
     }
     localStorage.setItem('wv_startScreen', startScreen)
+    Object.entries(defaultCharts).forEach(([scope, mode]) => {
+      saveDefaultVizMode(scope, mode)
+    })
     localStorage.setItem('wv_gas_url', gasUrl)
     if (geminiApiKey.trim()) {
       localStorage.setItem('wv_custom_gemini_api_keys', geminiApiKey.trim())
@@ -440,34 +450,57 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
           <div className="settings-body modal-body custom-scrollbar">
             <section className="settings-group" aria-labelledby="settings-preferences">
               <h4 id="settings-preferences">Preferences</h4>
-              <label className="settings-row">
-                <span>Theme</span>
-                <select value={theme} onChange={event => setTheme(event.target.value)}>
+              <div className="settings-row">
+                <span id="settings-theme-label">Theme</span>
+                <AppSelect ariaLabelledBy="settings-theme-label" value={theme} onChange={setTheme} align="end" minWidth={148}>
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
                   <option value="midnight">Midnight</option>
                   <option value="forest">Forest</option>
-                </select>
-              </label>
-              <label className="settings-row">
-                <span>Currency</span>
-                <select value={currency} onChange={event => setCurrency(event.target.value)}>
+                </AppSelect>
+              </div>
+              <div className="settings-row">
+                <span id="settings-currency-label">Currency</span>
+                <AppSelect ariaLabelledBy="settings-currency-label" value={currency} onChange={setCurrency} align="end" minWidth={148}>
                   <option value="₹">Rupee (₹)</option>
                   <option value="$">Dollar ($)</option>
                   <option value="€">Euro (€)</option>
                   <option value="£">Pound (£)</option>
                   <option value="¥">Yen (¥)</option>
-                </select>
-              </label>
-              <label className="settings-row">
-                <span>Start screen</span>
-                <select value={startScreen} onChange={event => setStartScreen(event.target.value)}>
+                </AppSelect>
+              </div>
+              <div className="settings-row">
+                <span id="settings-start-label">Start screen</span>
+                <AppSelect ariaLabelledBy="settings-start-label" value={startScreen} onChange={setStartScreen} align="end" minWidth={148}>
                   <option value="expense">Expenses</option>
                   <option value="lending">Lend / Borrow</option>
                   <option value="bank">Bank History</option>
                   <option value="reports">Reports</option>
-                </select>
-              </label>
+                </AppSelect>
+              </div>
+            </section>
+
+            <section className="settings-group" aria-labelledby="settings-default-charts">
+              <h4 id="settings-default-charts">Default charts</h4>
+              {[
+                { scope: 'expense', label: 'Expenses' },
+                { scope: 'lending', label: 'Lend / Borrow' },
+                { scope: 'bank', label: 'Bank History' },
+                { scope: 'reports', label: 'Reports' },
+                { scope: 'drawer', label: 'Detail drawers' },
+              ].map(({ scope, label }) => (
+                <div key={scope} className="settings-row">
+                  <span id={`settings-chart-${scope}-label`}>{label}</span>
+                  <AppSelect
+                    ariaLabelledBy={`settings-chart-${scope}-label`}
+                    value={defaultCharts[scope]}
+                    onChange={(val) => setDefaultCharts((prev) => ({ ...prev, [scope]: val }))}
+                    align="end"
+                    minWidth={158}
+                    options={BREAKDOWN_VIZ_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
+                  />
+                </div>
+              ))}
             </section>
 
             <section className="settings-group" aria-labelledby="settings-security">
@@ -504,14 +537,14 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
                     <span>Quick action</span>
                     <button type="button" onClick={() => { onClose(); onLockNow?.() }}>Lock now</button>
                   </div>
-                  <label className="settings-row">
-                    <span>Auto-lock</span>
-                    <select value={lockConfig.autoLockMs} onChange={event => handleAutoLockChange(event.target.value)}>
+                  <div className="settings-row">
+                    <span id="settings-autolock-label">Auto-lock</span>
+                    <AppSelect ariaLabelledBy="settings-autolock-label" value={lockConfig.autoLockMs} onChange={handleAutoLockChange} align="end" minWidth={154}>
                       {AUTO_LOCK_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                       ))}
-                    </select>
-                  </label>
+                    </AppSelect>
+                  </div>
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <span>Fingerprint / device lock</span>
