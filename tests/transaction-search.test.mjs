@@ -4,13 +4,17 @@ import { readFileSync } from 'node:fs'
 import {
   ALL_SEARCH_SCOPE_IDS,
   buildScopedSearchRecords,
+  createSearchIndex,
+  filterIndexedRecords,
   filterRecordsByQuery,
+  formatSearchDate,
   getDefaultScopesForTab,
   getScopeHeaderTitle,
   getScopePlaceholder,
   getScopeTriggerLabel,
   isGlobalSearchSelected,
   searchEntries,
+  searchIndexedEntries,
   summarizeSearchResults,
   toggleSearchScope,
 } from '../src/utils/transactionSearch.js'
@@ -192,4 +196,44 @@ test('summarizeSearchResults computes settled, receivable, payable, expense, ban
   assert.deepEqual(mixed.sections.find((s) => s.id === 'expense').details, ['Avg ₹500', 'Top: Fuel'])
   assert.equal(mixed.sections.find((s) => s.id === 'bank').statusText, 'Net +₹3,000')
   assert.deepEqual(mixed.sections.find((s) => s.id === 'bank').details, ['In ₹5,000', 'Out ₹2,000'])
+})
+
+test('indexed search matches en-IN numeric/short dates and keeps typing decoupled from heavy views', () => {
+  const items = [
+    { id: 'b1', sheet: 'bank', bank: 'HDFC', description: 'UPI/Swiggy', debit: 320, credit: 0, dateObj: new Date(2026, 8, 5) },
+    { id: 'b2', sheet: 'bank', bank: 'SBI', description: 'Salary', debit: 0, credit: 50000, dateObj: new Date(2026, 9, 15) },
+  ]
+  const sortedIndex = createSearchIndex(items)
+  const unsortedIndex = createSearchIndex(items, { sortByTime: false })
+
+  assert.equal(formatSearchDate(items[0]), '5 Sept 2026')
+  assert.equal(formatSearchDate(items[1]), '15 Oct 2026')
+  assert.deepEqual(searchIndexedEntries(sortedIndex, '5/9/2026', 10).map((r) => r.id), ['b1'])
+  assert.deepEqual(searchIndexedEntries(sortedIndex, 'sep', 10).map((r) => r.id), ['b1'])
+  assert.deepEqual(searchIndexedEntries(sortedIndex, 'sept', 10).map((r) => r.id), ['b1'])
+  assert.deepEqual(searchIndexedEntries(sortedIndex, '', 10).map((r) => r.id), ['b2', 'b1'])
+  assert.deepEqual(filterIndexedRecords(unsortedIndex, 'hdfc 320').map((r) => r.id), ['b1'])
+  assert.deepEqual(filterIndexedRecords(unsortedIndex, '').map((r) => r.id), ['b1', 'b2'])
+
+  // Ensure search keystrokes stay isolated and pre-indexed across all search surfaces
+  const app = read('src/App.jsx')
+  const searchComponent = read('src/components/TransactionSearch.jsx')
+  const bankView = read('src/components/BankHistoryView.jsx')
+  const reportsView = read('src/components/ReportsView.jsx')
+  const bankModal = read('src/components/BankSearchModal.jsx')
+
+  assert.match(searchComponent, /createSearchIndex\(scopedItems\)/)
+  assert.match(searchComponent, /searchIndexedEntries\(searchIndex/)
+  assert.match(app, /useDeferredValue\(effectiveBankSearch\)/)
+  assert.match(app, /useDeferredValue\(effectiveReportSearch\)/)
+  assert.match(bankView, /createSearchIndex\(allRecords/)
+  assert.match(bankView, /filterIndexedRecords\(searchIndex/)
+  assert.match(bankView, /export default memo\(BankHistoryView\)/)
+  assert.match(reportsView, /reportType === 'bank' \? createSearchIndex\(baseFilteredBankTxns/)
+  assert.match(reportsView, /filterIndexedRecords\(bankSearchIndex/)
+  assert.match(reportsView, /\{isPrinting && \(/)
+  assert.match(reportsView, /beforeprint/)
+  assert.match(reportsView, /flushSync/)
+  assert.match(reportsView, /export default memo\(ReportsView\)/)
+  assert.match(bankModal, /useDeferredValue\(searchTerm\)/)
 })

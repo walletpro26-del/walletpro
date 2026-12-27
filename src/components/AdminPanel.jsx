@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import AdminPanelView from './AdminPanelView'
 import { db } from '../firebase'
 import { collection, getDocs } from 'firebase/firestore'
 import { getAppConfig, updateAppConfig, invalidateConfigCache } from '../api/appConfig'
+import { fetchFirestoreUsage } from '../api/firestoreUsage'
 import { showConfirm, showPrompt } from './CustomDialogModal'
 import {
   isAdminEmail,
@@ -21,14 +22,25 @@ import {
 export default function AdminPanel({ auth, onClose }) {
   const [activeTab, setActiveTab] = useState('users') // 'users' | 'settings' | 'storage'
 
-  // Firestore Real-Time Storage Monitor State
+  // Firestore Storage & GCP Monitoring State
   const [storageBytes, setStorageBytes] = useState(() => {
     const saved = localStorage.getItem('wv_firestore_occupancy_mb')
-    return saved ? parseFloat(saved) : 17.01 // default 17.01 MiB from GCP Metrics
+    return saved ? parseFloat(saved) : 17.01 // default fallback until GCP reports
   })
+  const [storageMeta, setStorageMeta] = useState(() => {
+    const sampledAt = localStorage.getItem('wv_firestore_sampled_at') || null
+    const source = localStorage.getItem('wv_firestore_source') || 'saved'
+    return { source, sampledAt, dailyOps: null, quotaMiB: 1024 }
+  })
+  const [fetchingUsage, setFetchingUsage] = useState(false)
+  const [usageError, setUsageError] = useState('')
+  const autoFetchedUsageRef = useRef(false)
   const [calculatingStorage, setCalculatingStorage] = useState(false)
   const [calcStats, setCalcStats] = useState(null)
-  const [cloudMetricInput, setCloudMetricInput] = useState('17.01')
+  const [cloudMetricInput, setCloudMetricInput] = useState(() => {
+    const saved = localStorage.getItem('wv_firestore_occupancy_mb')
+    return saved || '17.01'
+  })
 
   const [config, setConfig] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -89,6 +101,42 @@ export default function AdminPanel({ auth, onClose }) {
       unsubSubs?.()
     }
   }, [])
+
+  useEffect(() => {
+    if (activeTab !== 'storage' || autoFetchedUsageRef.current) return
+    autoFetchedUsageRef.current = true
+    loadGcpUsage(false)
+  }, [activeTab])
+
+  async function loadGcpUsage(force = false) {
+    setFetchingUsage(true)
+    setUsageError('')
+    try {
+      const data = await fetchFirestoreUsage({ force })
+      const hasStorage = data?.storageMiB !== null && data?.storageMiB !== undefined && Number.isFinite(Number(data.storageMiB))
+      if (hasStorage) {
+        const nextMiB = Number(data.storageMiB)
+        setStorageBytes(nextMiB)
+        setCloudMetricInput(String(nextMiB))
+        localStorage.setItem('wv_firestore_occupancy_mb', String(nextMiB))
+      }
+      const sampledAt = data?.storageSampledAt || data?.fetchedAt || null
+      if (sampledAt) localStorage.setItem('wv_firestore_sampled_at', sampledAt)
+      localStorage.setItem('wv_firestore_source', 'gcp')
+      setStorageMeta({
+        source: 'gcp',
+        sampledAt,
+        dailyOps: data?.dailyOps || null,
+        quotaMiB: Number(data?.quotaMiB || 1024),
+        cached: Boolean(data?.cached),
+      })
+      if (force) showToast('Fetched latest usage from Google Cloud.')
+    } catch (err) {
+      setUsageError(err?.message || 'Could not fetch live Google Cloud metrics.')
+    } finally {
+      setFetchingUsage(false)
+    }
+  }
 
   async function loadConfig() {
     setLoading(true)
@@ -487,6 +535,9 @@ export default function AdminPanel({ auth, onClose }) {
     if (!cloudMetricInput.trim() || !Number.isFinite(value) || value < 0) { setError('Enter a valid storage value in MiB.'); return }
     setStorageBytes(value)
     localStorage.setItem('wv_firestore_occupancy_mb', String(value))
+    localStorage.setItem('wv_firestore_source', 'manual')
+    setStorageMeta((prev) => ({ ...prev, source: 'manual', sampledAt: new Date().toISOString() }))
+    localStorage.setItem('wv_firestore_sampled_at', new Date().toISOString())
     showToast('Storage value updated.')
   }
 
@@ -501,7 +552,8 @@ export default function AdminPanel({ auth, onClose }) {
     showSyncPanel={showSyncPanel} onToggleSync={() => setShowSyncPanel(!showSyncPanel)} syncEmails={syncEmails} onSyncEmailsChange={setSyncEmails} syncing={syncing} onSyncUsers={handleSyncUsers}
     purging={purging} onPurge={handlePurgeDuplicates} onAccountAction={accountAction}
     settings={settings} onSettingChange={updateSetting} onSaveSettings={handleSaveConfig}
-    storageBytes={storageBytes} cloudMetricInput={cloudMetricInput} onCloudMetricChange={setCloudMetricInput} onSaveMetric={saveMetric}
+    storageBytes={storageBytes} storageMeta={storageMeta} fetchingUsage={fetchingUsage} usageError={usageError} onRefreshUsage={() => loadGcpUsage(true)}
+    cloudMetricInput={cloudMetricInput} onCloudMetricChange={setCloudMetricInput} onSaveMetric={saveMetric}
     calculatingStorage={calculatingStorage} onScan={calculateRealtimeStorage} calcStats={calcStats}
   />
 }

@@ -73,7 +73,7 @@ function toRecord(data, parentDocId = null) {
     credit,
     balance,
     userId: data.userId || data.uid || '',
-    searchStr: `${dateObj.toLocaleDateString('en-IN')} ${desc} ${bank} ${debit} ${credit} ${balance}`.toLowerCase(),
+    searchStr: `${dateObj.getDate()}/${dateObj.getMonth() + 1}/${dateObj.getFullYear()} ${desc} ${bank} ${debit} ${credit} ${balance}`.toLowerCase(),
   }
 }
 

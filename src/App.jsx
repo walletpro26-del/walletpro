@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef, useDeferredValue, lazy, Suspense } from 'react'
 import { onAuthChange, signOut } from './api/auth'
 import { auth } from './firebase'
 import {
@@ -8,7 +8,14 @@ import {
 import {
   addLending, updateLending, deleteLending,
   getAllLending, computeLendingStatsLocally, getLendingLabel,
+  propagatePersonContact, syncMissingPersonContacts,
 } from './api/lending'
+import {
+  applyContactToRecords,
+  buildContactSyncPlan,
+  buildPersonContactMap,
+  resolvePersonContact,
+} from './utils/personContacts'
 
 import { getSubscriptionStatus, listenSubscriptionStatus, isAdminEmail, ensureUserProfile } from './api/subscription'
 import { listenAppConfig } from './api/appConfig'
@@ -45,9 +52,11 @@ import {
   clearAppHidden,
   clearAppLock,
   isAppLockEnabled,
+  readAppLockConfig,
   recordAppHidden,
   shouldLockAfterResume,
 } from './utils/appLock'
+import { listenCloudAppLock, resetCloudAppLock } from './api/appLockSync'
 
 // Code-split heavy views & modals for ultra-fast mobile initial page load
 const SubscriptionModal = lazy(() => import('./components/SubscriptionModal'))
@@ -77,9 +86,12 @@ export default function App() {
   const [authState, setAuthState] = useState({ loggedIn: false, uid: null, email: '', name: '' })
   const [authReady, setAuthReady] = useState(false)
   const [isAppLocked, setIsAppLocked] = useState(false)
+  const [lockSyncReady, setLockSyncReady] = useState(false)
+  const [lockConfigVersion, setLockConfigVersion] = useState(0)
   const biometricPromptActiveRef = useRef(false)
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
+  const contactSyncSignatureRef = useRef('')
 
   // Navigation
   const savedLastTab = localStorage.getItem('wv_last_active_tab')
@@ -193,6 +205,11 @@ export default function App() {
   }, [activeTabKey])
   const effectiveBankSearch = searchScopes.includes('bank') ? (tabSearchQueries.bank || '') : ''
   const effectiveReportSearch = searchScopes.includes('reports') ? (tabSearchQueries.reports || '') : ''
+  const deferredBankSearch = useDeferredValue(effectiveBankSearch)
+  const deferredReportSearch = useDeferredValue(effectiveReportSearch)
+  const handleOpenBankImport = useCallback(() => setShowBankSearch(true), [])
+  const handleClearBankSearch = useCallback(() => setTabSearchQueries((prev) => ({ ...prev, bank: '' })), [])
+  const handleClearReportSearch = useCallback(() => setTabSearchQueries((prev) => ({ ...prev, reports: '' })), [])
 
   // UI State
   const [loading, setLoading] = useState(false)
@@ -330,7 +347,9 @@ export default function App() {
           expense: computeExpenseStatsLocally(parsedExp),
           lending: computeLendingStatsLocally(parsedLend),
         })
-        setIsAppLocked(isAppLockEnabled(state.uid))
+        const localLock = readAppLockConfig(state.uid)
+        setIsAppLocked(Boolean(localLock?.enabled))
+        setLockSyncReady(Boolean(localLock))
         clearAppHidden()
         setAuthState(state)
         setAuthReady(true)
@@ -342,6 +361,7 @@ export default function App() {
             signOut().catch(() => {})
             setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
             setIsAppLocked(false)
+            setLockSyncReady(true)
             const limitVal = err?.message?.split(':')[1] || '30'
             setRegistrationError(
               `🚫 Registration Paused: Online subscriber capacity is full (${limitVal} active accounts max). Brand new account registrations are currently paused. Please contact admin (walletpro26@gmail.com) for direct account access.`
@@ -358,6 +378,7 @@ export default function App() {
           setStats({ expense: computeExpenseStatsLocally([]), lending: computeLendingStatsLocally([]) })
         }
         setIsAppLocked(false)
+        setLockSyncReady(true)
         clearAppHidden()
         setAuthState(state)
         setAuthReady(true)
@@ -366,9 +387,51 @@ export default function App() {
     return unsub
   }, [])
 
+  // Cross-device App Lock sync (applies PIN & lock settings across Android/mobile/desktop web)
+  useEffect(() => {
+    if (!authState.loggedIn || !authState.uid) return
+    const uid = authState.uid
+    const hasLocal = Boolean(readAppLockConfig(uid))
+    const fallbackTimer = hasLocal
+      ? null
+      : setTimeout(
+          () => setLockSyncReady(true),
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 0 : 1800
+        )
+
+    const unsub = listenCloudAppLock(uid, {
+      onUpdate: (result) => {
+        setLockConfigVersion((v) => v + 1)
+        if (result.action === 'clear-local') {
+          clearAppHidden()
+          setIsAppLocked(false)
+        } else if (result.action === 'apply-cloud' && result.config) {
+          if (!result.config.enabled) {
+            clearAppHidden()
+            setIsAppLocked(false)
+          } else if (!result.prevConfig || !result.prevConfig.enabled) {
+            clearAppHidden()
+            setIsAppLocked(true)
+          }
+        }
+      },
+      onSettled: () => {
+        if (fallbackTimer !== null) clearTimeout(fallbackTimer)
+        setLockSyncReady(true)
+      },
+    })
+
+    return () => {
+      if (fallbackTimer !== null) clearTimeout(fallbackTimer)
+      unsub?.()
+    }
+  }, [authState.loggedIn, authState.uid])
+
+  const appUiReady = authReady && (!authState.loggedIn || lockSyncReady)
+
   // Fade out startup loader only after React has painted the ready view (prevents blank frame flicker)
   useEffect(() => {
-    if (authReady) {
+    if (appUiReady) {
       const loader = document.getElementById('startup-loader')
       if (loader) {
         let removeTimer
@@ -386,7 +449,7 @@ export default function App() {
         }
       }
     }
-  }, [authReady])
+  }, [appUiReady])
 
   // Auto-lock when returning from background after configured timeout
   useEffect(() => {
@@ -550,6 +613,24 @@ export default function App() {
         setStats(previous => ({ ...previous, lending: computeLendingStatsLocally(records) }))
         setRecentLending(records.slice(0, 20))
         setAllLending(records)
+        if (navigator.onLine && records.length > 0) {
+          const plan = buildContactSyncPlan(records)
+          const sig = `${activeUid}:${records.length}:${plan.updates.length}`
+          if (plan.updates.length > 0 && (forceRefresh || contactSyncSignatureRef.current !== sig)) {
+            contactSyncSignatureRef.current = sig
+            syncMissingPersonContacts(records, activeUid)
+              .then((syncRes) => {
+                if (!isCurrent() || !syncRes?.updatedCount) return
+                setAllLending(syncRes.updatedRecords)
+                setRecentLending(syncRes.updatedRecords.slice(0, 20))
+                showToast(`Mapped saved contacts to ${syncRes.updatedCount} Lend/Borrow ${syncRes.updatedCount === 1 ? 'record' : 'records'}.`, Boolean(syncRes.offline))
+              })
+              .catch((err) => {
+                contactSyncSignatureRef.current = ''
+                console.warn('[App] Lending contact backfill warning:', err?.message)
+              })
+          }
+        }
       }),
     ])
     if (isCurrent()) {
@@ -715,6 +796,28 @@ export default function App() {
     }
   }
 
+  const handleSyncLendingContacts = useCallback(async () => {
+    const activeUid = authState.uid || auth?.currentUser?.uid || ''
+    if (!activeUid || allLending.length === 0) return
+    try {
+      const syncRes = await syncMissingPersonContacts(allLending, activeUid)
+      if (syncRes.updatedCount > 0) {
+        setAllLending(syncRes.updatedRecords)
+        setRecentLending(syncRes.updatedRecords.slice(0, 20))
+        showToast(
+          syncRes.offline
+            ? `Mapped ${syncRes.updatedCount} ${syncRes.updatedCount === 1 ? 'record' : 'records'} locally — will sync when online`
+            : `Mapped saved contacts to ${syncRes.updatedCount} ${syncRes.updatedCount === 1 ? 'record' : 'records'}.`,
+          Boolean(syncRes.offline)
+        )
+      } else {
+        showToast('All saved contacts are already mapped.')
+      }
+    } catch (err) {
+      setError(formatUserFriendlyError(err, 'Could not map saved contacts. Please try again.'))
+    }
+  }, [authState.uid, allLending])
+
   // Instant 0ms Optimistic Lending Save
   async function handleSaveLending(data) {
     setNewEntryOpen(false)
@@ -722,14 +825,33 @@ export default function App() {
     setError('')
     const isUpdate = Boolean(data.id)
     const activeUid = authState.uid || auth?.currentUser?.uid || ''
+    const contactMap = buildPersonContactMap(allLending)
+    const resolved = data.contactChanged
+      ? { mobileNo: String(data.mobileNo || data.phone || '').trim(), email: String(data.email || '').trim() }
+      : resolvePersonContact({ ...data, contactEdited: Boolean(data.contactEdited) }, contactMap)
+    const cleanMobile = resolved.mobileNo
+    const cleanEmail = resolved.email
+    const contactUpdatedAt = data.contactChanged ? (data.contactUpdatedAt || new Date().toISOString()) : (data.contactUpdatedAt || '')
+    const payload = {
+      ...data,
+      mobileNo: cleanMobile,
+      email: cleanEmail,
+      contactEdited: Boolean(data.contactChanged || data.contactEdited),
+      contactUpdatedAt,
+    }
+    const shouldPropagate = Boolean(payload.person && (data.contactChanged || (!isUpdate && (cleanMobile || cleanEmail))))
+    const propagationMode = data.contactChanged ? 'overwrite' : 'fillMissing'
 
     if (isUpdate) {
-      const updatedDate = parseSafeDate(data.date)
-      const numericAmount = parseFloat(data.amount) || 0
-      const nextType = data.type || data.lendType || 'Lend'
+      const updatedDate = parseSafeDate(payload.date)
+      const numericAmount = parseFloat(payload.amount) || 0
+      const nextType = payload.type || payload.lendType || 'Lend'
       const nextLabel = getLendingLabel(nextType)
       setAllLending((prev) => {
-        const updated = prev.map((l) => (l.id === data.id ? { ...l, ...data, type: nextType, label: nextLabel, amount: numericAmount, dateObj: updatedDate } : l))
+        let updated = prev.map((l) => (l.id === payload.id ? { ...l, ...payload, type: nextType, label: nextLabel, amount: numericAmount, dateObj: updatedDate } : l))
+        if (shouldPropagate) {
+          updated = applyContactToRecords(updated, payload.person, { mobileNo: cleanMobile, email: cleanEmail }, { mode: propagationMode, contactUpdatedAt }).updated
+        }
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentLending(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, lending: computeLendingStatsLocally(updated) }))
@@ -739,7 +861,14 @@ export default function App() {
       showToast('Record updated!')
 
       try {
-        const result = await updateLending(data.id, data, activeUid)
+        const result = await updateLending(payload.id, payload, activeUid)
+        if (shouldPropagate) {
+          propagatePersonContact(payload.person, { mobileNo: cleanMobile, email: cleanEmail }, activeUid, {
+            mode: propagationMode,
+            excludeIds: [payload.id],
+            contactUpdatedAt,
+          }).catch((err) => console.warn('[App] Contact propagation warning:', err?.message))
+        }
         if (result?.offline) {
           showToast('✔ Saved offline — will sync when online', true)
         }
@@ -748,33 +877,38 @@ export default function App() {
       }
     } else {
       const tempId = `lend_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-      const newDate = parseSafeDate(data.date)
-      const nextType = data.type || data.lendType || 'Lend'
+      const newDate = parseSafeDate(payload.date)
+      const nextType = payload.type || payload.lendType || 'Lend'
       const optimisticItem = {
         id: tempId,
         date: newDate.toISOString(),
         dateObj: newDate,
         type: nextType,
         label: getLendingLabel(nextType),
-        person: data.person || '',
-        amount: parseFloat(data.amount) || 0,
-        remarks: data.remarks || '',
-        mobileNo: data.mobileNo || data.phone || '',
-        email: data.email || '',
-        status: data.status || 'Pending',
-        fileName: data.fileName || '',
-        mimeType: data.mimeType || '',
-        hasAttachment: Boolean(data.fileData),
+        person: payload.person || '',
+        amount: parseFloat(payload.amount) || 0,
+        remarks: payload.remarks || '',
+        mobileNo: cleanMobile,
+        email: cleanEmail,
+        contactEdited: Boolean(payload.contactEdited),
+        contactUpdatedAt,
+        status: payload.status || 'Pending',
+        fileName: payload.fileName || '',
+        mimeType: payload.mimeType || '',
+        hasAttachment: Boolean(payload.fileData),
         hasChunkedAttachment: false,
-        fileData: data.fileData || null,
-        receipt: data.fileData ? 'inline' : '',
+        fileData: payload.fileData || null,
+        receipt: payload.fileData ? 'inline' : '',
         isLend: true,
         sheet: 'lending',
         _createdLocalAt: Date.now(),
       }
 
       setAllLending((prev) => {
-        const updated = [optimisticItem, ...prev.filter((l) => l.id !== tempId)]
+        let updated = [optimisticItem, ...prev.filter((l) => l.id !== tempId)]
+        if (shouldPropagate) {
+          updated = applyContactToRecords(updated, payload.person, { mobileNo: cleanMobile, email: cleanEmail }, { mode: propagationMode, contactUpdatedAt }).updated
+        }
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentLending(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, lending: computeLendingStatsLocally(updated) }))
@@ -784,7 +918,7 @@ export default function App() {
       showToast('Record saved!')
 
       try {
-        const result = await addLending(data, activeUid)
+        const result = await addLending(payload, activeUid)
         if (result?.id && result.id !== tempId) {
           setAllLending((prev) =>
             prev.map((l) => (l.id === tempId ? { ...l, id: result.id, _createdLocalAt: Date.now() } : l))
@@ -792,6 +926,13 @@ export default function App() {
           setRecentLending((prev) =>
             prev.map((l) => (l.id === tempId ? { ...l, id: result.id, _createdLocalAt: Date.now() } : l))
           )
+        }
+        if (shouldPropagate) {
+          propagatePersonContact(payload.person, { mobileNo: cleanMobile, email: cleanEmail }, activeUid, {
+            mode: propagationMode,
+            excludeIds: [tempId, result?.id].filter(Boolean),
+            contactUpdatedAt,
+          }).catch((err) => console.warn('[App] Contact propagation warning:', err?.message))
         }
         if (result?.offline) {
           showToast('✔ Saved offline — will sync when online', true)
@@ -864,12 +1005,17 @@ export default function App() {
     }
   }
 
-  async function handleLogout() {
+  async function handleLogout({ resetAppLock = false } = {}) {
+    const uid = authState.uid
     clearDeviceSession()
+    if (resetAppLock && uid) {
+      await resetCloudAppLock(uid, { timeoutMs: 2000 })
+    }
     await signOut()
-    if (authState.uid) clearAppLock(authState.uid)
+    if (uid) clearAppLock(uid)
     clearAppHidden()
     setIsAppLocked(false)
+    setLockSyncReady(true)
     setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
     setRecentExpenses([])
     setRecentLending([])
@@ -892,8 +1038,11 @@ export default function App() {
       : buildLendingStatDetail(query.kind, allLending, query)
   )), [statDetailStack, allExpenses, allLending])
 
-  // The launch background stays visible until authentication resolves.
+  // The launch background stays visible until authentication and cloud lock sync resolve.
   if (!authReady) {
+    return null
+  }
+  if (authState.loggedIn && !lockSyncReady) {
     return null
   }
 
@@ -910,11 +1059,12 @@ export default function App() {
     return (
       <AppLockScreen
         user={authState}
+        configVersion={lockConfigVersion}
         onUnlock={() => {
           clearAppHidden()
           setIsAppLocked(false)
         }}
-        onForgotPinLogout={handleLogout}
+        onForgotPinLogout={() => handleLogout({ resetAppLock: true })}
         onBiometricPromptChange={(active) => {
           biometricPromptActiveRef.current = active
         }}
@@ -940,7 +1090,7 @@ export default function App() {
         stats={stats}
         activeTab={activeTab}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
-        onLogout={handleLogout}
+        onLogout={() => handleLogout()}
         onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); setIsAppLocked(true) } : undefined}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
@@ -1180,7 +1330,7 @@ export default function App() {
               ) : (
                 <LendingForm key={editLending?.id || 'new'} allLending={allLending}
                   suggestions={{ persons: [...new Set(allLending.map(record => record.person).filter(Boolean))] }}
-                  onSave={handleSaveLending} loading={loading} editData={editLending}
+                  onSave={handleSaveLending} onSyncContacts={handleSyncLendingContacts} loading={loading} editData={editLending}
                   defaultType={entryDefaults.current.lendingType} />
               )}
             </EntryDrawer>
@@ -1196,9 +1346,9 @@ export default function App() {
               allowNonCsvImport={appConfig?.allowNonCsvImport !== false}
               subscription={subscriptionState}
               appConfig={appConfig}
-              onOpenImport={() => setShowBankSearch(true)}
-              searchTerm={effectiveBankSearch}
-              onClearSearch={() => setTabSearchQueries((prev) => ({ ...prev, bank: '' }))}
+              onOpenImport={handleOpenBankImport}
+              searchTerm={deferredBankSearch}
+              onClearSearch={handleClearBankSearch}
               bottomToolbarSlot={bottomToolbarSlot}
             />
           </Suspense>
@@ -1213,8 +1363,8 @@ export default function App() {
               uid={authState.uid}
               isAdmin={subscriptionState.isAdmin || isAdminEmail(authState?.email)}
               onSelectTxn={setSelectedTxn}
-              searchTerm={effectiveReportSearch}
-              onClearSearch={() => setTabSearchQueries((prev) => ({ ...prev, reports: '' }))}
+              searchTerm={deferredReportSearch}
+              onClearSearch={handleClearReportSearch}
               bottomToolbarSlot={bottomToolbarSlot}
               onReportSearchItemsChange={handleReportSearchItemsChange}
             />
@@ -1290,6 +1440,7 @@ export default function App() {
             onClose={() => setShowSettings(false)}
             onSave={() => {}}
             onLockNow={() => { clearAppHidden(); setIsAppLocked(true) }}
+            onLockChanged={() => setLockConfigVersion((v) => v + 1)}
             onMigrate={(url) => {
               setMigrationUrl(url)
               setShowMigration(true)

@@ -1,15 +1,15 @@
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
 import WalletVibeLogo from './WalletVibeLogo.jsx'
-import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import { lazy, Suspense, useState, useEffect, useMemo, useRef, memo } from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { db, auth } from '../firebase'
 import { normalizeLendingType } from '../api/lending'
 import { loadSnapshot, saveSnapshot } from '../api/localCache'
 import { parseSafeDate, fetchBankTransactionsFromFirestore } from '../api/bankTransactions'
 import { openWhatsApp, openEmail, getPersonContactMap, openWhatsAppPerson, openEmailPerson } from '../utils/commUtils'
 import { normalizePersonName } from '../api/entityNormalizer'
-import { splitExpenseRecipients } from '../utils/personContacts'
+import { formatContactSummary, personContactKey, splitExpenseRecipients } from '../utils/personContacts'
 import './record-views.css'
 import { showAlert } from './CustomDialogModal'
 import useToolDialog from './useToolDialog'
@@ -20,14 +20,14 @@ import {
   buildBankStatDetail,
   safeAmount,
 } from '../utils/overviewStats'
-import { filterRecordsByQuery } from '../utils/transactionSearch'
+import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
 
 const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 const expenseRecipients = value => [...new Set(splitExpenseRecipients(value).map(normalizePersonName))]
 const expenseRecipientGroup = value => expenseRecipients(value).sort((a, b) => a.localeCompare(b)).join(', ')
 
-export default function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false, searchTerm = '', onClearSearch, bottomToolbarSlot = null, onReportSearchItemsChange }) {
+function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBankRecords = [], onSelectTxn, uid, isAdmin = false, searchTerm = '', onClearSearch, bottomToolbarSlot = null, onReportSearchItemsChange }) {
   const [reportType, setReportType] = useState('expense') // 'expense' | 'lending' | 'bank'
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -47,6 +47,18 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
   const [reportStatStack, setReportStatStack] = useState([])
+  const [isPrinting, setIsPrinting] = useState(false)
+
+  useEffect(() => {
+    const handleBeforePrint = () => flushSync(() => setIsPrinting(true))
+    const handleAfterPrint = () => setIsPrinting(false)
+    window.addEventListener('beforeprint', handleBeforePrint)
+    window.addEventListener('afterprint', handleAfterPrint)
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint)
+      window.removeEventListener('afterprint', handleAfterPrint)
+    }
+  }, [])
 
   useEffect(() => {
     setBankVisibleCount(40)
@@ -1090,21 +1102,42 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     onReportSearchItemsChange?.(activeReportSearchItems, reportType)
   }, [activeReportSearchItems, reportType, onReportSearchItemsChange])
 
-  // Apply unified bottom search query on top of active report filters
+  // Build search index only for the active report module so typing never indexes hidden modules
+  const expenseSearchIndex = useMemo(
+    () => (reportType === 'expense' ? createSearchIndex(baseFilteredExpenses, { sortByTime: false }) : null),
+    [reportType, baseFilteredExpenses]
+  )
+  const lendingSearchIndex = useMemo(
+    () => (reportType === 'lending' ? createSearchIndex(baseFilteredLending, { sortByTime: false }) : null),
+    [reportType, baseFilteredLending]
+  )
+  const bankSearchIndex = useMemo(
+    () => (reportType === 'bank' ? createSearchIndex(baseFilteredBankTxns, { sortByTime: false }) : null),
+    [reportType, baseFilteredBankTxns]
+  )
+
+  // Apply unified bottom search query only to the active report module
   const filteredExpenses = useMemo(
-    () => filterRecordsByQuery(baseFilteredExpenses, searchTerm),
-    [baseFilteredExpenses, searchTerm]
+    () => (reportType === 'expense' && searchTerm.trim()
+      ? filterIndexedRecords(expenseSearchIndex, searchTerm)
+      : baseFilteredExpenses),
+    [reportType, expenseSearchIndex, baseFilteredExpenses, searchTerm]
   )
   const filteredLending = useMemo(
-    () => filterRecordsByQuery(baseFilteredLending, searchTerm),
-    [baseFilteredLending, searchTerm]
+    () => (reportType === 'lending' && searchTerm.trim()
+      ? filterIndexedRecords(lendingSearchIndex, searchTerm)
+      : baseFilteredLending),
+    [reportType, lendingSearchIndex, baseFilteredLending, searchTerm]
   )
   const filteredBankTxns = useMemo(
-    () => filterRecordsByQuery(baseFilteredBankTxns, searchTerm),
-    [baseFilteredBankTxns, searchTerm]
+    () => (reportType === 'bank' && searchTerm.trim()
+      ? filterIndexedRecords(bankSearchIndex, searchTerm)
+      : baseFilteredBankTxns),
+    [reportType, bankSearchIndex, baseFilteredBankTxns, searchTerm]
   )
 
   const bankStats = useMemo(() => {
+    if (reportType !== 'bank') return { debit: 0, credit: 0, net: 0, count: 0 }
     let debit = 0
     let credit = 0
     filteredBankTxns.forEach((b) => {
@@ -1112,10 +1145,11 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       credit += Math.max(0, safeAmount(b.credit))
     })
     return { debit, credit, net: credit - debit, count: filteredBankTxns.length }
-  }, [filteredBankTxns])
+  }, [reportType, filteredBankTxns])
 
   // Expense report
   const expenseReport = useMemo(() => {
+    if (reportType !== 'expense') return { total: 0, byCat: {}, byWhom: {}, items: [] }
     let total = 0
     const byCat = {}
     const byWhom = {}
@@ -1126,10 +1160,11 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       byWhom[normWhom] = (byWhom[normWhom] || 0) + e.amount
     }
     return { total, byCat, byWhom, items: filteredExpenses }
-  }, [filteredExpenses])
+  }, [reportType, filteredExpenses])
 
   // Lending report
   const lendingReport = useMemo(() => {
+    if (reportType !== 'lending') return { totalLent: 0, totalBorrowed: 0, receivable: 0, payable: 0, byPerson: {}, items: [] }
     let totalLent = 0, totalBorrowed = 0, receivable = 0, payable = 0
     const byPerson = {}
     for (const l of filteredLending) {
@@ -1144,7 +1179,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
       else if (norm === 'FORGIVE') { receivable -= l.amount; byPerson[normPerson].net -= l.amount }
     }
     return { totalLent, totalBorrowed, receivable, payable, byPerson, items: filteredLending }
-  }, [filteredLending])
+  }, [reportType, filteredLending])
 
   function toggleGroup(key) {
     setExpandedGroups((g) => ({ ...g, [key]: !g[key] }))
@@ -1437,7 +1472,13 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                   <button
                     type="button"
                     className="export-share-btn"
-                    onClick={() => { setExportMenuOpen(false); window.print() }}
+                    onClick={() => {
+                      flushSync(() => {
+                        setExportMenuOpen(false)
+                        setIsPrinting(true)
+                      })
+                      window.print()
+                    }}
                   >
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
                     Print
@@ -1773,8 +1814,9 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
             return (
               <div className="breakdown-list">
                 {entries.map(([person, data]) => {
-                  const pKey = person.trim().toLowerCase()
+                  const pKey = personContactKey(person)
                   const contactInfo = personContactMap[pKey] || {}
+                  const contactSummary = formatContactSummary(contactInfo)
                   const hasPhone = !!(contactInfo.mobileNo)
                   const hasEmail = !!(contactInfo.email)
                   const barPct = Math.max(2, (Math.abs(data.net) / maxAbs) * 100)
@@ -1784,7 +1826,12 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
                       <div className="breakdown-header" onClick={() => toggleGroup('p-' + person)} role="button" tabIndex={0} aria-expanded={isOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup('p-' + person) } }}>
                         <div className="breakdown-top-row">
                           <span className="group-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{person}</span>
+                            <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{person}</span>
+                              {contactSummary && (
+                                <span className="report-person-contact">{contactSummary}</span>
+                              )}
+                            </span>
                             {hasPhone && (
                               <button
                                 type="button"
@@ -1968,7 +2015,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
         </div>
       )}
 
-      {/* Branded Print / Save-as-PDF Document Layout */}
+      {/* Branded Print / Save-as-PDF Document Layout (mounted only while printing to keep typing & search fast) */}
+      {isPrinting && (
       <div className="print-only print-doc">
         <div className="print-watermark" aria-hidden="true">
           <img src="/favicon.svg" alt="" className="print-watermark-logo" />
@@ -2249,6 +2297,7 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
           <span>Confidential Statement</span>
         </footer>
       </div>
+      )}
 
       {/* Share Format Selection Modal */}
       {shareModal.open && <Suspense fallback={null}><ShareFormatModal
@@ -2263,6 +2312,8 @@ export default function ReportsView({ allExpenses = [], allLending = [], bankRec
     </div>
   )
 }
+
+export default memo(ReportsView)
 
 function MultiSelect({ label, options, selected, onChange, open, setOpen }) {
   const containerRef = useRef(null)

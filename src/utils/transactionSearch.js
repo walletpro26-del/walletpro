@@ -85,18 +85,27 @@ function getSafeDate(item) {
   return isNaN(dt.getTime()) ? null : dt
 }
 
+const SHORT_MONTHS_IN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec']
+
+function formatFastNumericDate(date) {
+  if (!date) return ''
+  return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`
+}
+
+function formatFastShortDate(date) {
+  if (!date) return ''
+  return `${date.getDate()} ${SHORT_MONTHS_IN[date.getMonth()]} ${date.getFullYear()}`
+}
+
 export function formatSearchDate(item) {
-  const date = getSafeDate(item)
-  return date
-    ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-    : ''
+  return formatFastShortDate(getSafeDate(item))
 }
 
 function buildSearchEntry(item) {
   const date = getSafeDate(item)
   const time = date?.getTime() || 0
-  const numericDate = date ? date.toLocaleDateString('en-IN') : ''
-  const shortDate = date ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  const numericDate = formatFastNumericDate(date)
+  const shortDate = formatFastShortDate(date)
   const recipients = item?.forWhom ? String(item.forWhom).replaceAll('|||', ', ') : ''
   const primary = [item?.category, item?.person, recipients, item?.bank]
     .filter(Boolean)
@@ -135,6 +144,80 @@ function buildSearchEntry(item) {
   return { item, time, primary, amounts, text }
 }
 
+export function createSearchIndex(items = [], { sortByTime = true } = {}) {
+  const index = (items || []).map(buildSearchEntry)
+  if (sortByTime) index.sort((a, b) => b.time - a.time)
+  return index
+}
+
+export function searchIndexedEntries(index = [], query = '', limit = 50) {
+  const term = String(query || '').trim().toLowerCase()
+  if (!term) return index.slice(0, Math.min(limit, 6)).map((entry) => entry.item)
+
+  const words = term.split(/\s+/).filter(Boolean)
+  const matches = []
+  for (let i = 0; i < index.length; i++) {
+    const entry = index[i]
+    const { text, amounts, primary } = entry
+    let allFound = true
+    for (let w = 0; w < words.length; w++) {
+      if (!text.includes(words[w])) {
+        allFound = false
+        break
+      }
+    }
+    if (!allFound) continue
+    const fullText = ` ${text} `
+    let wordScore = 0
+    for (let w = 0; w < words.length; w++) {
+      wordScore += fullText.includes(` ${words[w]} `) ? 2 : 1
+    }
+    let fieldScore = 0
+    for (let f = 0; f < primary.length; f++) {
+      const field = primary[f]
+      if (field === term) fieldScore += 10
+      else if (field.includes(term)) fieldScore += 4
+    }
+    let amountBonus = 0
+    for (let a = 0; a < amounts.length; a++) {
+      if (words.includes(amounts[a])) {
+        amountBonus = 3
+        break
+      }
+    }
+    matches.push({
+      item: entry.item,
+      time: entry.time,
+      score: wordScore + fieldScore + (text.includes(term) ? 5 : 0) + amountBonus,
+    })
+  }
+
+  return matches
+    .sort((a, b) => b.score - a.score || b.time - a.time)
+    .slice(0, limit)
+    .map((entry) => entry.item)
+}
+
+export function filterIndexedRecords(index = [], query = '') {
+  const term = String(query || '').trim().toLowerCase()
+  if (!term) return index.map((entry) => entry.item)
+  const words = term.split(/\s+/).filter(Boolean)
+  const matched = []
+  for (let i = 0; i < index.length; i++) {
+    const entry = index[i]
+    const { text } = entry
+    let allFound = true
+    for (let w = 0; w < words.length; w++) {
+      if (!text.includes(words[w])) {
+        allFound = false
+        break
+      }
+    }
+    if (allFound) matched.push(entry.item)
+  }
+  return matched
+}
+
 export function buildScopedSearchRecords({
   scopes,
   expenses = [],
@@ -169,29 +252,8 @@ export function buildScopedSearchRecords({
 }
 
 export function searchEntries(items = [], query = '', limit = 50) {
-  const index = items.map(buildSearchEntry).sort((a, b) => b.time - a.time)
-  const term = String(query || '').trim().toLowerCase()
-  if (!term) return index.slice(0, 6).map((entry) => entry.item)
-
-  const words = term.split(/\s+/).filter(Boolean)
-  const matches = []
-  for (const entry of index) {
-    const { text, amounts, primary } = entry
-    if (!words.every((word) => text.includes(word))) continue
-    const fullText = ` ${text} `
-    const wordScore = words.reduce((score, word) => score + (fullText.includes(` ${word} `) ? 2 : 1), 0)
-    const fieldScore = primary.reduce((score, field) => score + (field === term ? 10 : field.includes(term) ? 4 : 0), 0)
-    const amountBonus = amounts.some((value) => words.includes(value)) ? 3 : 0
-    matches.push({
-      ...entry,
-      score: wordScore + fieldScore + (text.includes(term) ? 5 : 0) + amountBonus,
-    })
-  }
-
-  return matches
-    .sort((a, b) => b.score - a.score || b.time - a.time)
-    .slice(0, limit)
-    .map((entry) => entry.item)
+  const index = createSearchIndex(items, { sortByTime: true })
+  return searchIndexedEntries(index, query, limit)
 }
 
 export function filterRecordsByQuery(items = [], query = '') {

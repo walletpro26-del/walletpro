@@ -1,6 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPersonContactMap, getLendingRemarkSuggestions, splitExpenseRecipients } from '../src/utils/personContacts.js'
+import { readFileSync } from 'node:fs'
+import {
+  applyContactToRecords,
+  buildContactSyncPlan,
+  buildPersonContactMap,
+  formatContactSummary,
+  formatPersonWithContact,
+  getLendingRemarkSuggestions,
+  personContactKey,
+  resolvePersonContact,
+  splitExpenseRecipients,
+} from '../src/utils/personContacts.js'
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 test('expense recipients round-trip the stored separator and preserve single names with commas', () => {
   assert.deepEqual(splitExpenseRecipients(' Alex ||| Jordan |||'), ['Alex', 'Jordan'])
@@ -35,6 +48,56 @@ test('explicitly cleared contacts are not restored from older records', () => {
     { person: 'Alex', mobileNo: '', email: '', date: '2026-09-01', contactEdited: true, contactUpdatedAt: '2026-10-15T12:00:00Z' },
   ])
   assert.deepEqual(map.alex, { mobileNo: '', email: '' })
+})
+
+test('contact formatting, resolution, backfill plan, and propagation keep all lending entries in sync', () => {
+  assert.equal(personContactKey('  Alex   Doe '), 'alex doe')
+  assert.equal(formatContactSummary({ mobileNo: ' 9876543210 ', email: ' alex@example.com ' }), '9876543210 · alex@example.com')
+  assert.equal(formatPersonWithContact('Alex', { mobileNo: '9876543210', email: '' }), 'Alex · 9876543210')
+
+  const records = [
+    { id: '1', person: 'Alex  Doe', mobileNo: '', email: '', date: '2026-10-01' },
+    { id: '2', person: 'alex doe', mobileNo: '9876543210', email: 'alex@example.com', date: '2026-10-10' },
+    { id: '3', person: 'Rohan', mobileNo: '', email: '', date: '2026-10-12' },
+    { id: '4', person: 'Alex Doe', mobileNo: '9876543210', email: '', date: '2026-10-15' },
+  ]
+  const plan = buildContactSyncPlan(records)
+  assert.equal(plan.peopleWithContacts, 1)
+  assert.equal(plan.peopleWithoutContacts, 1)
+  assert.deepEqual(plan.updates.map((u) => [u.id, u.mobileNo, u.email]), [
+    ['1', '9876543210', 'alex@example.com'],
+    ['4', '9876543210', 'alex@example.com'],
+  ])
+
+  const resolved = resolvePersonContact(records[0], plan.contactMap)
+  assert.deepEqual(resolved, { mobileNo: '9876543210', email: 'alex@example.com', fromDirectory: true })
+
+  // Edited record overrides older values across matching entries when propagated
+  const propagated = applyContactToRecords(records, 'Alex Doe', { mobileNo: '9999999999', email: 'new@example.com' }, {
+    mode: 'overwrite',
+    contactUpdatedAt: '2026-10-20T00:00:00Z',
+  })
+  assert.equal(propagated.changedCount, 3)
+  assert.equal(propagated.updated[0].mobileNo, '9999999999')
+  assert.equal(propagated.updated[2].mobileNo, '')
+
+  // Explicitly cleared contact on an edited entry stays empty during resolution
+  assert.deepEqual(resolvePersonContact({ person: 'Alex Doe', mobileNo: '', email: '', contactEdited: true }, plan.contactMap), {
+    mobileNo: '',
+    email: '',
+    fromDirectory: false,
+  })
+
+  // Verify UI & API wiring for appended contact labels, auto-fetch, and propagation
+  assert.match(read('src/components/EntryOptions.jsx'), /getOptionMeta/)
+  assert.match(read('src/components/MultiSelectCombobox.jsx'), /getOptionMeta/)
+  assert.match(read('src/components/LendingForm.jsx'), /getPersonOptionMeta/)
+  assert.match(read('src/components/LendingForm.jsx'), /contactChanged:\s*contactDirty/)
+  assert.match(read('src/components/TransactionList.jsx'), /resolvePersonContact/)
+  assert.match(read('src/components/TransactionModal.jsx'), /resolvePersonContact/)
+  assert.match(read('src/api/lending.js'), /export async function propagatePersonContact/)
+  assert.match(read('src/api/lending.js'), /export async function syncMissingPersonContacts/)
+  assert.match(read('src/App.jsx'), /syncMissingPersonContacts/)
 })
 
 test('remarks prefer the selected person and type, with duplicates removed', () => {

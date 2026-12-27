@@ -1,10 +1,11 @@
 import { db, auth } from '../firebase'
 import {
-  collection, addDoc, updateDoc, deleteDoc, doc, getDocs,
-  query, orderBy, limit, Timestamp, where,
+  collection, addDoc, updateDoc, deleteDoc, doc, getDoc, getDocs,
+  query, orderBy, limit, Timestamp, where, writeBatch,
 } from 'firebase/firestore'
 import { saveAttachment, getAttachment, deleteAttachmentChunks } from './attachments'
 import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
+import { applyContactToRecords, buildContactSyncPlan, personContactKey } from '../utils/personContacts'
 
 const COL = 'lending'
 
@@ -18,8 +19,8 @@ function toFirestore(data) {
     person: data.person || '',
     amount: Math.abs(parseFloat(data.amount)) || 0,
     remarks: data.remarks || data.details || '',
-    mobileNo: data.mobileNo || data.phone || '',
-    email: data.email || '',
+    mobileNo: String(data.mobileNo || data.phone || '').trim(),
+    email: String(data.email || '').trim(),
     contactEdited: !!data.contactEdited,
     contactUpdatedAt: data.contactUpdatedAt || '',
     fileName: data.fileName || data.existingFileName || '',
@@ -63,8 +64,8 @@ function fromFirestore(docSnap) {
     person: d.person || '',
     amount: parseFloat(d.amount) || 0,
     remarks: d.remarks || '',
-    mobileNo: d.mobileNo || '',
-    email: d.email || '',
+    mobileNo: String(d.mobileNo || d.phone || '').trim(),
+    email: String(d.email || '').trim(),
     contactEdited: !!d.contactEdited,
     contactUpdatedAt: d.contactUpdatedAt || '',
     fileName: d.fileName || '',
@@ -121,8 +122,8 @@ export async function addLending(data, uidOverride = '') {
     person: data.person || '',
     amount: parseFloat(data.amount) || 0,
     remarks: data.remarks || '',
-    mobileNo: data.mobileNo || data.phone || '',
-    email: data.email || '',
+    mobileNo: String(data.mobileNo || data.phone || '').trim(),
+    email: String(data.email || '').trim(),
     contactEdited: !!data.contactEdited,
     contactUpdatedAt: data.contactUpdatedAt || '',
     status: data.status || 'Pending',
@@ -206,6 +207,8 @@ export async function updateLending(id, data, uidOverride = '') {
     updatedItem = {
       ...snapshot[idx],
       ...data,
+      mobileNo: String(data.mobileNo ?? data.phone ?? snapshot[idx].mobileNo ?? '').trim(),
+      email: String(data.email ?? snapshot[idx].email ?? '').trim(),
       type: nextType,
       label: getLendingLabel(nextType),
       date: ts.toISOString(),
@@ -262,13 +265,18 @@ function unpackLendingDoc(docSnap) {
         amount: parseFloat(item.amount) || 0,
         remarks: item.remarks || '',
         status: item.isSettled ? 'Settled' : (item.status || 'Pending'),
-        phone: item.phone || '',
-        email: item.email || '',
+        mobileNo: String(item.mobileNo || item.phone || '').trim(),
+        phone: String(item.phone || item.mobileNo || '').trim(),
+        email: String(item.email || '').trim(),
+        contactEdited: !!item.contactEdited,
+        contactUpdatedAt: item.contactUpdatedAt || '',
         fileName: item.fileName || '',
         mimeType: item.mimeType || '',
         hasAttachment: false,
         hasChunkedAttachment: false,
         fileData: null,
+        isLend: true,
+        sheet: 'lending',
       }
     })
   }
@@ -449,6 +457,10 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
         label: getLendingLabel(item.type || 'Lent'),
         amount: parseFloat(item.amount) || 0,
         remarks: item.remarks || '',
+        mobileNo: String(item.mobileNo || item.phone || '').trim(),
+        email: String(item.email || '').trim(),
+        contactEdited: !!item.contactEdited,
+        contactUpdatedAt: item.contactUpdatedAt || '',
         isSettled: Boolean(item.isSettled),
         status: item.isSettled ? 'Settled' : 'Pending',
       }
@@ -469,6 +481,173 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
   }
 
   return { success: true, docCount }
+}
+
+async function commitLendingContactUpdates(updates = [], currentUid = '') {
+  if (!Array.isArray(updates) || updates.length === 0) return { updatedCount: 0, offline: false }
+  const singleUpdates = []
+  const parentGroups = new Map()
+
+  for (const upd of updates) {
+    if (!upd?.id || String(upd.id).startsWith('lend_tmp_')) continue
+    if (upd.parentDocId) {
+      if (!parentGroups.has(upd.parentDocId)) parentGroups.set(upd.parentDocId, new Map())
+      parentGroups.get(upd.parentDocId).set(upd.id, upd)
+    } else {
+      singleUpdates.push(upd)
+    }
+  }
+
+  if (!navigator.onLine) {
+    singleUpdates.forEach((upd) => {
+      addPending({
+        type: 'update',
+        collection: COL,
+        id: upd.id,
+        data: {
+          mobileNo: upd.mobileNo,
+          email: upd.email,
+          contactEdited: upd.contactEdited,
+          contactUpdatedAt: upd.contactUpdatedAt,
+        },
+      })
+    })
+    return { updatedCount: singleUpdates.length + parentGroups.size, offline: true }
+  }
+
+  const BATCH_SIZE = 400
+  let updatedCount = 0
+
+  for (let i = 0; i < singleUpdates.length; i += BATCH_SIZE) {
+    const chunk = singleUpdates.slice(i, i + BATCH_SIZE)
+    const batch = writeBatch(db)
+    chunk.forEach((upd) => {
+      batch.update(doc(db, COL, upd.id), {
+        mobileNo: upd.mobileNo,
+        email: upd.email,
+        contactEdited: upd.contactEdited,
+        contactUpdatedAt: upd.contactUpdatedAt,
+      })
+    })
+    await batch.commit()
+    updatedCount += chunk.length
+  }
+
+  for (const [parentDocId, itemMap] of parentGroups.entries()) {
+    try {
+      const ref = doc(db, COL, parentDocId)
+      const snap = await getDoc(ref)
+      if (snap && snap.exists()) {
+        const data = snap.data()
+        if (Array.isArray(data.items)) {
+          let changedInDoc = 0
+          const nextItems = data.items.map((item, idx) => {
+            const itemId = item.id || `${parentDocId}_idx_${idx}`
+            const upd = itemMap.get(itemId) || itemMap.get(item.id)
+            if (!upd) return item
+            changedInDoc += 1
+            return {
+              ...item,
+              mobileNo: upd.mobileNo,
+              phone: upd.mobileNo,
+              email: upd.email,
+              contactEdited: upd.contactEdited,
+              contactUpdatedAt: upd.contactUpdatedAt,
+            }
+          })
+          if (changedInDoc > 0) {
+            await updateDoc(ref, { items: nextItems, updatedAt: Timestamp.now() })
+            updatedCount += changedInDoc
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[lending] Batched contact sync warning:', parentDocId, err?.message)
+    }
+  }
+
+  return { updatedCount, offline: false }
+}
+
+/**
+ * Propagate a person's mobile number & email across all matching lending records
+ * in local cache immediately and Firestore in batched writes.
+ */
+export async function propagatePersonContact(person, contact = {}, uidOverride = '', {
+  mode = 'overwrite',
+  excludeIds = [],
+  contactUpdatedAt = new Date().toISOString(),
+} = {}) {
+  const currentUid = uidOverride || auth.currentUser?.uid || ''
+  const targetKey = personContactKey(person)
+  if (!currentUid || !targetKey) return { updatedCount: 0, offline: false }
+
+  const cleanMobile = String(contact?.mobileNo || contact?.phone || '').trim()
+  const cleanEmail = String(contact?.email || '').trim()
+  const excluded = new Set((excludeIds || []).filter(Boolean))
+
+  const snapshot = _memLendingCacheMap.get(currentUid) || loadSnapshot('lending', currentUid) || []
+  const { updated, changedCount } = applyContactToRecords(snapshot, person, { mobileNo: cleanMobile, email: cleanEmail }, {
+    mode,
+    contactUpdatedAt,
+  })
+  if (changedCount > 0) {
+    saveSnapshot('lending', updated, currentUid)
+    _memLendingCacheMap.set(currentUid, updated)
+    _memLendingCacheTimeMap.set(currentUid, Date.now())
+  }
+
+  const updates = []
+  for (let i = 0; i < updated.length; i++) {
+    const after = updated[i]
+    const before = snapshot[i]
+    if (after === before || !after?.id || excluded.has(after.id)) continue
+    if (personContactKey(after.person) !== targetKey) continue
+    updates.push({
+      id: after.id,
+      parentDocId: after.parentDocId || null,
+      person: after.person,
+      mobileNo: after.mobileNo || '',
+      email: after.email || '',
+      contactEdited: !!after.contactEdited,
+      contactUpdatedAt: after.contactUpdatedAt || contactUpdatedAt,
+    })
+  }
+
+  if (updates.length === 0) return { updatedCount: 0, offline: false }
+  return commitLendingContactUpdates(updates, currentUid)
+}
+
+/**
+ * Scan existing lending records and backfill saved mobile/email onto all other
+ * transactions of each person who already has contact details stored.
+ */
+export async function syncMissingPersonContacts(records = [], uidOverride = '') {
+  const currentUid = uidOverride || auth.currentUser?.uid || ''
+  const plan = buildContactSyncPlan(records)
+  if (!currentUid || plan.updates.length === 0) {
+    return { ...plan, updatedCount: 0, offline: false, updatedRecords: records }
+  }
+
+  const updateMap = new Map(plan.updates.map((upd) => [upd.id, upd]))
+  const updatedRecords = records.map((record) => {
+    const upd = updateMap.get(record?.id)
+    if (!upd) return record
+    return {
+      ...record,
+      mobileNo: upd.mobileNo,
+      email: upd.email,
+      contactEdited: upd.contactEdited,
+      contactUpdatedAt: upd.contactUpdatedAt,
+    }
+  })
+
+  saveSnapshot('lending', updatedRecords, currentUid)
+  _memLendingCacheMap.set(currentUid, updatedRecords)
+  _memLendingCacheTimeMap.set(currentUid, Date.now())
+
+  const res = await commitLendingContactUpdates(plan.updates, currentUid)
+  return { ...plan, ...res, updatedRecords }
 }
 
 export async function getLendingAttachment(id) {

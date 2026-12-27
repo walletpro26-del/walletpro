@@ -2,18 +2,26 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import {
+  applyCloudAppLockUpdate,
   clearAppHidden,
   clearAppLock,
   constantTimeEqual,
   getLockoutDurationMs,
   getRemainingLockoutMs,
+  hasRegisteredBiometricCredential,
   isAppLockEnabled,
+  isBiometricAllowedForConfig,
   isValidPinFormat,
+  markAppLockSynced,
   readAppLockConfig,
+  reconcileAppLockState,
   recordAppHidden,
+  saveBiometricCredential,
   setAppLockEnabled,
   setupAppLockPin,
   shouldLockAfterResume,
+  toCloudAppLockPayload,
+  toCloudAppLockResetPayload,
   updateAppLockPreferences,
   verifyAppLockPin,
 } from '../src/utils/appLock.js'
@@ -142,4 +150,181 @@ test('setAppLockEnabled disables and re-enables lock screen while preserving sav
   assert.equal(isAppLockEnabled('alice', local), true)
   assert.equal(shouldLockAfterResume('alice', 20_000, local, session), true)
   assert.equal((await verifyAppLockPin('alice', '6543', { storage: local, cryptoApi: webcrypto })).ok, true)
+})
+
+test('PIN and fingerprint are allowed together by default, including legacy configs', async () => {
+  const local = memoryStorage()
+  // Simulate a legacy saved config created before fingerprint was enabled together
+  await setupAppLockPin({
+    uid: 'alice',
+    pin: '1122',
+    biometricEnabled: false,
+    credentialIdB64: '',
+    rpId: 'walletvibe.netlify.app',
+    storage: local,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+  })
+  const legacy = readAppLockConfig('alice', local)
+  assert.equal(isBiometricAllowedForConfig(legacy), true)
+  assert.equal(hasRegisteredBiometricCredential(legacy, 'walletvibe.netlify.app'), false)
+
+  // First-time fingerprint registration persists credential and resets failed attempts
+  await verifyAppLockPin('alice', '9999', { storage: local, cryptoApi: webcrypto })
+  assert.equal(readAppLockConfig('alice', local).failedAttempts, 1)
+  const enrolled = saveBiometricCredential('alice', {
+    credentialIdB64: 'cred-123',
+    rpId: 'walletvibe.netlify.app',
+  }, local)
+  assert.equal(enrolled.biometricEnabled, true)
+  assert.equal(enrolled.biometricDisabled, false)
+  assert.equal(enrolled.failedAttempts, 0)
+  assert.equal(hasRegisteredBiometricCredential(enrolled, 'walletvibe.netlify.app'), true)
+  assert.equal(hasRegisteredBiometricCredential(enrolled, 'other.example.com'), false)
+
+  // Changing PIN preserves registered fingerprint credential
+  const changed = await setupAppLockPin({
+    uid: 'alice',
+    pin: '3344',
+    rpId: 'walletvibe.netlify.app',
+    storage: local,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+  })
+  assert.equal(changed.biometricEnabled, true)
+  assert.equal(changed.credentialIdB64, 'cred-123')
+
+  // Explicit opt-out clears credential and blocks biometric until re-enabled
+  const optedOut = updateAppLockPreferences('alice', { biometricDisabled: true }, local)
+  assert.equal(isBiometricAllowedForConfig(optedOut), false)
+  assert.equal(optedOut.biometricEnabled, false)
+  assert.equal(optedOut.credentialIdB64, '')
+
+  // Changing PIN keeps explicit opt-out respected
+  const changedOptedOut = await setupAppLockPin({
+    uid: 'alice',
+    pin: '5566',
+    storage: local,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+  })
+  assert.equal(isBiometricAllowedForConfig(changedOptedOut), false)
+
+  // Re-allowing biometric makes the lock screen icon available again immediately
+  const reAllowed = updateAppLockPreferences('alice', { biometricDisabled: false }, local)
+  assert.equal(isBiometricAllowedForConfig(reAllowed), true)
+  assert.equal(hasRegisteredBiometricCredential(reAllowed, 'walletvibe.netlify.app'), false)
+})
+
+test('cross-device sync strips device-bound biometrics and reconciles Android/web cleanly', async () => {
+  const android = memoryStorage()
+  const desktop = memoryStorage()
+
+  // Android sets up PIN + local fingerprint credential
+  const localAndroid = await setupAppLockPin({
+    uid: 'alice',
+    pin: '2468',
+    autoLockMs: 60_000,
+    biometricEnabled: true,
+    credentialIdB64: 'android-cred-1',
+    rpId: 'walletvibe.netlify.app',
+    storage: android,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+    now: 1000,
+  })
+
+  // Cloud payload must NEVER include device-bound WebAuthn credential or lockout state
+  const cloudPayload = toCloudAppLockPayload(localAndroid)
+  assert.equal(cloudPayload.enabled, true)
+  assert.equal(cloudPayload.pinLength, 4)
+  assert.equal(cloudPayload.saltB64, localAndroid.saltB64)
+  assert.equal(cloudPayload.hashB64, localAndroid.hashB64)
+  assert.equal('credentialIdB64' in cloudPayload, false)
+  assert.equal('rpId' in cloudPayload, false)
+  assert.equal('biometricEnabled' in cloudPayload, false)
+  assert.equal('failedAttempts' in cloudPayload, false)
+  assert.equal('lockedUntil' in cloudPayload, false)
+
+  // Fresh desktop browser receives Android's cloud lock and enforces the exact same PIN
+  const desktopHydrate = applyCloudAppLockUpdate('alice', { exists: true, data: cloudPayload, fromCache: false }, desktop, 1100)
+  assert.equal(desktopHydrate.action, 'apply-cloud')
+  assert.equal(desktopHydrate.prevConfig, null)
+  assert.equal(isAppLockEnabled('alice', desktop), true)
+  assert.equal(readAppLockConfig('alice', desktop).credentialIdB64, '')
+  assert.equal(isBiometricAllowedForConfig(readAppLockConfig('alice', desktop)), true)
+  assert.equal((await verifyAppLockPin('alice', '2468', { storage: desktop, cryptoApi: webcrypto })).ok, true)
+
+  // Desktop enrolls its own Windows Hello / Touch ID credential independently
+  saveBiometricCredential('alice', { credentialIdB64: 'desktop-cred-9', rpId: 'walletvibe.netlify.app' }, desktop, 1200)
+  assert.equal(readAppLockConfig('alice', desktop).credentialIdB64, 'desktop-cred-9')
+
+  // Newer PIN change on Android propagates to Desktop, resets Desktop lockout, and preserves Desktop biometric credential
+  await verifyAppLockPin('alice', '0000', { storage: desktop, cryptoApi: webcrypto })
+  assert.equal(readAppLockConfig('alice', desktop).failedAttempts, 1)
+  const androidChanged = await setupAppLockPin({
+    uid: 'alice',
+    pin: '135790',
+    storage: android,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+    now: 2000,
+  })
+  const desktopUpdated = applyCloudAppLockUpdate('alice', {
+    exists: true,
+    data: toCloudAppLockPayload(androidChanged),
+    fromCache: false,
+  }, desktop, 2100)
+  assert.equal(desktopUpdated.action, 'apply-cloud')
+  const desktopCfg = readAppLockConfig('alice', desktop)
+  assert.equal(desktopCfg.pinLength, 6)
+  assert.equal(desktopCfg.failedAttempts, 0)
+  assert.equal(desktopCfg.credentialIdB64, 'desktop-cred-9')
+  assert.equal((await verifyAppLockPin('alice', '135790', { storage: desktop, cryptoApi: webcrypto })).ok, true)
+
+  // Explicit biometric opt-out from Android clears Desktop credential too
+  const androidOptOut = updateAppLockPreferences('alice', { biometricDisabled: true }, android, 3000)
+  applyCloudAppLockUpdate('alice', { exists: true, data: toCloudAppLockPayload(androidOptOut), fromCache: false }, desktop, 3100)
+  assert.equal(isBiometricAllowedForConfig(readAppLockConfig('alice', desktop)), false)
+  assert.equal(readAppLockConfig('alice', desktop).credentialIdB64, '')
+
+  // Re-enabling biometric on Desktop via credential registration bumps updatedAt for cloud sync
+  const reEnrolled = saveBiometricCredential('alice', { credentialIdB64: 'desktop-cred-new', rpId: 'walletvibe.netlify.app' }, desktop, 3500)
+  assert.equal(reEnrolled.biometricDisabled, false)
+  assert.equal(reEnrolled.updatedAt, 3500)
+  assert.equal(reEnrolled.syncedToCloud, false)
+
+  // Reset tombstone (Forgot PIN / Remove PIN) clears older local lock everywhere
+  const tombstone = toCloudAppLockResetPayload(4000)
+  const cleared = applyCloudAppLockUpdate('alice', { exists: true, data: tombstone, fromCache: false }, android, 4100)
+  assert.equal(cleared.action, 'clear-local')
+  assert.equal(readAppLockConfig('alice', android), null)
+
+  // Newer local PIN created after tombstone pushes up instead of being cleared
+  const freshAfterReset = await setupAppLockPin({
+    uid: 'alice',
+    pin: '8888',
+    storage: android,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+    now: 5000,
+  })
+  const pushAfterReset = reconcileAppLockState({ local: freshAfterReset, cloud: tombstone, cloudExists: true, fromCache: false, now: 5100 })
+  assert.equal(pushAfterReset.action, 'push-local')
+})
+
+test('legacy unsynced local PIN migrates to cloud only on authoritative server snapshot', async () => {
+  const local = memoryStorage()
+  const cfg = await setupAppLockPin({ uid: 'alice', pin: '7777', storage: local, cryptoApi: webcrypto, iterations: 1000, now: 100 })
+  // Cached miss must NOT migrate prematurely
+  assert.equal(reconcileAppLockState({ local: cfg, cloud: null, cloudExists: false, fromCache: true, now: 200 }).action, 'noop')
+  // Server-confirmed miss migrates legacy local PIN up to cloud
+  assert.equal(reconcileAppLockState({ local: cfg, cloud: null, cloudExists: false, fromCache: false, now: 200 }).action, 'push-local')
+  // Stale markAppLockSynced for an older timestamp must not clobber a newer unsynced edit
+  markAppLockSynced('alice', 50, local)
+  assert.equal(readAppLockConfig('alice', local).syncedToCloud, false)
+  markAppLockSynced('alice', 100, local)
+  assert.equal(readAppLockConfig('alice', local).syncedToCloud, true)
+  // Once synced, server deletion does not resurrect it
+  assert.equal(reconcileAppLockState({ local: readAppLockConfig('alice', local), cloud: null, cloudExists: false, fromCache: false, now: 300 }).action, 'noop')
 })

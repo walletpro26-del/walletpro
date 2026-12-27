@@ -3,7 +3,7 @@
  */
 
 import { showAlert } from '../components/CustomDialogModal'
-import { buildPersonContactMap } from './personContacts'
+import { buildPersonContactMap, resolvePersonContact } from './personContacts'
 
 export function cleanPhoneNumber(phone) {
   if (!phone) return ''
@@ -18,14 +18,8 @@ export function getPersonContactMap(allLending = []) {
 }
 
 export function getEffectiveContact(item, personContactMap = {}) {
-  if (!item) return { mobileNo: '', email: '' }
-  const pKey = (item.person || '').trim().toLowerCase()
-  const mapContact = personContactMap[pKey] || {}
-  
-  return {
-    mobileNo: item.mobileNo || item.phone || mapContact.mobileNo || '',
-    email: item.email || mapContact.email || '',
-  }
+  const resolved = resolvePersonContact(item, personContactMap)
+  return { mobileNo: resolved.mobileNo, email: resolved.email }
 }
 
 /**

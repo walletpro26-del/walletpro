@@ -32,7 +32,7 @@ export default function AdminPanelView({
   accounts, counts, filterTab, onFilterChange, search, onSearchChange, refreshing, onRefresh,
   showQuickActivate, onToggleActivate, manualUser, onManualUserChange, manualPlan, onManualPlanChange, manualSubmitting, onManualSet,
   showSyncPanel, onToggleSync, syncEmails, onSyncEmailsChange, syncing, onSyncUsers, purging, onPurge, onAccountAction,
-  settings, onSettingChange, onSaveSettings, storageBytes, cloudMetricInput, onCloudMetricChange, onSaveMetric, calculatingStorage, onScan, calcStats,
+  settings, onSettingChange, onSaveSettings, storageBytes, storageMeta, fetchingUsage, usageError, onRefreshUsage, cloudMetricInput, onCloudMetricChange, onSaveMetric, calculatingStorage, onScan, calcStats,
 }) {
   const dialogRef = useToolDialog(onClose)
 
@@ -180,9 +180,62 @@ export default function AdminPanelView({
             </>}
           </div>}
           {activeTab === 'storage' && <div className="admin-storage">
-            <CardSection title="Recorded storage usage"><div className="admin-storage-value">{storageBytes.toFixed(2)} <span>/ 1,024 MiB</span></div><progress max={1024} value={storageBytes} aria-label="Recorded storage usage" /><p className="admin-help">{((storageBytes / 1024) * 100).toFixed(2)}% used · {Math.max(0, 1024 - storageBytes).toFixed(2)} MiB remaining</p></CardSection>
-            <CardSection title="Update usage"><p className="admin-help">Enter the storage metric from Google Cloud, in MiB.</p><div className="admin-inline-actions"><input type="number" min="0" step="0.01" aria-label="Storage metric in MiB" value={cloudMetricInput} onChange={event => onCloudMetricChange(event.target.value)} /><button type="button" onClick={onSaveMetric}>Save value</button></div></CardSection>
-            <CardSection title="Document scan"><div className="admin-inline-actions"><p className="admin-help">Estimates document payload size; excludes indexes.</p><button type="button" disabled={calculatingStorage} onClick={onScan}>{calculatingStorage ? 'Scanning…' : 'Scan documents'}</button></div>
+            <CardSection title="Storage usage">
+              <div className="admin-storage-head">
+                <div className="admin-storage-value">{storageBytes.toFixed(2)} <span>/ {(storageMeta?.quotaMiB || 1024).toLocaleString('en-IN')} MiB</span></div>
+                <div className="admin-storage-head-actions">
+                  <span className={`admin-status${storageMeta?.source === 'gcp' ? ' is-active' : ''}`}>
+                    {storageMeta?.source === 'gcp' ? 'GCP live' : storageMeta?.source === 'manual' ? 'Manual' : 'Saved'}
+                  </span>
+                  <button type="button" disabled={fetchingUsage} onClick={onRefreshUsage}>
+                    {fetchingUsage ? 'Refreshing…' : 'Refresh GCP'}
+                  </button>
+                </div>
+              </div>
+              <progress max={storageMeta?.quotaMiB || 1024} value={Math.min(storageBytes, storageMeta?.quotaMiB || 1024)} aria-label="Firestore storage usage" />
+              <p className="admin-help">
+                {((storageBytes / (storageMeta?.quotaMiB || 1024)) * 100).toFixed(2)}% used · {Math.max(0, (storageMeta?.quotaMiB || 1024) - storageBytes).toFixed(2)} MiB remaining
+                {storageMeta?.sampledAt && (
+                  <> · {storageMeta.source === 'gcp' ? 'Reported' : 'Updated'} {new Date(storageMeta.sampledAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</>
+                )}
+              </p>
+              {usageError && <p className="admin-usage-note" role="status">{usageError}</p>}
+            </CardSection>
+
+            {storageMeta?.dailyOps?.hasData && (
+              <CardSection title="Last 24h operations (GCP)">
+                <div className="admin-ops-grid">
+                  {[
+                    ['Reads', storageMeta.dailyOps.reads, storageMeta.dailyOps.readQuota],
+                    ['Writes', storageMeta.dailyOps.writes, storageMeta.dailyOps.writeQuota],
+                    ['Deletes', storageMeta.dailyOps.deletes, storageMeta.dailyOps.deleteQuota],
+                  ].map(([label, used, quota]) => (
+                    <div className="admin-op-row" key={label}>
+                      <div className="admin-op-head">
+                        <span>{label}</span>
+                        <strong>{Number(used).toLocaleString('en-IN')} <span>/ {Number(quota).toLocaleString('en-IN')}</span></strong>
+                      </div>
+                      <progress max={quota} value={Math.min(used, quota)} aria-label={`${label} in last 24 hours`} />
+                    </div>
+                  ))}
+                </div>
+                <p className="admin-help">Rolling 24-hour counts from Google Cloud Monitoring.</p>
+              </CardSection>
+            )}
+
+            <CardSection title="Manual override">
+              <p className="admin-help">Fallback if GCP metrics aren&apos;t connected yet (in MiB).</p>
+              <div className="admin-inline-actions">
+                <input type="number" min="0" step="0.01" aria-label="Storage metric in MiB" value={cloudMetricInput} onChange={event => onCloudMetricChange(event.target.value)} />
+                <button type="button" onClick={onSaveMetric}>Save value</button>
+              </div>
+            </CardSection>
+
+            <CardSection title="Document scan">
+              <div className="admin-inline-actions">
+                <p className="admin-help">Estimates document payload size; excludes indexes.</p>
+                <button type="button" disabled={calculatingStorage} onClick={onScan}>{calculatingStorage ? 'Scanning…' : 'Scan documents'}</button>
+              </div>
               {calcStats && <><dl className="admin-scan-results">{[['Expenses', calcStats.expensesCount], ['Lending', calcStats.lendingCount], ['Profiles', calcStats.usersCount], ['Subscriptions', calcStats.subsCount], ['Bank records', calcStats.bankCount], ['Reviews & reminders', (calcStats.reviewsCount || 0) + (calcStats.remindersCount || 0)]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl><p className="admin-help">{calcStats.totalDocs} documents · approximately {calcStats.calculatedMB} MiB</p></>}
             </CardSection>
           </div>}

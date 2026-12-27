@@ -89,11 +89,21 @@
 .admin-panel .admin-primary:hover:not(:disabled) { background: var(--accent-700); color: #fff; }
 .admin-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; margin-bottom: 10px; border-radius: 9px; background: var(--accent-50); border: 1px solid var(--accent-200); color: var(--accent-700); font-size: 12px; font-weight: 550; }
 .admin-notice.is-error { color: var(--fin-negative); background: var(--fin-negative-bg); border-color: var(--fin-negative-border); }
+.admin-storage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 2px 0 8px; }
+.admin-storage-head .admin-storage-value { margin: 0; }
+.admin-storage-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.admin-storage-head-actions button { min-height: 28px; padding: 4px 9px; font-size: 11px; }
 .admin-storage-value { font-size: 22px; font-weight: 700; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
 .admin-storage-value > span { font-size: 12px; font-weight: 450; color: var(--text-muted); }
 .admin-storage progress { display: block; width: 100%; height: 6px; border: none; border-radius: 99px; background: var(--bg-elevated); accent-color: var(--accent-500); }
 .admin-storage progress::-webkit-progress-bar { background: var(--bg-elevated); border-radius: 99px; }
 .admin-storage progress::-webkit-progress-value { background: var(--accent-500); border-radius: 99px; }
+.admin-usage-note { margin: 8px 0 0; padding: 7px 9px; border-radius: 8px; background: var(--fin-amber-bg); border: 1px solid var(--fin-amber-border); color: var(--fin-amber); font-size: 11px; line-height: 1.4; }
+.admin-ops-grid { display: flex; flex-direction: column; gap: 8px; }
+.admin-op-row { display: flex; flex-direction: column; gap: 4px; }
+.admin-op-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; color: var(--text-secondary); }
+.admin-op-head strong { font-variant-numeric: tabular-nums; color: var(--text-primary); font-weight: 650; }
+.admin-op-head strong > span { color: var(--text-muted); font-weight: 450; }
 .admin-scan-results { margin: 8px 0 4px; }
 .admin-scan-results > div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding: 6px 0; font-size: 11.5px; }
 .admin-scan-results > div:last-child { border-bottom: 0; }

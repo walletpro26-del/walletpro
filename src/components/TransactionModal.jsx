@@ -6,8 +6,9 @@ import { openWhatsApp, openEmail } from '../utils/commUtils'
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 import { findMatchingBankProof } from '../api/bankProofMatcher'
 import { showConfirm } from './CustomDialogModal'
+import { buildPersonContactMap, formatContactSummary, resolvePersonContact } from '../utils/personContacts'
 
-export default function TransactionModal({ item, onClose, onEdit, onDelete, onShare, onPrev, onNext }) {
+export default function TransactionModal({ item, allLending = [], onClose, onEdit, onDelete, onShare, onPrev, onNext }) {
   const [attachmentData, setAttachmentData] = useState(null)
   const [loadingAttachment, setLoadingAttachment] = useState(false)
   const [attachmentError, setAttachmentError] = useState('')
@@ -32,6 +33,16 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
 
   const isBank = Boolean(item?.sheet === 'bank' || item?.bank !== undefined)
   const isLending = Boolean(!isBank && (item?.isLend || item?.sheet === 'lending'))
+  const personContactMap = useMemo(() => buildPersonContactMap(allLending), [allLending])
+  const effectiveContact = useMemo(
+    () => (isLending ? resolvePersonContact(item, personContactMap) : { mobileNo: '', email: '', fromDirectory: false }),
+    [isLending, item, personContactMap]
+  )
+  const shareItem = useMemo(
+    () => (isLending && item ? { ...item, mobileNo: effectiveContact.mobileNo, email: effectiveContact.email } : item),
+    [isLending, item, effectiveContact]
+  )
+  const contactSummary = isLending ? formatContactSummary(effectiveContact) : ''
 
   useEffect(() => {
     if (!item || isBank) return
@@ -161,27 +172,32 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
                 <>
                   <div className="detail-item">
                     <label>Person</label>
-                    <span>{item.person || '—'}</span>
+                    <span>
+                      {item.person || '—'}
+                      {contactSummary && (
+                        <small className="transaction-person-contact">{contactSummary}</small>
+                      )}
+                    </span>
                   </div>
                   {item.type && item.type !== typeLabel && <div className="detail-item">
                     <label>Type</label>
                     <span>{item.type}</span>
                   </div>}
-                  {(item.mobileNo || item.phone) && (
+                  {effectiveContact.mobileNo && (
                     <div className="detail-item">
                       <label>Mobile (WhatsApp)</label>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--fin-positive)' }}>
                         <i className="fab fa-whatsapp" />
-                        {item.mobileNo || item.phone}
+                        {effectiveContact.mobileNo}
                       </span>
                     </div>
                   )}
-                  {item.email && (
+                  {effectiveContact.email && (
                     <div className="detail-item">
                       <label>Email Address</label>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)' }}>
                         <i className="fas fa-envelope" style={{ color: 'var(--text-muted)' }} />
-                        {item.email}
+                        {effectiveContact.email}
                       </span>
                     </div>
                   )}
@@ -397,7 +413,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
               type="button"
               className="btn-outline transaction-share-action"
               style={{ color: 'var(--fin-positive)' }}
-              onClick={() => setShareModal({ open: true, channel: 'whatsapp', contact: item.mobileNo || item.phone || '' })}
+              onClick={() => setShareModal({ open: true, channel: 'whatsapp', contact: effectiveContact.mobileNo || item.mobileNo || item.phone || '' })}
               title="Send entry details via WhatsApp (Text / PDF)"
               aria-label="Share via WhatsApp"
             >
@@ -407,11 +423,11 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
               </svg>
             </button>
 
-            {(item.email || isLending) && (
+            {(effectiveContact.email || item.email || isLending) && (
               <button
                 type="button"
                 className="btn-outline transaction-share-action"
-                onClick={() => setShareModal({ open: true, channel: 'email', contact: item.email || '' })}
+                onClick={() => setShareModal({ open: true, channel: 'email', contact: effectiveContact.email || item.email || '' })}
                 title="Send entry details via Email (Text / PDF)"
                 aria-label="Share via Email"
               >
@@ -431,7 +447,7 @@ export default function TransactionModal({ item, onClose, onEdit, onDelete, onSh
         onClose={() => setShareModal({ ...shareModal, open: false })}
         channel={shareModal.channel}
         targetContact={shareModal.contact}
-        item={item}
+        item={shareItem}
       /></Suspense>}
 
       {/* Fullscreen Attachment */}

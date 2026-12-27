@@ -1,5 +1,5 @@
 import useToolDialog from './useToolDialog'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, memo } from 'react'
 import { createPortal } from 'react-dom'
 import DropdownToggleIcon from './DropdownToggleIcon.jsx'
 import FloatingPanel from './FloatingPanel.jsx'
@@ -12,7 +12,9 @@ import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
 import StatDetailDrawer from './StatDetailDrawer'
 import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
-import { filterRecordsByQuery } from '../utils/transactionSearch'
+import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
+
+const SHORT_MONTHS_IN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec']
 import './record-views.css'
 import { showConfirm, showAlert } from './CustomDialogModal'
 
@@ -134,7 +136,7 @@ function isBankDuplicateCheck(cand, existing) {
  * BankHistoryView — Inline bank transaction list with live search,
  * bank filter chips, deletion capabilities, and instant mobile-first performance.
  */
-export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport, searchTerm = '', onClearSearch, bottomToolbarSlot = null }) {
+function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport, searchTerm = '', onClearSearch, bottomToolbarSlot = null }) {
   const currentUid = uid || auth?.currentUser?.uid || ''
 
   // Instant cache state initialization (zero loading flash on tab switch)
@@ -330,24 +332,34 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     }
   }, [currentUid, isAdmin])
 
-  // Extract unique bank names for filter pill bar
-  const uniqueBanks = useMemo(() => {
-    const set = new Set()
+  // Extract unique bank names and counts in a single pass
+  const { uniqueBanks, bankCounts } = useMemo(() => {
+    const counts = new Map()
     allRecords.forEach((r) => {
-      if (r.bank) set.add(r.bank)
+      if (r.bank) counts.set(r.bank, (counts.get(r.bank) || 0) + 1)
     })
-    return Array.from(set).sort()
+    return {
+      uniqueBanks: Array.from(counts.keys()).sort(),
+      bankCounts: counts,
+    }
   }, [allRecords])
 
   const [visibleCount, setVisibleCount] = useState(30)
 
+  // Pre-build search index once per dataset change so typing never re-normalizes dates/strings
+  const searchIndex = useMemo(
+    () => createSearchIndex(allRecords, { sortByTime: false }),
+    [allRecords]
+  )
+
   // Filter records by bank name & bottom search query
   const filtered = useMemo(() => {
-    const bankFiltered = selectedBanks.length > 0
-      ? allRecords.filter((r) => selectedBanks.includes(r.bank))
-      : allRecords
-    return filterRecordsByQuery(bankFiltered, searchTerm)
-  }, [allRecords, searchTerm, selectedBanks])
+    const hasQuery = Boolean(searchTerm.trim())
+    const matched = hasQuery ? filterIndexedRecords(searchIndex, searchTerm) : allRecords
+    if (selectedBanks.length === 0) return matched
+    const bankSet = new Set(selectedBanks)
+    return matched.filter((r) => bankSet.has(r.bank))
+  }, [allRecords, searchIndex, searchTerm, selectedBanks])
 
   // Reset pagination on filter change
   useEffect(() => {
@@ -414,7 +426,8 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
 
   function formatDate(d) {
     const dt = parseSafeDate(d)
-    return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    const day = String(dt.getDate()).padStart(2, '0')
+    return `${day} ${SHORT_MONTHS_IN[dt.getMonth()]} ${dt.getFullYear()}`
   }
 
   function formatBalance(val) {
@@ -704,7 +717,7 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
                       <span className="bank-checkbox-count">{allRecords.length.toLocaleString('en-IN')}</span>
                     </label>
                     {uniqueBanks.map((bName) => {
-                      const count = allRecords.filter((r) => r.bank === bName).length
+                      const count = bankCounts.get(bName) || 0
                       const checked = selectedBanks.includes(bName)
                       return (
                         <label key={bName} className="bank-checkbox-option">
@@ -905,3 +918,5 @@ export default function BankHistoryView({ bankRecords = [], uid, isAdmin = false
     </div>
   )
 }
+
+export default memo(BankHistoryView)

@@ -5,7 +5,7 @@ import InlineOptionsPanel from './InlineOptionsPanel.jsx'
 
 export default function MultiSelectCombobox({
   label, value, onChange, suggestions = [], placeholder, allowMulti = true, inlineContainer,
-  isOpen: controlledOpen, onOpenChange,
+  isOpen: controlledOpen, onOpenChange, getOptionMeta,
 }) {
   const id = useId()
   const listId = id + '-options'
@@ -40,10 +40,12 @@ export default function MultiSelectCombobox({
   const matches = useMemo(() => {
     const ranked = available.map(item => {
       const text = item.toLowerCase()
-      return { item, rank: text === normalized ? 0 : text.startsWith(normalized) ? 1 : text.includes(normalized) ? 2 : 3 }
+      const meta = typeof getOptionMeta === 'function' ? String(getOptionMeta(item) || '').toLowerCase() : ''
+      const rank = text === normalized ? 0 : text.startsWith(normalized) ? 1 : (text.includes(normalized) || (meta && meta.includes(normalized))) ? 2 : 3
+      return { item, rank }
     })
     return ranked.filter(({ rank }) => rank < 3).sort((a, b) => a.rank - b.rank).slice(0, 60).map(({ item }) => item)
-  }, [available, normalized])
+  }, [available, normalized, getOptionMeta])
   const custom = multiple && search && !available.some(item => item.toLowerCase() === normalized) ? search : undefined
   const options = custom ? [...matches, custom] : matches
   const canOpen = choices.length > 0 || allowMulti
@@ -167,7 +169,7 @@ export default function MultiSelectCombobox({
             )}
           </div>}
           <EntryOptions key={listId} id={listId} label={label + ' suggestions'} options={options} activeIndex={activeIndex}
-            selected={selected} multiple={multiple} onSelect={choose} customOption={custom}
+            selected={selected} multiple={multiple} onSelect={choose} customOption={custom} getOptionMeta={getOptionMeta}
             emptyText={search ? 'No matching suggestions' : 'Type a name to get started'} />
         </InlineOptionsPanel>
       )}

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 
 export default function EntryOptions({
-  id, label, options, activeIndex, selected = [], multiple, onSelect, customOption, emptyText,
+  id, label, options, activeIndex, selected = [], multiple, onSelect, customOption, emptyText, getOptionMeta,
 }) {
   const list = useRef(null)
   useLayoutEffect(() => {
@@ -19,12 +19,16 @@ export default function EntryOptions({
       className="combobox-options entry-options custom-scrollbar">
       {options.map((item, index) => {
         const checked = selected.includes(item)
+        const meta = item !== customOption && typeof getOptionMeta === 'function' ? getOptionMeta(item) : ''
         return (
           <button key={item} id={`${id}-${index}`} type="button" role="option" tabIndex={-1}
             aria-selected={checked}
             className={`combobox-option${index === activeIndex ? ' is-active' : ''}`}
             onMouseDown={event => event.preventDefault()} onClick={() => onSelect(item)}>
-            <span>{item === customOption ? `Add “${item}”` : item}</span>
+            <span className="combobox-option-copy">
+              <span>{item === customOption ? `Add “${item}”` : item}</span>
+              {meta && <span className="combobox-option-meta">{meta}</span>}
+            </span>
             {multiple ? <span className="entry-option-check" aria-hidden="true">{checked ? '✓' : ''}</span> : checked && <span aria-hidden="true">✓</span>}
           </button>
         )

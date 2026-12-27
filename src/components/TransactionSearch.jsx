@@ -5,12 +5,13 @@ import DropdownToggleIcon from './DropdownToggleIcon'
 import {
   SEARCH_TAB_SCOPES,
   buildScopedSearchRecords,
+  createSearchIndex,
   formatSearchDate,
   getScopeHeaderTitle,
   getScopePlaceholder,
   getScopeTriggerLabel,
   isGlobalSearchSelected,
-  searchEntries,
+  searchIndexedEntries,
   summarizeSearchResults,
   toggleSearchScope,
 } from '../utils/transactionSearch'
@@ -65,14 +66,19 @@ export default function TransactionSearch({
     reports: reportItems.length,
   }), [globalCount, expenses.length, lending.length, bank.length, reportItems.length])
 
+  const searchIndex = useMemo(
+    () => createSearchIndex(scopedItems),
+    [scopedItems]
+  )
+
   const allMatches = useMemo(
-    () => (deferredQuery.trim() ? searchEntries(scopedItems, deferredQuery, scopedItems.length) : []),
-    [scopedItems, deferredQuery]
+    () => (deferredQuery.trim() ? searchIndexedEntries(searchIndex, deferredQuery, searchIndex.length) : []),
+    [searchIndex, deferredQuery]
   )
 
   const results = useMemo(
-    () => (deferredQuery.trim() ? allMatches.slice(0, 50) : searchEntries(scopedItems, '', 6)),
-    [scopedItems, allMatches, deferredQuery]
+    () => (deferredQuery.trim() ? allMatches.slice(0, 50) : searchIndex.slice(0, 6).map((entry) => entry.item)),
+    [searchIndex, allMatches, deferredQuery]
   )
 
   const summary = useMemo(

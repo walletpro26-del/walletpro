@@ -1,5 +1,5 @@
 import useToolDialog from './useToolDialog'
-import { useState, useEffect, useId, useMemo, useRef } from 'react'
+import { useState, useEffect, useId, useMemo, useRef, useDeferredValue } from 'react'
 import { createPortal } from 'react-dom'
 import EntryDrawer from './EntryDrawer'
 import FloatingPanel from './FloatingPanel'
@@ -106,14 +106,15 @@ function getNormalizedBankName(rawBank) {
 
 export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImport = true, onClose, onMergeComplete }) {
   const [searchTerm, setSearchTerm] = useState('')
+  const deferredSearchTerm = useDeferredValue(searchTerm)
   const [allRecords, setAllRecords] = useState(null)
   const filtered = useMemo(() => {
     const records = allRecords || []
-    const query = searchTerm.trim().toLowerCase()
+    const query = deferredSearchTerm.trim().toLowerCase()
     if (!query) return records.slice(0, 50)
     const terms = query.split(/\s+/)
-    return records.filter(record => terms.every(term => record.searchStr.includes(term))).slice(0, 100)
-  }, [allRecords, searchTerm])
+    return records.filter(record => terms.every(term => (record.searchStr || '').includes(term))).slice(0, 100)
+  }, [allRecords, deferredSearchTerm])
   const [bankToolsOpen, setBankToolsOpen] = useState(false)
   const toolsAnchor = useRef(null)
   const toolsId = useId()

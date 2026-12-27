@@ -3,9 +3,14 @@ import { normalizeLendingType } from '../api/lending'
 import { openWhatsApp, openEmail } from '../utils/commUtils'
 const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 import { findMatchingBankProof } from '../api/bankProofMatcher'
+import { buildPersonContactMap, formatContactSummary, resolvePersonContact } from '../utils/personContacts'
 
-export default function TransactionList({ items = [], bankRecords = [], title, onSelect }) {
+export default function TransactionList({ items = [], bankRecords = [], allLending = [], title, onSelect }) {
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '', item: null })
+  const personContactMap = useMemo(
+    () => buildPersonContactMap(allLending?.length ? allLending : items),
+    [allLending, items]
+  )
 
   // Pre-calculate verified bank proof matches (>85% confidence) for all rendered items
   const bankMatchesMap = useMemo(() => {
@@ -78,9 +83,14 @@ export default function TransactionList({ items = [], bankRecords = [], title, o
           const icon = getIcon(item)
           const isLending = item.isLend || item.sheet === 'lending'
           const titleText = isLending ? (item.person || item.label || '') : (item.category || item.details || '')
+          const effectiveContact = isLending ? resolvePersonContact(item, personContactMap) : { mobileNo: '', email: '' }
+          const contactSummary = isLending ? formatContactSummary(effectiveContact) : ''
+          const shareItem = isLending && (effectiveContact.mobileNo || effectiveContact.email)
+            ? { ...item, mobileNo: effectiveContact.mobileNo, email: effectiveContact.email }
+            : item
           const formattedWhom = item.forWhom ? (item.forWhom.includes('|||') ? item.forWhom.split('|||').join(', ') : item.forWhom) : ''
           const sub = isLending
-            ? `${item.label || item.type} — ${item.remarks || ''}`
+            ? `${item.label || item.type}${item.remarks ? ' — ' + item.remarks : ''}`
             : `${formattedWhom ? formattedWhom + ' — ' : ''}${item.details || ''}`
 
           const amtInfo = getAmountDetails(item)
@@ -114,14 +124,16 @@ export default function TransactionList({ items = [], bankRecords = [], title, o
                     </span>
                   )}
                 </div>
-                <div className="txn-sub" title={`${formatDate(item.date)} · ${sub}`}>{formatDate(item.date)} · {sub}</div>
+                <div className="txn-sub" title={`${formatDate(item.date)}${contactSummary ? ' · ' + contactSummary : ''} · ${sub}`}>
+                  {formatDate(item.date)}{contactSummary ? ` · ${contactSummary}` : ''} · {sub}
+                </div>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                {isLending && (item.mobileNo || item.phone) && (
+                {isLending && effectiveContact.mobileNo && (
                   <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'whatsapp', contact: item.mobileNo || item.phone, item }) }}
+                    onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'whatsapp', contact: effectiveContact.mobileNo, item: shareItem }) }}
                     title="Send details via WhatsApp (Text / PDF)"
                     style={{
                       border: 'none',
@@ -138,10 +150,10 @@ export default function TransactionList({ items = [], bankRecords = [], title, o
                   </button>
                 )}
 
-                {isLending && item.email && (
+                {isLending && effectiveContact.email && (
                   <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'email', contact: item.email, item }) }}
+                    onClick={(e) => { e.stopPropagation(); setShareModal({ open: true, channel: 'email', contact: effectiveContact.email, item: shareItem }) }}
                     title="Send details via Email (Text / PDF)"
                     style={{
                       border: 'none',
