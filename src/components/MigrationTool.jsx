@@ -237,7 +237,7 @@ export default function MigrationTool({ uid, gasUrl, onClose, onComplete }) {
             </div>
           </div>
           {status !== 'running' && (
-            <button className="modal-close" type="button" aria-label="Close migration" onClick={onClose}><i className="fas fa-times"></i></button>
+            <button className="modal-close" type="button" aria-label="Close migration" onClick={onClose}>×</button>
           )}
         </div>
 

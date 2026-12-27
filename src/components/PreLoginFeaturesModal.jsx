@@ -61,23 +61,17 @@ export default function PreLoginFeaturesModal({ onClose }) {
           }}
         >
           <button
-            className="modal-close"
+            type="button"
+            className="modal-close is-on-dark"
+            aria-label="Close features overview"
             style={{
               position: 'absolute',
               top: 14,
               right: 16,
-              background: 'rgba(255,255,255,0.15)',
-              color: '#fff',
-              width: 26,
-              height: 26,
-              fontSize: 11,
-              borderRadius: '50%',
-              border: 'none',
-              cursor: 'pointer',
             }}
             onClick={onClose}
           >
-            <i className="fas fa-times" />
+            ×
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div

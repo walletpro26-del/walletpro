@@ -242,4 +242,21 @@ test('all tabs and stat drawers share compact visualization switchers', () => {
     assert.match(src, /readDefaultVizMode/, `Expected readDefaultVizMode in ${rel}`)
     assert.match(src, /VIZ_DEFAULT_CHANGE_EVENT/, `Expected VIZ_DEFAULT_CHANGE_EVENT in ${rel}`)
   }
+  const overviewSrc = fs.readFileSync(path.join(rootDir, 'src/components/OverviewStats.jsx'), 'utf8')
+  assert.match(overviewSrc, /overview-split-mini/)
+  assert.doesNotMatch(overviewSrc, /overview-split-btn/)
+  assert.match(css, /grid-template-areas:[\s\S]*?"title toggle"[\s\S]*?"sub viz"/)
+  // Consistent close button design with red animated hover across app (excluding Back & Log out)
+  assert.match(css, /transform:\s*rotate\(90deg\)\s*scale\(1\.06\)/)
+  assert.match(css, /\.tool-dialog-header > button\[aria-label\^="Close"\]/)
+  assert.match(css, /\.modal-close\.is-on-dark/)
+  assert.match(css, /\.export-sheet-close\[aria-label\^="Back"\]/)
+  assert.match(adminCss, /\.admin-panel \.admin-close:hover:not\(:disabled\)[\s\S]*?var\(--fin-negative\)/)
+  for (const rel of [
+    'src/components/PreLoginFeaturesModal.jsx',
+    'src/components/MigrationTool.jsx',
+    'src/components/TransactionModal.jsx',
+  ]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(rootDir, rel), 'utf8'), /fa-times/)
+  }
 })

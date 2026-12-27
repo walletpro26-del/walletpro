@@ -430,11 +430,13 @@ export default function TransactionModal({ item, allLending = [], onClose, onEdi
         <div ref={attachmentDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Attachment preview" className="modal-overlay" style={{ zIndex: 165 }}>
           <div className="modal-backdrop" style={{ background: 'rgba(15,23,42,0.95)' }} onClick={() => setFullscreen(false)}></div>
           <button
-            className="modal-close"
-            style={{ position: 'absolute', top: 20, right: 20, zIndex: 10, background: 'rgba(255,255,255,0.1)', color: '#fff' }}
+            type="button"
+            className="modal-close is-on-dark"
+            aria-label="Close attachment preview"
+            style={{ position: 'absolute', top: 20, right: 20, zIndex: 10 }}
             onClick={() => setFullscreen(false)}
           >
-            <i className="fas fa-times" style={{ fontSize: 18 }}></i>
+            ×
           </button>
           <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh' }}>
             {attachmentData.includes('application/pdf') ? (

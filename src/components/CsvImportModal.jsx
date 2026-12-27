@@ -12,6 +12,8 @@ import {
   getCachedConvertedStatements, deleteCachedConvertedStatement, downloadConvertedCsv
 } from '../api/pdfExtractor'
 import { checkCsvRateLimit, recordCsvImportSuccess, getCsvImportStats } from '../api/csvRateLimit'
+import StatementPasswordPrompt from './StatementPasswordPrompt.jsx'
+import { matchImportDuplicates } from '../utils/bankStatementParsers.js'
 import { normalizePersonName } from '../api/entityNormalizer'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import { showAlert } from './CustomDialogModal'
@@ -27,6 +29,8 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
   const [successInfo, setSuccessInfo] = useState(null) // { message, batchId, docIds, mode, count }
   const [csvStats, setCsvStats] = useState(() => getCsvImportStats())
   const [cachedStatements, setCachedStatements] = useState(() => getCachedConvertedStatements())
+  const [passwordPrompt, setPasswordPrompt] = useState(null)
+  const [aiFallbackPrompt, setAiFallbackPrompt] = useState(null)
   
   // Existing user transactions for intelligent duplicate detection
   const [existingExpenses, setExistingExpenses] = useState([])
@@ -140,6 +144,45 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
     URL.revokeObjectURL(url)
   }
 
+  async function runLocalBankImport(file, password = '') {
+    setError('')
+    setPasswordPrompt(null)
+    setAiFallbackPrompt(null)
+    setAiParsing(true)
+    setAiProgress({ status: password ? 'Unlocking statement locally…' : 'Reading statement locally…', percent: 12 })
+
+    try {
+      const { parseStatementFileLocally, StatementPasswordError } = await import('../utils/statementReader.js')
+      try {
+        const result = await parseStatementFileLocally(file, {
+          password,
+          onProgress: (status, percent) => setAiProgress({ status, percent }),
+        })
+        if (result.needsAiFallback) {
+          setAiFallbackPrompt({ file, reason: result.reason || 'Could not recognize this layout automatically.' })
+          return
+        }
+        processExtractedItems(result.items, 'bank')
+      } catch (err) {
+        if (err instanceof StatementPasswordError || err?.name === 'StatementPasswordError') {
+          setPasswordPrompt({
+            file,
+            fileType: err.fileType || (file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'excel'),
+            error: err.code === 'WRONG_PASSWORD' ? err.message : '',
+            busy: false,
+          })
+          return
+        }
+        throw err
+      }
+    } catch (err) {
+      setError('Local Parsing Failed: ' + (err?.message || 'Could not read this file.'))
+    } finally {
+      setAiParsing(false)
+      setAiProgress({ status: '', percent: 0 })
+    }
+  }
+
   async function handleFileSelect(e) {
     const file = e.target.files?.[0]
     if (!file) return
@@ -148,7 +191,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
     setSuccessInfo(null)
 
     const name = file.name.toLowerCase()
-    const allowedExtensions = ['.pdf', '.csv', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.heic']
+    const allowedExtensions = ['.pdf', '.csv', '.tsv', '.ofx', '.qfx', '.qif', '.mt940', '.sta', '.940', '.xml', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.heic']
     const hasAllowedExt = allowedExtensions.some((ext) => name.endsWith(ext))
 
     if (!hasAllowedExt) {
@@ -164,9 +207,14 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
         return
       }
 
+      if (mode === 'bank' && /\.(pdf|xlsx|xls|tsv|txt|ofx|qfx|qif|mt940|sta|940|xml)$/.test(name)) {
+        await runLocalBankImport(file)
+        return
+      }
+
       if (file.size > MAX_PDF_SIZE_BYTES) {
         const mb = (file.size / (1024 * 1024)).toFixed(1)
-        setError(`⚠ File size (${mb} MB) exceeds the 10 MB limit. Please select a smaller file.`)
+        setError(`File size (${mb} MB) exceeds the 10 MB AI upload limit. Please select a smaller file.`)
         return
       }
 
@@ -394,37 +442,37 @@ function isLendingDuplicateCheck(cand, existing) {
         })
       })
     } else if (activeMode === 'bank') {
-      rawList.forEach((row, idx) => {
+      const bankCandidates = rawList.map((row, idx) => {
         const debit = parseFloat(row.debit || 0) || 0
         const credit = parseFloat(row.credit || 0) || 0
         const rawAmt = parseFloat(row.amount || debit || credit || 0)
-
-        let dateStr = toLocalYMD(row.date) || new Date().toISOString().split('T')[0]
+        const dateStr = toLocalYMD(row.date) || new Date().toISOString().split('T')[0]
         const bank = row.bank || 'Bank'
         const description = row.description || row.narration || row.particulars || 'Bank Transaction'
-
-        const refNums = extractRefNumbers(description)
-        const refKey = refNums.length > 0 ? refNums.join('_') : description.toLowerCase().trim()
-        const rowKey = `${dateStr}_${rawAmt}_${debit}_${credit}_${refKey}`
-        const isIntraDup = seenKeys.has(rowKey)
-        seenKeys.add(rowKey)
-
-        const cand = { date: dateStr, amount: rawAmt, debit, credit, description, bank }
-        const isDbDup = existingBank.some((b) => isBankDuplicateCheck(cand, b))
-        const isDup = isIntraDup || isDbDup
-        if (isDup) duplicateCount++
-
-        items.push({
+        const balance = row.balance != null && row.balance !== '' ? (parseFloat(row.balance) || 0) : null
+        return {
           id: 'import_bank_' + idx + '_' + Date.now(),
-          selected: !isDup,
-          isDuplicate: isDup,
           date: dateStr,
           bank,
           description,
           debit,
           credit,
           amount: rawAmt,
-          balance: parseFloat(row.balance || 0) || 0,
+          balance,
+        }
+      })
+      const checkedBank = matchImportDuplicates(bankCandidates, existingBank)
+      checkedBank.forEach((entry) => {
+        const refNums = extractRefNumbers(entry.description)
+        const isIntraDup = refNums.length > 0 && seenKeys.has(refNums.join('_'))
+        if (refNums.length > 0) seenKeys.add(refNums.join('_'))
+        const isDup = entry.isDuplicate || isIntraDup
+        if (isDup) duplicateCount++
+        items.push({
+          ...entry,
+          isDuplicate: isDup,
+          selected: !isDup,
+          balance: entry.balance != null ? entry.balance : 0,
         })
       })
     } else {
@@ -901,86 +949,92 @@ function isLendingDuplicateCheck(cand, existing) {
           {!csvPreviewData ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {/* Dropzone Card */}
-              <div style={{ textAlign: 'center', padding: '14px 12px', background: 'var(--bg-subtle, #f8fafc)', border: '1.5px dashed var(--border-color, #cbd5e1)', borderRadius: 10 }}>
+              <div className="stmt-dropzone">
                 {aiParsing ? (
-                  <div style={{ padding: '10px 6px' }}>
-                    <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--accent-50)', color: 'var(--accent-600)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 8px', fontSize: 16 }}>
-                      <i className="fas fa-brain fa-spin" />
+                  <div className="stmt-parsing-box">
+                    <div className="stmt-parsing-spinner" aria-hidden="true" />
+                    <h4>{aiProgress.status || 'Processing statement…'}</h4>
+                    <p>Extracting dates, descriptions, and amounts</p>
+                    <div className="stmt-progress-track">
+                      <div style={{ width: `${aiProgress.percent || 15}%` }} />
                     </div>
-                    <h4 style={{ margin: '0 0 4px', fontSize: 12.5, fontWeight: 800, color: 'var(--text-primary, #1e293b)' }}>
-                      {aiProgress.status || 'Analyzing Statement with Gemini AI...'}
-                    </h4>
-                    <p style={{ margin: '0 0 10px', fontSize: 10, color: '#64748b' }}>
-                      Extracting transactions, dates, and amounts from your document
-                    </p>
-
-                    <div style={{ width: '85%', height: 6, background: '#e2e8f0', borderRadius: 99, margin: '0 auto', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          height: '100%',
-                          width: `${aiProgress.percent || 15}%`,
-                          background: 'linear-gradient(90deg, var(--accent-600), #10b981)',
-                          borderRadius: 99,
-                          transition: 'width 0.35s ease-in-out',
-                        }}
-                      />
-                    </div>
-                    <div style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--accent-600)', marginTop: 4 }}>
-                      {aiProgress.percent || 15}% Completed
-                    </div>
+                    <span className="stmt-progress-pct">{aiProgress.percent || 15}%</span>
                   </div>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'center', alignItems: 'center', marginBottom: 4 }}>
-                      <i className="fas fa-file-csv" style={{ fontSize: 18, color: 'var(--accent-600)' }} />
-                      <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800 }}>/</span>
-                      <i className="fas fa-file-pdf" style={{ fontSize: 18, color: '#ef4444' }} />
+                    <div className="stmt-dropzone-icon" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                        <path d="M14 2v6h6M12 18v-6M9.5 14.5 12 12l2.5 2.5" />
+                      </svg>
                     </div>
-                    <h4 style={{ margin: '0 0 2px', fontSize: 12, fontWeight: 800, color: 'var(--text-primary, #1e293b)' }}>
-                      Upload {mode === 'expense' ? 'Expenses' : (mode === 'lending' ? 'Lend/Borrow' : 'Bank')} Document or CSV
+                    <h4>
+                      Import {mode === 'expense' ? 'expenses' : mode === 'lending' ? 'lend / borrow' : 'bank statement'}
                     </h4>
-                    <p style={{ margin: '0 0 6px', fontSize: 9.5, color: '#64748b' }}>
-                      Supports PDF, CSV, Excel, Word, Text &amp; Images (Max 10 MB limit)
+                    <p>
+                      {mode === 'bank'
+                        ? 'PDF, Excel (locked or unlocked), CSV, TSV, TXT, OFX, QIF, MT940, XML'
+                        : 'CSV, PDF, Excel, Text, or Image'}
                     </p>
-
-                    {/* Limit Info Badge */}
-                    <div style={{ margin: '0 auto 8px', padding: '2px 8px', borderRadius: 4, background: isAdmin ? 'var(--accent-50)' : (csvStats.todayCount >= 3 || csvStats.monthCount >= 3 ? 'rgba(239,68,68,0.08)' : 'rgba(16,185,129,0.08)'), border: `1px solid ${isAdmin ? 'var(--accent-200)' : (csvStats.todayCount >= 3 || csvStats.monthCount >= 3 ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)')}`, display: 'inline-block', fontSize: 9, fontWeight: 700, color: isAdmin ? 'var(--accent-700)' : (csvStats.todayCount >= 3 || csvStats.monthCount >= 3 ? '#ef4444' : '#059669') }}>
+                    <div className="stmt-dropzone-meta">
+                      {mode === 'bank' && (
+                        <span className="stmt-meta-pill is-ok">On-device · No file size limit</span>
+                      )}
                       {isAdmin ? (
-                        <>👑 <strong>Admin:</strong> Unlimited Imports</>
+                        <span className="stmt-meta-pill">Unlimited imports</span>
                       ) : (
-                        <>📊 <strong>Limit:</strong> 3/day (Used <strong>{csvStats.todayCount}/3</strong> today)</>
+                        <span className={`stmt-meta-pill${csvStats.todayCount >= 3 || csvStats.monthCount >= 3 ? ' is-warn' : ''}`}>
+                          {csvStats.todayCount}/3 today
+                        </span>
                       )}
                     </div>
-
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        onClick={() => downloadCsvTemplate()}
-                        style={{
-                          padding: '5px 10px', background: 'var(--accent-50)', color: 'var(--accent-700)',
-                          border: '1px solid var(--accent-200)', borderRadius: 6, fontSize: 9.5,
-                          fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4
-                        }}
-                      >
-                        <i className="fas fa-download" style={{ fontSize: 9 }} /> Template
+                    <div className="stmt-dropzone-actions">
+                      <button type="button" className="btn-outline" onClick={() => downloadCsvTemplate()}>
+                        Template
                       </button>
-
-                      <label
-                        style={{
-                          padding: '5px 12px', background: 'var(--accent-600)',
-                          color: '#fff', borderRadius: 6, fontSize: 9.5, fontWeight: 650,
-                          cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
-                          boxShadow: 'none',
-                        }}
-                      >
-                        <i className="fas fa-file-upload" style={{ fontSize: 9 }} /> Upload File (10MB)
-                        <input type="file" accept=".pdf,.csv,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.heic,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,image/*" style={{ display: 'none' }} onChange={handleFileSelect} />
+                      <label className="btn-primary stmt-choose-btn">
+                        Choose file
+                        <input type="file" accept=".pdf,.csv,.tsv,.xlsx,.xls,.txt,.ofx,.qfx,.qif,.mt940,.sta,.940,.xml,.doc,.docx,.png,.jpg,.jpeg,.webp,.heic,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,application/xml,image/*" style={{ display: 'none' }} onChange={handleFileSelect} />
                       </label>
                     </div>
                   </>
                 )}
               </div>
 
+              {passwordPrompt && (
+                <StatementPasswordPrompt
+                  fileName={passwordPrompt.file?.name || ''}
+                  fileType={passwordPrompt.fileType}
+                  error={passwordPrompt.error}
+                  busy={passwordPrompt.busy || aiParsing}
+                  onCancel={() => setPasswordPrompt(null)}
+                  onSubmit={async (pwd) => {
+                    const targetFile = passwordPrompt.file
+                    setPasswordPrompt((prev) => (prev ? { ...prev, busy: true, error: '' } : prev))
+                    await runLocalBankImport(targetFile, pwd)
+                  }}
+                />
+              )}
+              {aiFallbackPrompt && (
+                <div className="stmt-fallback-card" role="status" style={{ margin: 0 }}>
+                  <p>{aiFallbackPrompt.reason}</p>
+                  <div className="stmt-lock-actions">
+                    <button type="button" className="btn-outline" onClick={() => setAiFallbackPrompt(null)}>Dismiss</button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => {
+                        const target = aiFallbackPrompt.file
+                        setAiFallbackPrompt(null)
+                        if (target.size > MAX_PDF_SIZE_BYTES) { setError(`File size (${(target.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 10 MB AI upload limit.`); return }
+                        importTaskQueue.startPdfParsingTask({ file: target, mode, isAdmin })
+                      }}
+                    >
+                      Run AI extraction
+                    </button>
+                  </div>
+                </div>
+              )}
               {/* Previously AI-Converted Statements (Local Device Cache) */}
               {cachedStatements && cachedStatements.length > 0 && (
                 <div style={{ background: 'var(--bg-subtle, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 10, padding: '8px 10px' }}>

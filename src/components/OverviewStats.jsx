@@ -170,46 +170,51 @@ export default function OverviewStats({ mode, items = [], onSelectDetail }) {
       })
 
   return (
-    <section className="overview-card" aria-label="Lending overview">
-      <div className="overview-head">
-        <div className="overview-titles">
-          <h2 className="overview-title">Lending overview</h2>
-          <span className="overview-sub">{subtitle}</span>
-        </div>
-        <div className="overview-controls-right">
-          <div className="overview-toggle" role="group" aria-label="Lending chart view">
-            <button type="button" aria-pressed={activeView === 'balances'} onClick={() => setView('balances')}>Balances</button>
-            <button type="button" aria-pressed={activeView === 'flow'} onClick={() => setView('flow')}>6 months</button>
+      <section className="overview-card" aria-label="Lending overview">
+        <div className="overview-head">
+          <div className="overview-titles">
+            <h2 className="overview-title">Lending overview</h2>
+            <div className="overview-sub-row">
+              <span className="overview-sub">{subtitle}</span>
+              {activeView === 'balances' && lendingVizItems.length > 0 && (
+                <button
+                  type="button"
+                  className="overview-split-mini"
+                  aria-haspopup="dialog"
+                  aria-label={`To receive ${data.receiveSharePct}%, to repay ${100 - data.receiveSharePct}%. View balance breakdown`}
+                  title={`Receive ${data.receiveSharePct}% · Repay ${100 - data.receiveSharePct}%`}
+                  onClick={() => onSelectDetail?.({ mode: 'lending', kind: 'net' })}
+                >
+                  <span className="overview-split-mini-track" aria-hidden="true">
+                    <span className="overview-split-receive" style={{ width: `${data.receiveSharePct}%` }} />
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
-          <VizModeSwitch value={effectiveViz} onChange={handleVizChange} ariaLabel="Lending chart style" />
+          <div className="overview-controls-right">
+            <div className="overview-toggle" role="group" aria-label="Lending chart view">
+              <button type="button" aria-pressed={activeView === 'balances'} onClick={() => setView('balances')}>Balances</button>
+              <button type="button" aria-pressed={activeView === 'flow'} onClick={() => setView('flow')}>6 months</button>
+            </div>
+            <VizModeSwitch value={effectiveViz} onChange={handleVizChange} ariaLabel="Lending chart style" />
+          </div>
         </div>
-      </div>
 
-      {activeView === 'balances' ? (
-        <div className="overview-lending-balances">
-          <button
-            type="button"
-            className="overview-split-btn"
-            aria-haspopup="dialog"
-            aria-label={`To receive ${data.receiveSharePct}%, to repay ${100 - data.receiveSharePct}%. View balance breakdown`}
-            onClick={() => onSelectDetail?.({ mode: 'lending', kind: 'net' })}
-          >
-            <span className="overview-split-track" aria-hidden="true">
-              <span className="overview-split-receive" style={{ width: `${data.receiveSharePct}%` }} />
-            </span>
-          </button>
-          {lendingVizItems.length > 0 ? (
-            <StatBreakdownViz
-              vizMode={effectiveViz}
-              items={lendingVizItems}
-              canClick={Boolean(onSelectDetail)}
-              onSelect={(action) => onSelectDetail?.(action)}
-              totalLabel={formatCompactINR(Math.abs(data.net))}
-            />
-          ) : (
-            <p className="overview-settled">No pending balances.</p>
-          )}
-        </div>
+        {activeView === 'balances' ? (
+          <div className="overview-lending-balances">
+            {lendingVizItems.length > 0 ? (
+              <StatBreakdownViz
+                vizMode={effectiveViz}
+                items={lendingVizItems}
+                canClick={Boolean(onSelectDetail)}
+                onSelect={(action) => onSelectDetail?.(action)}
+                totalLabel={formatCompactINR(Math.abs(data.net))}
+              />
+            ) : (
+              <p className="overview-settled">No pending balances.</p>
+            )}
+          </div>
       ) : effectiveViz === 'columns' ? (
         <>
           <div className="overview-legend" aria-hidden="true">

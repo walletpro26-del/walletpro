@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import EntryDrawer from './EntryDrawer'
 import FloatingPanel from './FloatingPanel'
 import AppSelect from './AppSelect.jsx'
+import StatementPasswordPrompt from './StatementPasswordPrompt.jsx'
+import { matchImportDuplicates } from '../utils/bankStatementParsers.js'
 import { db, auth } from '../firebase'
 import { collection, getDocs, query, where, writeBatch, doc, addDoc, Timestamp, deleteDoc } from 'firebase/firestore'
 import { saveSnapshot, loadSnapshot, invalidateSnapshot } from '../api/localCache'
@@ -126,6 +128,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   const [importSuccess, setImportSuccess] = useState('')
   const [csvPreviewData, setCsvPreviewData] = useState(null)
   const [cachedStatements, setCachedStatements] = useState(() => getCachedConvertedStatements())
+  const [passwordPrompt, setPasswordPrompt] = useState(null) // { file, fileType, error, busy }
+  const [aiFallbackPrompt, setAiFallbackPrompt] = useState(null) // { file, reason }
 
   // Bank Merge State
   const [showMergeModal, setShowMergeModal] = useState(false)
@@ -345,16 +349,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
     URL.revokeObjectURL(url)
   }
 
-  function processBankExtractedItems(rawList) {
+  function processBankExtractedItems(rawList, meta = null) {
     if (!Array.isArray(rawList) || rawList.length === 0) {
       setError('No valid bank transactions extracted.')
       return
     }
 
-    const items = rawList.map((row, idx) => {
+    const normalized = rawList.map((row, idx) => {
       let d = new Date()
       if (row.date) {
-        const parsed = new Date(row.date)
+        const parsed = parseSafeDate(row.date)
         if (!isNaN(parsed.getTime())) d = parsed
       }
       return {
@@ -364,14 +368,72 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         description: row.description || 'Transaction',
         debit: parseFloat(row.debit) || 0,
         credit: parseFloat(row.credit) || 0,
-        balance: parseFloat(row.balance) || 0,
-        selected: true,
+        balance: row.balance != null && row.balance !== '' ? (parseFloat(row.balance) || 0) : null,
       }
     })
+    const items = matchImportDuplicates(normalized, allRecords || [])
 
-    const previewObj = { items }
+    const dupCount = items.filter((i) => i.isDuplicate).length
+    const previewObj = {
+      filename: meta?.fileName || 'statement',
+      items,
+      dupCount,
+      formatLabel: meta?.formatLabel || '',
+      balanceCheck: meta?.balanceCheck || null,
+      local: Boolean(meta?.local),
+      sourceFile: meta?.sourceFile || null,
+    }
     setCsvPreviewData(previewObj)
-    importTaskQueue.saveDraftPreview('bank', previewObj)
+    // Do not persist File object into localStorage draft
+    const { sourceFile, ...serializable } = previewObj
+    importTaskQueue.saveDraftPreview('bank', serializable)
+  }
+
+  async function runLocalStatementImport(file, password = '') {
+    setError('')
+    setImportSuccess('')
+    setAiFallbackPrompt(null)
+    setAiParsing(true)
+    setAiProgress({ status: password ? 'Unlocking statement locally…' : 'Reading statement locally…', percent: 12 })
+
+    try {
+      const { parseStatementFileLocally, StatementPasswordError } = await import('../utils/statementReader.js')
+      try {
+        const result = await parseStatementFileLocally(file, {
+          password,
+          onProgress: (status, percent) => setAiProgress({ status, percent }),
+        })
+        setPasswordPrompt(null)
+        if (result.needsAiFallback) {
+          setAiFallbackPrompt({ file, reason: result.reason || 'Could not recognize this layout automatically.' })
+          return
+        }
+        processBankExtractedItems(result.items, {
+          fileName: result.fileName || file.name,
+          formatLabel: result.formatLabel,
+          balanceCheck: result.balanceCheck,
+          local: true,
+          sourceFile: file,
+        })
+      } catch (err) {
+        if (err instanceof StatementPasswordError || err?.name === 'StatementPasswordError') {
+          setPasswordPrompt({
+            file,
+            fileType: err.fileType || (file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'excel'),
+            error: err.code === 'WRONG_PASSWORD' ? err.message : '',
+            busy: false,
+          })
+          return
+        }
+        throw err
+      }
+    } catch (err) {
+      setPasswordPrompt(null)
+      setError('Local Parsing Failed: ' + (err?.message || 'Could not read this file.'))
+    } finally {
+      setAiParsing(false)
+      setAiProgress({ status: '', percent: 0 })
+    }
   }
 
   async function handleCsvFileSelect(e) {
@@ -381,8 +443,12 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
 
     setError('')
     setImportSuccess('')
+    setPasswordPrompt(null)
+    setAiFallbackPrompt(null)
 
-    const isPureCsv = file.name.toLowerCase().endsWith('.csv') || file.type === 'text/csv'
+    const lowerName = file.name.toLowerCase()
+    const isPureCsv = lowerName.endsWith('.csv') || file.type === 'text/csv'
+    const isLocalParsable = isPureCsv || /.(pdf|xlsx|xls|tsv|txt)$/.test(lowerName)
 
     if (!isPureCsv) {
       if (!allowNonCsvImport) {
@@ -390,13 +456,18 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         return
       }
 
-      if (file.size > MAX_PDF_SIZE_BYTES) {
-        const mb = (file.size / (1024 * 1024)).toFixed(1)
-        setError(`⚠ File size (${mb} MB) exceeds the 10 MB limit. Please select a smaller file.`)
+      if (isLocalParsable) {
+        await runLocalStatementImport(file)
         return
       }
 
-      // Delegate to background importTaskQueue
+      if (file.size > MAX_PDF_SIZE_BYTES) {
+        const mb = (file.size / (1024 * 1024)).toFixed(1)
+        setError(`File size (${mb} MB) exceeds the 10 MB AI upload limit. Please select a smaller file.`)
+        return
+      }
+
+      // Image / Word / non-tabular formats go straight to AI extraction
       importTaskQueue.startPdfParsingTask({
         file,
         mode: 'bank',
@@ -517,24 +588,18 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
 
         const balance = balIdx !== -1 ? parseNum(row[balIdx]) : 0
 
-        const isDuplicate = (allRecords || []).some((existing) => {
-          const sameDate = Math.abs(new Date(existing.date) - dateObj) < 86400000
-          const sameAmt = existing.debit === debit && existing.credit === credit
-          const sameDesc = (existing.description || '').toLowerCase().trim() === description.toLowerCase().trim()
-          return sameDate && sameAmt && (sameDesc || (debit > 0 || credit > 0))
-        })
-
         items.push({
           date: dateObj,
           bank,
           description,
           debit,
           credit,
-          balance,
-          selected: !isDuplicate,
-          isDuplicate,
+          balance: balIdx !== -1 && row[balIdx] !== '' ? balance : null,
         })
       }
+
+      const dedupedItems = matchImportDuplicates(items, allRecords || [])
+      items.splice(0, items.length, ...dedupedItems)
 
       if (items.length === 0) {
         throw new Error('No valid bank transactions found in this CSV file.')
@@ -604,7 +669,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             description: item.description || '',
             debit: item.debit || 0,
             credit: item.credit || 0,
-            balance: item.balance || 0,
+            balance: item.balance != null ? item.balance : 0,
           })
 
           newRecords.push({
@@ -794,7 +859,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             <label className="bank-tools-import">
               {aiParsing ? 'Processing…' : (isAdmin || allowNonCsvImport ? 'Import' : 'Import CSV')}
               <input type="file" aria-label="Import bank statement"
-                accept={isAdmin || allowNonCsvImport ? '.pdf,.csv,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,image/*' : '.csv,text/csv'}
+                accept={isAdmin || allowNonCsvImport ? '.pdf,.csv,.tsv,.xlsx,.xls,.txt,.ofx,.qfx,.qif,.mt940,.sta,.940,.xml,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,application/xml,image/*' : '.csv,text/csv'}
                 disabled={aiParsing} onChange={handleCsvFileSelect} />
             </label>
           )}
@@ -820,6 +885,40 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             </div>
             <div style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--accent-600)' }}>
               {aiProgress.percent || 15}% Completed
+            </div>
+          </div>
+        )}
+        {passwordPrompt && (
+          <StatementPasswordPrompt
+            fileName={passwordPrompt.file?.name || ''}
+            fileType={passwordPrompt.fileType}
+            error={passwordPrompt.error}
+            busy={passwordPrompt.busy || aiParsing}
+            onCancel={() => setPasswordPrompt(null)}
+            onSubmit={async (pwd) => {
+              const targetFile = passwordPrompt.file
+              setPasswordPrompt((prev) => (prev ? { ...prev, busy: true, error: '' } : prev))
+              await runLocalStatementImport(targetFile, pwd)
+            }}
+          />
+        )}
+        {aiFallbackPrompt && (
+          <div className="stmt-fallback-card" role="status">
+            <p>{aiFallbackPrompt.reason}</p>
+            <div className="stmt-lock-actions">
+              <button type="button" className="btn-outline" onClick={() => setAiFallbackPrompt(null)}>Dismiss</button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const target = aiFallbackPrompt.file
+                  setAiFallbackPrompt(null)
+                  if (target.size > MAX_PDF_SIZE_BYTES) { setError(`File size (${(target.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 10 MB AI upload limit.`); return }
+                  importTaskQueue.startPdfParsingTask({ file: target, mode: 'bank', isAdmin })
+                }}
+              >
+                Run AI extraction
+              </button>
             </div>
           </div>
         )}
@@ -903,15 +1002,55 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                     </span>
                   )}
                 </div>
+                {(csvPreviewData.formatLabel || csvPreviewData.balanceCheck?.checked > 0 || csvPreviewData.local) && (
+                  <div className="stmt-meta-row">
+                    {csvPreviewData.local && (
+                      <span className="stmt-meta-pill is-ok">On-device · Free</span>
+                    )}
+                    {csvPreviewData.formatLabel && (
+                      <span className="stmt-meta-pill">{csvPreviewData.formatLabel}</span>
+                    )}
+                    {csvPreviewData.balanceCheck?.checked > 0 && (
+                      <span className={`stmt-meta-pill ${csvPreviewData.balanceCheck.ok ? 'is-ok' : 'is-warn'}`}>
+                        {csvPreviewData.balanceCheck.ok ? '✓' : '⚠'} Balance {csvPreviewData.balanceCheck.matched}/{csvPreviewData.balanceCheck.checked}
+                      </span>
+                    )}
+                    {csvPreviewData.sourceFile && csvPreviewData.balanceCheck?.checked > 0 && !csvPreviewData.balanceCheck.ok && (
+                      <button
+                        type="button"
+                        className="stmt-meta-link"
+                        onClick={() => {
+                          const target = csvPreviewData.sourceFile
+                          setCsvPreviewData(null)
+                          importTaskQueue.startPdfParsingTask({ file: target, mode: 'bank', isAdmin })
+                        }}
+                      >
+                        Try AI instead
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                className="btn-outline"
-                style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700 }}
-                onClick={() => toggleSelectAllPreview(!allSelected)}
-              >
-                {allSelected ? 'Deselect All' : 'Select All'}
-              </button>
+              <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                {csvPreviewData.dupCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    style={{ padding: '4px 8px', fontSize: 10, fontWeight: 700 }}
+                    onClick={() => setCsvPreviewData((prev) => prev ? { ...prev, items: prev.items.map((it) => ({ ...it, selected: !it.isDuplicate })) } : prev)}
+                  >
+                    New only
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-outline"
+                  style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700 }}
+                  onClick={() => toggleSelectAllPreview(!allSelected)}
+                >
+                  {allSelected ? 'Deselect All' : 'Select All'}
+                </button>
+              </div>
             </div>
 
             {/* Scrollable list of parsed rows */}
@@ -938,8 +1077,11 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                       <span>{formatDate(item.date)}</span>
                       <span style={{ color: 'var(--accent-500)', textTransform: 'uppercase' }}>{item.bank}</span>
                       {item.isDuplicate && (
-                        <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--amber-700)', background: 'var(--amber-50)', padding: '1px 6px', borderRadius: 4, border: '1px solid var(--amber-500)' }}>
-                          ⚠️ Duplicate
+                        <span
+                          title={item.duplicateReason || 'Exact duplicate match already in Bank History'}
+                          style={{ fontSize: 9, fontWeight: 700, color: 'var(--amber-700)', background: 'var(--amber-50)', padding: '1px 6px', borderRadius: 4, border: '1px solid var(--amber-500)' }}
+                        >
+                          Duplicate{item.duplicateTier === 3 ? ' · Ref' : item.duplicateTier === 2 ? ' · Bal' : ''}
                         </span>
                       )}
                     </div>

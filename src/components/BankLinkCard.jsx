@@ -128,7 +128,7 @@ export default function BankLinkCard({ subscription, appConfig, onSyncComplete }
       {toast && (
         <div style={{ padding: '5px 9px', borderRadius: 7, background: 'var(--fin-positive)', color: '#fff', fontSize: 10.5, fontWeight: 650, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span>{toast}</span>
-          <button onClick={() => setToast('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>×</button>
+          <button type="button" className="wv-dismiss-btn is-on-dark" aria-label="Dismiss notification" onClick={() => setToast('')}>×</button>
         </div>
       )}
 
@@ -136,7 +136,7 @@ export default function BankLinkCard({ subscription, appConfig, onSyncComplete }
       {error && (
         <div style={{ padding: '5px 9px', borderRadius: 7, background: 'var(--fin-negative-bg)', border: '1px solid var(--fin-negative-border)', color: 'var(--fin-negative)', fontSize: 10.5, fontWeight: 600, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span>{error}</span>
-          <button onClick={() => setError('')} style={{ background: 'none', border: 'none', color: 'var(--fin-negative)', cursor: 'pointer' }}>×</button>
+          <button type="button" className="wv-dismiss-btn" aria-label="Dismiss error" onClick={() => setError('')}>×</button>
         </div>
       )}
 
