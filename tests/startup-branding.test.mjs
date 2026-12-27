@@ -57,8 +57,9 @@ test('web startup and Android launch surfaces display the WalletVibe logo consis
 test('installed clients can revalidate the startup shell and recover quickly on slow networks', () => {
   assert.match(read('src/main.jsx'), /updateViaCache: 'none'/)
   const sw = read('public/service-worker.js')
-  assert.match(sw, /walletvibe-cache-v(?:3[3-9]|[4-9]\d+)/)
+  assert.match(sw, /walletvibe-cache-v(?:3[9]|[4-9]\d+)/)
   assert.match(sw, /event\.waitUntil\(networkPromise\)/)
-  assert.match(sw, /Promise\.race\(\[/)
+  assert.match(sw, /url\.searchParams\.has\('wv_r'\)/)
+  assert.match(sw, /return cached/)
   assert.match(read('netlify.toml'), /for = "\/manifest.json"[\s\S]*?Cache-Control = "no-cache"/)
 })

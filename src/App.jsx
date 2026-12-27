@@ -18,24 +18,19 @@ import {
 } from './utils/personContacts'
 
 import { getSubscriptionStatus, listenSubscriptionStatus, isAdminEmail, ensureUserProfile } from './api/subscription'
-import { listenAppConfig } from './api/appConfig'
+import { listenAppConfig, readCachedAppConfig } from './api/appConfig'
 import { loadSnapshot } from './api/localCache'
 import { fetchBankTransactionsFromFirestore, parseSafeDate, deleteBankTransaction } from './api/bankTransactions'
 import { formatUserFriendlyError } from './utils/userFriendlyError'
 
-import LoginScreen from './components/LoginScreen'
 import InstallBanner from './components/InstallBanner'
 import UpdateBanner from './components/UpdateBanner'
 import OfflineSyncBanner from './components/OfflineSyncBanner'
 import Header from './components/Header'
 import EntryDrawer from './components/EntryDrawer'
-import ExpenseForm from './components/ExpenseForm'
-import LendingForm from './components/LendingForm'
 import TransactionList from './components/TransactionList'
 import OverviewStats from './components/OverviewStats'
-import StatDetailDrawer from './components/StatDetailDrawer'
 import { buildExpenseStatDetail, buildLendingStatDetail } from './utils/overviewStats'
-import TransactionModal from './components/TransactionModal'
 import TransactionSearch from './components/TransactionSearch'
 import { getDefaultScopesForTab } from './utils/transactionSearch'
 import {
@@ -51,6 +46,8 @@ import AppLockScreen from './components/AppLockScreen'
 import {
   clearAppHidden,
   clearAppLock,
+  clearNoCloudAppLockConfirmed,
+  hasConfirmedNoCloudAppLock,
   isAppLockEnabled,
   readAppLockConfig,
   recordAppHidden,
@@ -58,7 +55,12 @@ import {
 } from './utils/appLock'
 import { listenCloudAppLock, resetCloudAppLock } from './api/appLockSync'
 
-// Code-split heavy views & modals for ultra-fast mobile initial page load
+// Code-split views, forms & modals for fast mobile cold start
+const LoginScreen = lazy(() => import('./components/LoginScreen'))
+const ExpenseForm = lazy(() => import('./components/ExpenseForm'))
+const LendingForm = lazy(() => import('./components/LendingForm'))
+const StatDetailDrawer = lazy(() => import('./components/StatDetailDrawer'))
+const TransactionModal = lazy(() => import('./components/TransactionModal'))
 const SubscriptionModal = lazy(() => import('./components/SubscriptionModal'))
 const AdminPanel = lazy(() => import('./components/AdminPanel'))
 const PersonMergeModal = lazy(() => import('./components/PersonMergeModal'))
@@ -121,59 +123,16 @@ export default function App() {
     } catch (e) {}
   }
 
-  // Data — Instant 0ms Initial Paint from Offline Snapshot Cache
-  const [allExpenses, setAllExpenses] = useState(() => {
-    const cached = loadSnapshot('expenses') || []
-    return cached.map((e) => ({
-      ...e,
-      dateObj: parseSafeDate(e.dateObj || e.date),
-      amount: parseFloat(e.amount) || 0,
-    })).sort((a, b) => b.dateObj - a.dateObj)
-  })
-  const [allLending, setAllLending] = useState(() => {
-    const cached = loadSnapshot('lending') || []
-    return cached.map((l) => ({
-      ...l,
-      dateObj: parseSafeDate(l.dateObj || l.date),
-      amount: parseFloat(l.amount) || 0,
-    })).sort((a, b) => b.dateObj - a.dateObj)
-  })
-  const [stats, setStats] = useState(() => {
-    const exp = loadSnapshot('expenses') || []
-    const lend = loadSnapshot('lending') || []
-    return {
-      expense: computeExpenseStatsLocally(exp),
-      lending: computeLendingStatsLocally(lend),
-    }
-  })
-  const [recentExpenses, setRecentExpenses] = useState(() => {
-    const cached = loadSnapshot('expenses') || []
-    return cached.map((e) => ({
-      ...e,
-      dateObj: parseSafeDate(e.dateObj || e.date),
-      amount: parseFloat(e.amount) || 0,
-    })).sort((a, b) => b.dateObj - a.dateObj).slice(0, 20)
-  })
-  const [recentLending, setRecentLending] = useState(() => {
-    const cached = loadSnapshot('lending') || []
-    return cached.map((l) => ({
-      ...l,
-      dateObj: parseSafeDate(l.dateObj || l.date),
-      amount: parseFloat(l.amount) || 0,
-    })).sort((a, b) => b.dateObj - a.dateObj).slice(0, 20)
-  })
-  const [bankRecords, setBankRecords] = useState(() => {
-    const cachedBank = loadSnapshot('bank') || []
-    return cachedBank.map((b) => ({
-      ...b,
-      sheet: 'bank',
-      isLend: false,
-      amount: parseFloat(b.debit || b.credit || 0),
-      category: b.bank || 'Bank',
-      details: b.description || b.narration || '',
-      dateObj: parseSafeDate(b.dateObj || b.date),
-    }))
-  })
+  // Data — hydrated once auth resolves from UID-scoped offline snapshots (avoids redundant mount reads)
+  const [allExpenses, setAllExpenses] = useState([])
+  const [allLending, setAllLending] = useState([])
+  const [stats, setStats] = useState(() => ({
+    expense: computeExpenseStatsLocally([]),
+    lending: computeLendingStatsLocally([]),
+  }))
+  const [recentExpenses, setRecentExpenses] = useState([])
+  const [recentLending, setRecentLending] = useState([])
+  const [bankRecords, setBankRecords] = useState([])
 
   // Memoized derived calculations
   const suggestions = useMemo(() => computeSuggestions(allExpenses), [allExpenses])
@@ -285,8 +244,8 @@ export default function App() {
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false)
   const [showAdminPanel, setShowAdminPanel] = useState(false)
 
-  // App configuration (dynamic pricing, announcement, etc.)
-  const [appConfig, setAppConfig] = useState(null)
+  // App configuration (dynamic pricing, announcement, etc.) — hydrated immediately from local cache
+  const [appConfig, setAppConfig] = useState(() => readCachedAppConfig())
 
   // Auth listener
   useEffect(() => {
@@ -319,14 +278,17 @@ export default function App() {
         }
 
         // Fast instant local snapshot re-hydration for the logged in user without flashing empty arrays first
+        const ensureDate = (item) => (item?.dateObj instanceof Date && !isNaN(item.dateObj.getTime()))
+          ? item.dateObj
+          : parseSafeDate(item?.dateObj || item?.date)
         const cachedExp = loadSnapshot('expenses', state.uid) || []
         const cachedLend = loadSnapshot('lending', state.uid) || []
         const cachedBank = loadSnapshot('bank', state.uid) || []
         const parsedExp = cachedExp
-          .map((e) => ({ ...e, amount: parseFloat(e.amount) || 0, dateObj: parseSafeDate(e.dateObj || e.date) }))
+          .map((e) => ({ ...e, amount: parseFloat(e.amount) || 0, dateObj: ensureDate(e) }))
           .sort((a, b) => b.dateObj - a.dateObj)
         const parsedLend = cachedLend
-          .map((l) => ({ ...l, amount: parseFloat(l.amount) || 0, dateObj: parseSafeDate(l.dateObj || l.date) }))
+          .map((l) => ({ ...l, amount: parseFloat(l.amount) || 0, dateObj: ensureDate(l) }))
           .sort((a, b) => b.dateObj - a.dateObj)
         const parsedBank = cachedBank.map((b) => ({
           ...b,
@@ -335,7 +297,7 @@ export default function App() {
           amount: parseFloat(b.debit || b.credit || 0),
           category: b.bank || 'Bank',
           details: b.description || b.narration || '',
-          dateObj: parseSafeDate(b.dateObj || b.date),
+          dateObj: ensureDate(b),
         }))
 
         setAllExpenses(parsedExp)
@@ -348,26 +310,12 @@ export default function App() {
           lending: computeLendingStatsLocally(parsedLend),
         })
         const localLock = readAppLockConfig(state.uid)
+        const knownNoLock = !localLock && hasConfirmedNoCloudAppLock(state.uid)
         setIsAppLocked(Boolean(localLock?.enabled))
-        setLockSyncReady(Boolean(localLock))
+        setLockSyncReady(Boolean(localLock || knownNoLock))
         clearAppHidden()
         setAuthState(state)
         setAuthReady(true)
-
-        registerDeviceSession(state).catch(() => {})
-
-        ensureUserProfile(state).catch((err) => {
-          if (err?.code === 'REGISTRATION_CLOSED_LIMIT_REACHED' || err?.message?.includes('REGISTRATION_CLOSED_LIMIT_REACHED')) {
-            signOut().catch(() => {})
-            setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
-            setIsAppLocked(false)
-            setLockSyncReady(true)
-            const limitVal = err?.message?.split(':')[1] || '30'
-            setRegistrationError(
-              `🚫 Registration Paused: Online subscriber capacity is full (${limitVal} active accounts max). Brand new account registrations are currently paused. Please contact admin (walletpro26@gmail.com) for direct account access.`
-            )
-          }
-        })
       } else {
         if (prevUid || !state.loggedIn) {
           setAllExpenses([])
@@ -391,12 +339,12 @@ export default function App() {
   useEffect(() => {
     if (!authState.loggedIn || !authState.uid) return
     const uid = authState.uid
-    const hasLocal = Boolean(readAppLockConfig(uid))
-    const fallbackTimer = hasLocal
+    const hasKnownLockState = Boolean(readAppLockConfig(uid) || hasConfirmedNoCloudAppLock(uid))
+    const fallbackTimer = hasKnownLockState
       ? null
       : setTimeout(
           () => setLockSyncReady(true),
-          typeof navigator !== 'undefined' && navigator.onLine === false ? 0 : 1800
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 0 : 1200
         )
 
     const unsub = listenCloudAppLock(uid, {
@@ -435,16 +383,12 @@ export default function App() {
       const loader = document.getElementById('startup-loader')
       if (loader) {
         let removeTimer
-        const frame1 = requestAnimationFrame(() => {
-          const frame2 = requestAnimationFrame(() => {
-            loader.classList.add('is-hiding')
-            removeTimer = setTimeout(() => loader.remove(), 220)
-          })
-          loader._wvFadeFrame = frame2
+        const frame = requestAnimationFrame(() => {
+          loader.classList.add('is-hiding')
+          removeTimer = setTimeout(() => loader.remove(), 150)
         })
         return () => {
-          cancelAnimationFrame(frame1)
-          if (loader._wvFadeFrame) cancelAnimationFrame(loader._wvFadeFrame)
+          cancelAnimationFrame(frame)
           clearTimeout(removeTimer)
         }
       }
@@ -491,16 +435,47 @@ export default function App() {
     return () => window.removeEventListener('popstate', restoreTab)
   }, [authState.loggedIn, activeTab])
 
-  // Load data & subscription when logged in, and subscribe to real-time appConfig & subscription changes
+  // Defer background Firestore sync & session registration until after first paint and unlock
+  // so App Lock / fingerprint sensor and initial UI never contend with Firestore traffic.
+  const canStartBackgroundSync = appUiReady && authState.loggedIn && Boolean(authState.uid) && !isAppLocked
   useEffect(() => {
-    const unsubConfig = listenAppConfig((cfg) => {
-      setAppConfig(cfg)
-    })
-
+    if (authReady !== true) return
+    let unsubConfig = null
     let unsubSub = null
+    let unsubSession = null
 
-    if (authState.loggedIn && authState.uid) {
-      unsubSub = listenSubscriptionStatus(authState.uid, authState.email, (sub) => {
+    if (!authState.loggedIn) {
+      const timer = setTimeout(() => {
+        unsubConfig = listenAppConfig((cfg) => setAppConfig(cfg))
+      }, 0)
+      return () => {
+        clearTimeout(timer)
+        unsubConfig?.()
+      }
+    }
+
+    if (!canStartBackgroundSync) return
+
+    const snapshotUser = authState
+    const timer = setTimeout(() => {
+      unsubConfig = listenAppConfig((cfg) => setAppConfig(cfg))
+
+      registerDeviceSession(snapshotUser).catch(() => {})
+
+      ensureUserProfile(snapshotUser).catch((err) => {
+        if (err?.code === 'REGISTRATION_CLOSED_LIMIT_REACHED' || err?.message?.includes('REGISTRATION_CLOSED_LIMIT_REACHED')) {
+          signOut().catch(() => {})
+          setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
+          setIsAppLocked(false)
+          setLockSyncReady(true)
+          const limitVal = err?.message?.split(':')[1] || '30'
+          setRegistrationError(
+            `🚫 Registration Paused: Online subscriber capacity is full (${limitVal} active accounts max). Brand new account registrations are currently paused. Please contact admin (walletpro26@gmail.com) for direct account access.`
+          )
+        }
+      })
+
+      unsubSub = listenSubscriptionStatus(snapshotUser.uid, snapshotUser.email, (sub) => {
         setSubscriptionState(sub)
         try {
           localStorage.setItem('wv_sub_status', JSON.stringify(sub))
@@ -510,34 +485,31 @@ export default function App() {
         }
       })
 
+      unsubSession = listenDeviceSession(snapshotUser.uid, snapshotUser.email, async (details) => {
+        const deviceName = details.newDevice || 'Another device'
+        const notice = `⚠️ Logged Out: Your account was accessed from ${deviceName}. WalletVibe allows only one active device at a time.`
+        setSessionNotice(notice)
+        showAlert({
+          title: 'Active Session Switched',
+          message: `You were logged out because your WalletVibe account was signed in on another device (${deviceName}). Only one device can be active at a time.`,
+          buttonText: 'Got It',
+          variant: 'warning',
+          icon: '📱',
+        })
+        await handleLogout()
+      })
+
       // Fast initial dashboard load (uses cache if fresh, avoids redundant blocking queries)
       loadDashboard(false)
-    }
+    }, 0)
 
     return () => {
+      clearTimeout(timer)
       unsubConfig?.()
       unsubSub?.()
+      unsubSession?.()
     }
-  }, [authState.loggedIn, authState.uid, authState.email])
-
-  // Real-time Single Device Session Enforcement
-  useEffect(() => {
-    if (!authState.loggedIn || !authState.uid) return
-    const unsub = listenDeviceSession(authState.uid, authState.email, async (details) => {
-      const deviceName = details.newDevice || 'Another device'
-      const notice = `⚠️ Logged Out: Your account was accessed from ${deviceName}. WalletVibe allows only one active device at a time.`
-      setSessionNotice(notice)
-      showAlert({
-        title: 'Active Session Switched',
-        message: `You were logged out because your WalletVibe account was signed in on another device (${deviceName}). Only one device can be active at a time.`,
-        buttonText: 'Got It',
-        variant: 'warning',
-        icon: '📱',
-      })
-      await handleLogout()
-    })
-    return () => unsub?.()
-  }, [authState.loggedIn, authState.uid, authState.email])
+  }, [authReady, canStartBackgroundSync, authState.loggedIn, authState.uid, authState.email])
 
   const checkSubscription = useCallback(async (user) => {
     try {
@@ -563,17 +535,17 @@ export default function App() {
     if (!activeUid) return
 
     // On mobile/Android the Firebase SDK may not yet have settled auth.currentUser into
-    // the JS object even though onAuthStateChanged already fired. Wait up to 2 s for it.
+    // the JS object even though onAuthStateChanged already fired. Wait up to 500 ms for it.
     if (!auth.currentUser) {
       await new Promise((resolve) => {
         let waited = 0
         const iv = setInterval(() => {
-          waited += 50
-          if (auth.currentUser || waited >= 2000) {
+          waited += 25
+          if (auth.currentUser || waited >= 500) {
             clearInterval(iv)
             resolve()
           }
-        }, 50)
+        }, 25)
       })
     }
 
@@ -1012,7 +984,10 @@ export default function App() {
       await resetCloudAppLock(uid, { timeoutMs: 2000 })
     }
     await signOut()
-    if (uid) clearAppLock(uid)
+    if (uid) {
+      clearAppLock(uid)
+      clearNoCloudAppLockConfirmed(uid)
+    }
     clearAppHidden()
     setIsAppLocked(false)
     setLockSyncReady(true)
@@ -1032,11 +1007,9 @@ export default function App() {
     localStorage.removeItem('wv_pending_queue')
   }
 
-  const activeStatDetails = useMemo(() => statDetailStack.map((query) => (
-    query.mode === 'expense'
-      ? buildExpenseStatDetail(query.kind, allExpenses, query)
-      : buildLendingStatDetail(query.kind, allLending, query)
-  )), [statDetailStack, allExpenses, allLending])
+  // Dynamic drawers compute live inside StatDetailDrawer across all tabs
+  void buildExpenseStatDetail
+  void buildLendingStatDetail
 
   // The launch background stays visible until authentication and cloud lock sync resolve.
   if (!authReady) {
@@ -1048,10 +1021,12 @@ export default function App() {
 
   // Login screen
   if (!authState.loggedIn) {
-    return <>
-      <LoginScreen registrationError={sessionNotice || registrationError} appConfig={appConfig} />
-      <UpdateBanner floating />
-    </>
+    return (
+      <Suspense fallback={null}>
+        <LoginScreen registrationError={sessionNotice || registrationError} appConfig={appConfig} />
+        <UpdateBanner floating />
+      </Suspense>
+    )
   }
 
   // App Lock screen (unmounts all financial data from DOM while locked)
@@ -1316,24 +1291,28 @@ export default function App() {
               title={isExpenseTab ? 'Recent Expenses' : 'Recent Lend / Borrow'}
               onSelect={(item) => setSelectedTxn(item)}
             />
-            <EntryDrawer key={`drawer-${activeTab}`} open={newEntryOpen || Boolean(editingEntry)}
-              title={`${editingEntry ? 'Edit' : 'Add'} ${entryName}`}
-              onClose={() => {
-                setNewEntryOpen(false)
-                if (isExpenseTab) setEditExpense(null)
-                else setEditLending(null)
-              }}>
-              {isExpenseTab ? (
-                <ExpenseForm key={editExpense?.id || 'new'} suggestions={suggestions}
-                  onSave={handleSaveExpense} loading={loading} editData={editExpense}
-                  defaultPaymentMode={entryDefaults.current.paymentMode} />
-              ) : (
-                <LendingForm key={editLending?.id || 'new'} allLending={allLending}
-                  suggestions={{ persons: [...new Set(allLending.map(record => record.person).filter(Boolean))] }}
-                  onSave={handleSaveLending} onSyncContacts={handleSyncLendingContacts} loading={loading} editData={editLending}
-                  defaultType={entryDefaults.current.lendingType} />
-              )}
-            </EntryDrawer>
+            {(newEntryOpen || Boolean(editingEntry)) && (
+              <Suspense fallback={<LazyLoader />}>
+                <EntryDrawer key={`drawer-${activeTab}`} open={newEntryOpen || Boolean(editingEntry)}
+                  title={`${editingEntry ? 'Edit' : 'Add'} ${entryName}`}
+                  onClose={() => {
+                    setNewEntryOpen(false)
+                    if (isExpenseTab) setEditExpense(null)
+                    else setEditLending(null)
+                  }}>
+                  {isExpenseTab ? (
+                    <ExpenseForm key={editExpense?.id || 'new'} suggestions={suggestions}
+                      onSave={handleSaveExpense} loading={loading} editData={editExpense}
+                      defaultPaymentMode={entryDefaults.current.paymentMode} />
+                  ) : (
+                    <LendingForm key={editLending?.id || 'new'} allLending={allLending}
+                      suggestions={{ persons: [...new Set(allLending.map(record => record.person).filter(Boolean))] }}
+                      onSave={handleSaveLending} onSyncContacts={handleSyncLendingContacts} loading={loading} editData={editLending}
+                      defaultType={entryDefaults.current.lendingType} />
+                  )}
+                </EntryDrawer>
+              </Suspense>
+            )}
           </>
         )}
 
@@ -1347,6 +1326,7 @@ export default function App() {
               subscription={subscriptionState}
               appConfig={appConfig}
               onOpenImport={handleOpenBankImport}
+              onSelectTxn={setSelectedTxn}
               searchTerm={deferredBankSearch}
               onClearSearch={handleClearBankSearch}
               bottomToolbarSlot={bottomToolbarSlot}
@@ -1386,24 +1366,31 @@ export default function App() {
       </main>
 
       {/* Stat / Overview Detail Drawer stack */}
-      {activeStatDetails.map((detail, idx) => (
-        <StatDetailDrawer
-          key={`${statDetailStack[idx]?.mode}-${statDetailStack[idx]?.kind}-${statDetailStack[idx]?.person || statDetailStack[idx]?.category || statDetailStack[idx]?.monthKey || idx}`}
-          detail={detail}
-          isSubView={idx > 0}
-          covered={idx < activeStatDetails.length - 1 || Boolean(selectedTxn)}
-          zIndex={140 + idx}
-          onClose={() => setStatDetailStack((prev) => prev.slice(0, idx))}
-          onBreakdownAction={(action) => {
-            if (action?.type === 'person') {
-              setStatDetailStack((prev) => [...prev, { mode: 'lending', kind: 'person', person: action.person }])
-            }
-          }}
-          onSelectRow={(raw) => {
-            setSelectedTxn(raw)
-          }}
-        />
-      ))}
+      {statDetailStack.length > 0 && (
+        <Suspense fallback={<LazyLoader />}>
+          {statDetailStack.map((query, idx) => (
+            <StatDetailDrawer
+              key={`${query?.mode}-${query?.kind}-${query?.person || query?.category || query?.monthKey || idx}`}
+              mode={query.mode}
+              kind={query.kind}
+              records={query.mode === 'expense' ? allExpenses : allLending}
+              initialQuery={query}
+              isSubView={idx > 0}
+              covered={idx < statDetailStack.length - 1 || Boolean(selectedTxn)}
+              zIndex={140 + idx}
+              onClose={() => setStatDetailStack((prev) => prev.slice(0, idx))}
+              onBreakdownAction={(action) => {
+                if (action?.type === 'person') {
+                  setStatDetailStack((prev) => [...prev, { mode: 'lending', kind: 'person', person: action.person }])
+                }
+              }}
+              onSelectRow={(raw) => {
+                setSelectedTxn(raw)
+              }}
+            />
+          ))}
+        </Suspense>
+      )}
 
       {/* Modals */}
       <Suspense fallback={<LazyLoader />}>
@@ -1441,6 +1428,7 @@ export default function App() {
             onSave={() => {}}
             onLockNow={() => { clearAppHidden(); setIsAppLocked(true) }}
             onLockChanged={() => setLockConfigVersion((v) => v + 1)}
+            onBiometricPromptChange={(active) => { biometricPromptActiveRef.current = active }}
             onMigrate={(url) => {
               setMigrationUrl(url)
               setShowMigration(true)

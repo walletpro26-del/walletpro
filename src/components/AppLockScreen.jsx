@@ -53,12 +53,13 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
   }, [configHashKey])
 
   useEffect(() => {
+    if (hasRegisteredCredential) return
     let active = true
     isPlatformBiometricAvailable().then((ok) => {
       if (active) setBiometricAvailable(ok)
     })
     return () => { active = false }
-  }, [])
+  }, [hasRegisteredCredential])
 
   useEffect(() => {
     if (lockoutMs <= 0) return
@@ -153,6 +154,8 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
         setError('Tap fingerprint again, or enter PIN')
       } else if (!result.cancelled && (result.unavailable || result.disabled)) {
         setError('Fingerprint unavailable · enter PIN')
+      } else if (!result.cancelled) {
+        setError('Fingerprint failed · tap again or enter PIN')
       }
     } finally {
       onBiometricPromptChange?.(false)
@@ -160,16 +163,16 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     }
   }, [showBiometric, user, biometricBusy, lockoutMs, onUnlock, onBiometricPromptChange])
 
-  // Auto-prompt only when a credential is already registered on this device.
-  // First-time fingerprint verification runs directly when the user taps the icon.
+  // Auto-prompt immediately on first painted frame when a credential is already registered on this device.
+  // First-time fingerprint enrollment runs directly when the user taps the icon.
   useEffect(() => {
     if (!hasRegisteredCredential || autoPromptedRef.current || lockoutMs > 0 || localConfigVersion > 0) return
-    const timer = setTimeout(() => {
+    const frame = requestAnimationFrame(() => {
       autoPromptedRef.current = true
       if (pinRef.current.length > 0 || verifyingRef.current) return
       handleBiometricUnlock()
-    }, 300)
-    return () => clearTimeout(timer)
+    })
+    return () => cancelAnimationFrame(frame)
   }, [hasRegisteredCredential, lockoutMs, localConfigVersion, handleBiometricUnlock])
 
   useEffect(() => {
@@ -209,8 +212,10 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     ? 'Verifying…'
     : biometricBusy
     ? 'Verify fingerprint…'
-    : showBiometric
+    : showBiometric && hasRegisteredCredential
     ? 'Use fingerprint or PIN'
+    : showBiometric
+    ? 'Tap fingerprint to enable, or enter PIN'
     : 'Enter PIN'
 
   const isStatusError = Boolean(error) || lockoutMs > 0
@@ -262,9 +267,9 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
             {showBiometric ? (
               <button
                 type="button"
-                className={`app-lock-key app-lock-key-ghost app-lock-key-bio${biometricBusy ? ' is-busy' : ''}`}
-                aria-label="Unlock with fingerprint or device lock"
-                title="Unlock with fingerprint"
+                className={`app-lock-key app-lock-key-ghost app-lock-key-bio${biometricBusy ? ' is-busy' : ''}${!hasRegisteredCredential ? ' is-setup' : ''}`}
+                aria-label={hasRegisteredCredential ? 'Unlock with fingerprint or device lock' : 'Enable fingerprint unlock'}
+                title={hasRegisteredCredential ? 'Unlock with fingerprint' : 'Enable fingerprint unlock'}
                 disabled={verifying || lockoutMs > 0 || biometricBusy}
                 onClick={handleBiometricUnlock}
               >

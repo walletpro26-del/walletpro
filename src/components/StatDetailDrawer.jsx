@@ -1,7 +1,121 @@
+import { useMemo, useState } from 'react'
 import EntryDrawer from './EntryDrawer'
+import StatBreakdownViz, {
+  VizModeSwitch,
+  readPreferredVizMode,
+  savePreferredVizMode,
+} from './StatBreakdownViz'
+import {
+  DRAWER_PERIOD_OPTIONS,
+  DRAWER_SORT_OPTIONS,
+  applyDrawerBreakdownToggle,
+  buildDynamicStatDetail,
+  clearAllDrawerFilters,
+  createInitialDrawerFilters,
+} from '../utils/drawerFilters'
+
+const PERIOD_SELECT_LABELS = {
+  allTime: 'All time',
+  today: 'Today',
+  week: 'Last 7 days',
+  last30: 'Last 30 days',
+  thisMonth: 'This month',
+  lastMonth: 'Last month',
+  thisYear: 'This year',
+  month: 'Specific month',
+  custom: 'Custom range',
+}
+
+function toggleListValue(list, value) {
+  const arr = Array.isArray(list) ? list : []
+  return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value]
+}
+
+function summarizeSelection(options, selected) {
+  if (!selected?.length) return 'All'
+  if (selected.length === 1) {
+    const match = options.find((opt) => String(opt.value) === String(selected[0]))
+    return match ? match.label : String(selected[0])
+  }
+  return `${selected.length} selected`
+}
+
+function CompactFacetButton({ id, label, options = [], selected = [], activeFacet, onOpen }) {
+  if (!options.length) return null
+  const isOpen = activeFacet === id
+  const hasSelection = selected.length > 0
+  return (
+    <button
+      type="button"
+      className={`sd-field-btn${isOpen ? ' is-open' : ''}${hasSelection ? ' has-value' : ''}`}
+      aria-expanded={isOpen}
+      onClick={() => onOpen(isOpen ? '' : id)}
+    >
+      <span className="sd-field-btn-label">{label}</span>
+      <span className="sd-field-btn-val">{summarizeSelection(options, selected)}</span>
+      <span className="sd-field-caret" aria-hidden="true">▾</span>
+    </button>
+  )
+}
+
+function CompactFacetEditor({ facet, selected = [], query, onQueryChange, onToggle, onClear, onClose }) {
+  if (!facet) return null
+  const trimmed = query.trim().toLowerCase()
+  const visible = trimmed
+    ? facet.options.filter((opt) => String(opt.label).toLowerCase().includes(trimmed))
+    : facet.options
+
+  return (
+    <div className="sd-facet-editor" role="group" aria-label={`Select ${facet.label}`}>
+      <div className="sd-facet-editor-head">
+        <strong>{facet.label}</strong>
+        <div className="sd-facet-editor-actions">
+          {selected.length > 0 && (
+            <button type="button" className="sd-facet-link" onClick={onClear}>Clear</button>
+          )}
+          <button type="button" className="sd-facet-close" aria-label={`Close ${facet.label} filter`} onClick={onClose}>×</button>
+        </div>
+      </div>
+      {facet.options.length > 6 && (
+        <input
+          type="search"
+          className="sd-facet-search"
+          placeholder={`Find ${facet.label.toLowerCase()}…`}
+          aria-label={`Search ${facet.label}`}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+        />
+      )}
+      {visible.length > 0 ? (
+        <div className="sd-facet-list custom-scrollbar">
+          {visible.map((opt) => {
+            const checked = selected.includes(opt.value)
+            return (
+              <label key={String(opt.value)} className={`sd-facet-option${checked ? ' is-checked' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => onToggle(opt.value)}
+                />
+                <span className="sd-facet-opt-name">{opt.label}</span>
+                {typeof opt.count === 'number' && <small>{opt.count}</small>}
+              </label>
+            )
+          })}
+        </div>
+      ) : (
+        <p className="sd-facet-empty">No matching options.</p>
+      )}
+    </div>
+  )
+}
 
 export default function StatDetailDrawer({
-  detail,
+  detail: staticDetail = null,
+  mode = '',
+  kind = '',
+  records = null,
+  initialQuery = null,
   isSubView = false,
   covered = false,
   zIndex,
@@ -9,8 +123,104 @@ export default function StatDetailDrawer({
   onSelectRow,
   onBreakdownAction,
 }) {
-  const open = Boolean(detail)
-  const remaining = detail ? Math.max(0, (detail.totalRows || 0) - (detail.rows?.length || 0)) : 0
+  const isDynamic = Boolean(mode && Array.isArray(records))
+  const open = isDynamic ? Boolean(kind || initialQuery) : Boolean(staticDetail)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [activeFacet, setActiveFacet] = useState('')
+  const [facetQuery, setFacetQuery] = useState('')
+  const [vizMode, setVizMode] = useState(readPreferredVizMode)
+  const [filters, setFilters] = useState(() => (
+    isDynamic ? createInitialDrawerFilters(mode, { kind, ...(initialQuery || {}) }) : null
+  ))
+
+  const detail = useMemo(() => {
+    if (!isDynamic) return staticDetail
+    if (!open || !filters) return null
+    return buildDynamicStatDetail(mode, kind, records, filters, {
+      title: initialQuery?.title || '',
+      allowPersonDrilldown: Boolean(onBreakdownAction && mode === 'lending' && kind !== 'person'),
+    })
+  }, [isDynamic, staticDetail, open, mode, kind, records, filters, initialQuery?.title, onBreakdownAction])
+
+  const patchFilters = (patch) => {
+    setFilters((prev) => (prev ? { ...prev, ...patch } : prev))
+  }
+
+  const handleOpenFacet = (nextFacet) => {
+    setActiveFacet(nextFacet)
+    setFacetQuery('')
+  }
+
+  const handleVizChange = (nextViz) => {
+    setVizMode(nextViz)
+    savePreferredVizMode(nextViz)
+  }
+
+  const handleBreakdownClick = (action) => {
+    if (!action) return
+    if (action.type === 'toggleFilter') {
+      setFilters((prev) => (prev ? applyDrawerBreakdownToggle(mode, prev, action) : prev))
+      return
+    }
+    onBreakdownAction?.(action)
+  }
+
+  const handlePeriodChange = (nextPeriod) => {
+    const facets = detail?.facets
+    if (nextPeriod === 'month') {
+      patchFilters({
+        period: 'month',
+        monthKey: filters?.monthKey || facets?.months?.[0]?.value || '',
+        startDate: '',
+        endDate: '',
+        limit: 25,
+      })
+    } else if (nextPeriod === 'custom') {
+      patchFilters({ period: 'custom', monthKey: '', limit: 25 })
+    } else {
+      patchFilters({ period: nextPeriod, monthKey: '', startDate: '', endDate: '', limit: 25 })
+    }
+  }
+
+  const remaining = detail
+    ? (typeof detail.remaining === 'number' ? detail.remaining : Math.max(0, (detail.totalRows || 0) - (detail.rows?.length || 0)))
+    : 0
+  const facets = detail?.facets || null
+  const visibleChips = useMemo(() => {
+    const chips = detail?.chips || []
+    if (chips.length !== 1) return chips
+    const titleLower = String(detail?.title || '').toLowerCase()
+    const labelLower = String(chips[0]?.label || '').toLowerCase()
+    if (labelLower && titleLower.includes(labelLower)) return []
+    return chips
+  }, [detail?.chips, detail?.title])
+
+  const multiFacetDefs = useMemo(() => {
+    if (!facets || !filters) return []
+    if (mode === 'expense') {
+      return [
+        { id: 'categories', label: 'Category', options: facets.categories || [], selected: filters.categories },
+        { id: 'recipients', label: 'Person', options: facets.recipients || [], selected: filters.recipients },
+        { id: 'paymentModes', label: 'Mode', options: facets.paymentModes || [], selected: filters.paymentModes },
+      ].filter((f) => f.options.length > 0)
+    }
+    if (mode === 'lending') {
+      return [
+        { id: 'types', label: 'Type', options: facets.types || [], selected: filters.types },
+        { id: 'persons', label: 'Person', options: facets.persons || [], selected: filters.persons },
+      ].filter((f) => f.options.length > 0)
+    }
+    if (mode === 'bank') {
+      return [
+        { id: 'banks', label: 'Bank', options: facets.banks || [], selected: filters.banks },
+        { id: 'channels', label: 'Channel', options: facets.channels || [], selected: filters.channels },
+        { id: 'merchants', label: 'Merchant', options: facets.merchants || [], selected: filters.merchants },
+      ].filter((f) => f.options.length > 0)
+    }
+    return []
+  }, [mode, facets, filters])
+
+  const openFacetDef = multiFacetDefs.find((f) => f.id === activeFacet) || null
 
   return (
     <EntryDrawer
@@ -23,74 +233,390 @@ export default function StatDetailDrawer({
       className="stat-detail-drawer"
       onClose={onClose}
     >
-      {detail && (
-        <div className="stat-detail-body custom-scrollbar">
-          <div className="stat-detail-hero">
-            <span className="stat-detail-hero-label">{detail.heroLabel}</span>
-            <strong className={`stat-detail-hero-value${detail.heroTone && detail.heroTone !== 'neutral' ? ` is-${detail.heroTone}` : ''}`}>
-              {detail.heroValue}
-            </strong>
-            {detail.subtitle && <span className="stat-detail-hero-sub">{detail.subtitle}</span>}
+      {detail && isDynamic && filters && (
+        <div className="sd-controls">
+          <div className="sd-toolbar" role="search" aria-label="Filter drawer entries">
+            <div className="sd-search-wrap">
+              <input
+                type="search"
+                className="sd-search-input"
+                placeholder="Search entries…"
+                aria-label="Search entries in drawer"
+                value={filters.query}
+                onChange={(e) => patchFilters({ query: e.target.value, limit: 25 })}
+              />
+              {filters.query && (
+                <button
+                  type="button"
+                  className="sd-search-clear"
+                  aria-label="Clear search"
+                  onClick={() => patchFilters({ query: '', limit: 25 })}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <div className="sd-filter-btn-group">
+              <button
+                type="button"
+                className={`sd-filter-toggle${filtersOpen ? ' is-open' : ''}${detail.activeCount > 0 ? ' has-active' : ''}`}
+                aria-expanded={filtersOpen}
+                onClick={() => {
+                  setFiltersOpen((v) => {
+                    if (v) setActiveFacet('')
+                    return !v
+                  })
+                }}
+              >
+                <span>Filters</span>
+                {detail.activeCount > 0 && <b className="sd-filter-count">{detail.activeCount}</b>}
+              </button>
+              {detail.activeCount > 0 && visibleChips.length === 0 && !filtersOpen && (
+                <button
+                  type="button"
+                  className="sd-filter-quick-clear"
+                  aria-label="Clear active filters"
+                  title="Clear filters"
+                  onClick={() => {
+                    setActiveFacet('')
+                    setFilters((prev) => (prev ? clearAllDrawerFilters(mode, prev) : prev))
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <select
+              className="sd-sort-select"
+              aria-label="Sort entries"
+              value={filters.sortBy}
+              onChange={(e) => patchFilters({ sortBy: e.target.value })}
+            >
+              {DRAWER_SORT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
           </div>
 
-          {detail.metrics?.length > 0 && (
-            <dl className={`stat-detail-metrics${detail.metrics.length === 4 ? ' is-four' : ''}`}>
-              {detail.metrics.map((m) => (
-                <div key={m.label} className="stat-detail-metric">
-                  <dt>{m.label}</dt>
-                  <dd>{m.value}</dd>
-                </div>
+          {visibleChips.length > 0 && (
+            <div className="sd-active-chips" role="group" aria-label="Active filters">
+              {visibleChips.map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className="sd-active-chip"
+                  aria-label={`Remove filter ${chip.label}`}
+                  onClick={() => patchFilters({ ...chip.patch, limit: 25 })}
+                >
+                  <span>{chip.label}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
               ))}
-            </dl>
+              <button
+                type="button"
+                className="sd-clear-all"
+                onClick={() => {
+                  setActiveFacet('')
+                  setFilters((prev) => (prev ? clearAllDrawerFilters(mode, prev) : prev))
+                }}
+              >
+                Clear
+              </button>
+            </div>
           )}
 
-          {detail.breakdown?.length > 0 && (
-            <section className="stat-detail-section" aria-label={detail.breakdownTitle || 'Breakdown'}>
-              {detail.breakdownTitle && <h5 className="stat-detail-section-title">{detail.breakdownTitle}</h5>}
-              <ul className="stat-detail-bars">
-                {detail.breakdown.map((b) => {
-                  const content = (
-                    <>
-                      <div className="stat-detail-bar-top">
-                        <span className="stat-detail-bar-name">
-                          {b.label}
-                          {b.meta && <small>{b.meta}</small>}
-                        </span>
-                        <span className={`stat-detail-bar-val${b.tone && b.tone !== 'neutral' ? ` is-${b.tone}` : ''}`}>
-                          {b.valueText}
-                          {typeof b.pct === 'number' && <small>{b.pct}%</small>}
-                        </span>
-                      </div>
-                      <div className="stat-detail-bar-track" aria-hidden="true">
-                        <div
-                          className={`stat-detail-bar-fill${b.tone && b.tone !== 'neutral' ? ` is-${b.tone}` : ''}`}
-                          style={{ width: `${b.barPct || 0}%` }}
-                        />
-                      </div>
-                    </>
-                  )
-                  return (
-                    <li key={b.label}>
-                      {b.action && onBreakdownAction ? (
-                        <button
-                          type="button"
-                          className="stat-detail-bar-btn"
-                          onClick={() => onBreakdownAction(b.action)}
+          {filtersOpen && facets && (
+            <div className="sd-filter-panel">
+              <div className="sd-compact-grid">
+                <label className={`sd-compact-field${filters.period === 'month' ? '' : ' is-span-2'}`}>
+                  <span className="sd-compact-label">Period</span>
+                  <select
+                    aria-label="Period"
+                    value={filters.period}
+                    onChange={(e) => handlePeriodChange(e.target.value)}
+                  >
+                    {DRAWER_PERIOD_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{PERIOD_SELECT_LABELS[opt.id] || opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {filters.period === 'month' && facets.months?.length > 0 && (
+                  <label className="sd-compact-field">
+                    <span className="sd-compact-label">Month</span>
+                    <select
+                      aria-label="Choose month"
+                      value={filters.monthKey}
+                      onChange={(e) => patchFilters({ monthKey: e.target.value, limit: 25 })}
+                    >
+                      {facets.months.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label} ({m.count})</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {filters.period === 'custom' && (
+                  <div className="sd-inline-pair is-span-2">
+                    <label className="sd-compact-field">
+                      <span className="sd-compact-label">From</span>
+                      <input
+                        type="date"
+                        aria-label="From date"
+                        value={filters.startDate}
+                        onChange={(e) => patchFilters({ startDate: e.target.value, limit: 25 })}
+                      />
+                    </label>
+                    <label className="sd-compact-field">
+                      <span className="sd-compact-label">To</span>
+                      <input
+                        type="date"
+                        aria-label="To date"
+                        value={filters.endDate}
+                        onChange={(e) => patchFilters({ endDate: e.target.value, limit: 25 })}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <div className="sd-amount-inline is-span-2">
+                  <span className="sd-compact-label">Amount ₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="decimal"
+                    placeholder="Min"
+                    aria-label="Minimum amount"
+                    value={filters.minAmount}
+                    onChange={(e) => patchFilters({ minAmount: e.target.value, limit: 25 })}
+                  />
+                  <span className="sd-amount-sep" aria-hidden="true">–</span>
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="decimal"
+                    placeholder="Max"
+                    aria-label="Maximum amount"
+                    value={filters.maxAmount}
+                    onChange={(e) => patchFilters({ maxAmount: e.target.value, limit: 25 })}
+                  />
+                </div>
+
+                {multiFacetDefs.map((facet) => (
+                  <CompactFacetButton
+                    key={facet.id}
+                    id={facet.id}
+                    label={facet.label}
+                    options={facet.options}
+                    selected={facet.selected}
+                    activeFacet={activeFacet}
+                    onOpen={handleOpenFacet}
+                  />
+                ))}
+
+                {mode === 'expense' && facets.hasAttachments && (
+                  <label className="sd-compact-field">
+                    <span className="sd-compact-label">Receipt</span>
+                    <select
+                      aria-label="Receipt filter"
+                      value={filters.hasAttachment}
+                      onChange={(e) => patchFilters({ hasAttachment: e.target.value, limit: 25 })}
+                    >
+                      <option value="all">All</option>
+                      <option value="yes">With receipt</option>
+                      <option value="no">No receipt</option>
+                    </select>
+                  </label>
+                )}
+
+                {mode === 'lending' && (
+                  <>
+                    <label className="sd-compact-field">
+                      <span className="sd-compact-label">Status</span>
+                      <select
+                        aria-label="Balance status"
+                        value={filters.balanceStatus}
+                        onChange={(e) => patchFilters({ balanceStatus: e.target.value, limit: 25 })}
+                      >
+                        <option value="all">All</option>
+                        <option value="receivable">They owe</option>
+                        <option value="payable">You owe</option>
+                        <option value="settled">Settled</option>
+                      </select>
+                    </label>
+                    {facets.hasContacts && (
+                      <label className="sd-compact-field">
+                        <span className="sd-compact-label">Contact</span>
+                        <select
+                          aria-label="Contact info filter"
+                          value={filters.contactFilter}
+                          onChange={(e) => patchFilters({ contactFilter: e.target.value, limit: 25 })}
                         >
-                          {content}
-                        </button>
-                      ) : (
-                        <div className="stat-detail-bar-static">{content}</div>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
+                          <option value="all">All</option>
+                          <option value="with">Has contact</option>
+                          <option value="missing">Missing</option>
+                        </select>
+                      </label>
+                    )}
+                    {facets.hasAttachments && (
+                      <label className="sd-compact-field">
+                        <span className="sd-compact-label">Receipt</span>
+                        <select
+                          aria-label="Receipt filter"
+                          value={filters.hasAttachment}
+                          onChange={(e) => patchFilters({ hasAttachment: e.target.value, limit: 25 })}
+                        >
+                          <option value="all">All</option>
+                          <option value="yes">With receipt</option>
+                          <option value="no">No receipt</option>
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
+
+                {mode === 'bank' && (
+                  <label className="sd-compact-field">
+                    <span className="sd-compact-label">Flow</span>
+                    <select
+                      aria-label="Bank flow filter"
+                      value={filters.bankFlow}
+                      onChange={(e) => patchFilters({ bankFlow: e.target.value, limit: 25 })}
+                    >
+                      <option value="all">All</option>
+                      <option value="credit">Credits only</option>
+                      <option value="debit">Debits only</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {openFacetDef && (
+                <CompactFacetEditor
+                  facet={openFacetDef}
+                  selected={openFacetDef.selected}
+                  query={facetQuery}
+                  onQueryChange={setFacetQuery}
+                  onToggle={(val) => patchFilters({ [openFacetDef.id]: toggleListValue(filters[openFacetDef.id], val), limit: 25 })}
+                  onClear={() => patchFilters({ [openFacetDef.id]: [], limit: 25 })}
+                  onClose={() => handleOpenFacet('')}
+                />
+              )}
+
+              <div className="sd-panel-actions">
+                <button
+                  type="button"
+                  className="sd-panel-reset"
+                  onClick={() => {
+                    setActiveFacet('')
+                    setFilters((prev) => (prev ? clearAllDrawerFilters(mode, prev) : prev))
+                  }}
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  className="sd-panel-done"
+                  onClick={() => {
+                    setActiveFacet('')
+                    setFiltersOpen(false)
+                  }}
+                >
+                  Done · {detail.filteredCount.toLocaleString('en-IN')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {detail && (
+        <div className="stat-detail-body custom-scrollbar">
+          <div className="sd-summary-card">
+            <div className="sd-summary-top">
+              <div className="sd-summary-main">
+                <span className="stat-detail-hero-label">{detail.heroLabel}</span>
+                <div className="sd-summary-value-row">
+                  <strong className={`stat-detail-hero-value${detail.heroTone && detail.heroTone !== 'neutral' ? ` is-${detail.heroTone}` : ''}`}>
+                    {detail.heroValue}
+                  </strong>
+                  {detail.subtitle && <span className="stat-detail-hero-sub">{detail.subtitle}</span>}
+                </div>
+              </div>
+              {detail.insights?.length > 0 && (
+                <div className="sd-insights-inline" aria-label="Analysis highlights">
+                  {detail.insights.join(' · ')}
+                </div>
+              )}
+            </div>
+
+            {detail.metrics?.length > 0 && (
+              <dl className={`sd-metrics-strip${detail.metrics.length === 4 ? ' is-four' : ''}`}>
+                {detail.metrics.map((m) => (
+                  <div key={m.label} className="sd-metric-cell">
+                    <dt>{m.label}</dt>
+                    <dd>{m.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+
+          {(detail.breakdownModes?.length > 0 || detail.breakdown?.length > 0) && (
+            <section className="stat-detail-section" aria-label={detail.breakdownTitle || 'Breakdown'}>
+              <div className="sd-breakdown-bar">
+                {isDynamic && detail.breakdownModes?.length > 0 ? (
+                  <label className="sd-criterion-select-wrap">
+                    <span>By</span>
+                    <select
+                      aria-label="Analyze by criteria"
+                      value={detail.breakdownMode}
+                      onChange={(e) => patchFilters({ breakdownBy: e.target.value, showAllBreakdown: false })}
+                    >
+                      {detail.breakdownModes.map((bm) => (
+                        <option key={bm.id} value={bm.id}>{bm.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  detail.breakdownTitle && <h5 className="stat-detail-section-title">{detail.breakdownTitle}</h5>
+                )}
+
+                <VizModeSwitch value={vizMode} onChange={handleVizChange} />
+              </div>
+
+              {detail.breakdown?.length > 0 ? (
+                <>
+                  <StatBreakdownViz
+                    vizMode={vizMode}
+                    items={detail.breakdown}
+                    canClick={Boolean(onBreakdownAction)}
+                    onSelect={handleBreakdownClick}
+                    totalLabel={detail.heroValue}
+                  />
+                  {isDynamic && detail.breakdownTotalCount > 8 && (
+                    <button
+                      type="button"
+                      className="sd-more-btn"
+                      onClick={() => patchFilters({ showAllBreakdown: !filters?.showAllBreakdown })}
+                    >
+                      {filters?.showAllBreakdown ? 'Show top 8' : `Show all ${detail.breakdownTotalCount} groups`}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <p className="stat-detail-empty">No groups for current filters.</p>
+              )}
             </section>
           )}
 
           <section className="stat-detail-section" aria-label={detail.rowsTitle || 'Transactions'}>
-            {detail.rowsTitle && <h5 className="stat-detail-section-title">{detail.rowsTitle}</h5>}
+            {detail.rowsTitle && (
+              <div className="sd-rows-head">
+                <h5 className="stat-detail-section-title">{detail.rowsTitle}</h5>
+                <span className="sd-rows-count">{(detail.totalRows || 0).toLocaleString('en-IN')}</span>
+              </div>
+            )}
             {detail.rows?.length > 0 ? (
               <>
                 <ul className="stat-detail-rows">
@@ -123,7 +649,25 @@ export default function StatDetailDrawer({
                     )
                   })}
                 </ul>
-                {remaining > 0 && (
+                {remaining > 0 && isDynamic && (
+                  <div className="sd-pagination-row">
+                    <button
+                      type="button"
+                      className="sd-more-btn"
+                      onClick={() => patchFilters({ limit: (filters?.limit || 25) + 25 })}
+                    >
+                      Show {Math.min(25, remaining)} more
+                    </button>
+                    <button
+                      type="button"
+                      className="sd-more-btn"
+                      onClick={() => patchFilters({ limit: detail.totalRows })}
+                    >
+                      Show all ({detail.totalRows.toLocaleString('en-IN')})
+                    </button>
+                  </div>
+                )}
+                {remaining > 0 && !isDynamic && (
                   <p className="stat-detail-more">Showing latest {detail.rows.length} of {detail.totalRows.toLocaleString('en-IN')} entries.</p>
                 )}
               </>

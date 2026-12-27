@@ -5,14 +5,17 @@ import {
   applyCloudAppLockUpdate,
   clearAppHidden,
   clearAppLock,
+  clearNoCloudAppLockConfirmed,
   constantTimeEqual,
   getLockoutDurationMs,
   getRemainingLockoutMs,
+  hasConfirmedNoCloudAppLock,
   hasRegisteredBiometricCredential,
   isAppLockEnabled,
   isBiometricAllowedForConfig,
   isValidPinFormat,
   markAppLockSynced,
+  markNoCloudAppLockConfirmed,
   readAppLockConfig,
   reconcileAppLockState,
   recordAppHidden,
@@ -327,4 +330,42 @@ test('legacy unsynced local PIN migrates to cloud only on authoritative server s
   assert.equal(readAppLockConfig('alice', local).syncedToCloud, true)
   // Once synced, server deletion does not resurrect it
   assert.equal(reconcileAppLockState({ local: readAppLockConfig('alice', local), cloud: null, cloudExists: false, fromCache: false, now: 300 }).action, 'noop')
+})
+
+test('known-no-cloud-lock flag clears when a lock is saved and credential transports stay local', async () => {
+  const local = memoryStorage()
+  assert.equal(hasConfirmedNoCloudAppLock('alice', local), false)
+  markNoCloudAppLockConfirmed('alice', local)
+  assert.equal(hasConfirmedNoCloudAppLock('alice', local), true)
+  assert.equal(hasConfirmedNoCloudAppLock('bob', local), false)
+
+  await setupAppLockPin({
+    uid: 'alice',
+    pin: '2468',
+    storage: local,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+    now: 100,
+  })
+  assert.equal(hasConfirmedNoCloudAppLock('alice', local), false)
+
+  const enrolled = saveBiometricCredential('alice', {
+    credentialIdB64: 'cred-local',
+    rpId: 'walletvibe.netlify.app',
+    transports: ['internal'],
+  }, local, 200)
+  assert.deepEqual(enrolled.credentialTransports, ['internal'])
+  const cloudPayload = toCloudAppLockPayload(enrolled)
+  assert.equal('credentialTransports' in cloudPayload, false)
+
+  // Preserved across cloud PIN updates, cleared on biometric opt-out
+  const cloudUpdate = { ...cloudPayload, updatedAt: 300 }
+  applyCloudAppLockUpdate('alice', { exists: true, data: cloudUpdate, fromCache: false }, local, 300)
+  assert.deepEqual(readAppLockConfig('alice', local).credentialTransports, ['internal'])
+  const optOut = updateAppLockPreferences('alice', { biometricDisabled: true }, local, 400)
+  assert.deepEqual(optOut.credentialTransports, [])
+
+  markNoCloudAppLockConfirmed('alice', local)
+  clearNoCloudAppLockConfirmed('alice', local)
+  assert.equal(hasConfirmedNoCloudAppLock('alice', local), false)
 })

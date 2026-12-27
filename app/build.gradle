@@ -57,8 +57,8 @@ android {
         applicationId "app.netlify.walletvibe.twa"
         minSdkVersion 21
         targetSdkVersion 35
-        versionCode 126
-        versionName "1.0.25"
+        versionCode 132
+        versionName "1.0.31"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

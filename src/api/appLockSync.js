@@ -15,6 +15,7 @@ import { db } from '../firebase'
 import {
   applyCloudAppLockUpdate,
   markAppLockSynced,
+  markNoCloudAppLockConfirmed,
   toCloudAppLockPayload,
   toCloudAppLockResetPayload,
 } from '../utils/appLock'
@@ -81,6 +82,10 @@ export function listenCloudAppLock(uid, { onUpdate, onSettled } = {}) {
       const fromCache = Boolean(snap.metadata?.fromCache)
       const data = exists ? snap.data() : null
       const result = applyCloudAppLockUpdate(uid, { exists, data, fromCache })
+
+      if (!fromCache && (!exists || data?.deleted)) {
+        markNoCloudAppLockConfirmed(uid)
+      }
 
       if (result.action === 'push-local' && result.config) {
         pushCloudAppLock(uid, result.config).catch(() => {})

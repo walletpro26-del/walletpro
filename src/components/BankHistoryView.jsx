@@ -11,7 +11,9 @@ import { downloadBankCsvTemplate } from '../utils/csvTemplate'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import BankLinkCard from './BankLinkCard'
 import StatDetailDrawer from './StatDetailDrawer'
+import StatBreakdownViz, { VizModeSwitch, readPreferredVizMode, savePreferredVizMode } from './StatBreakdownViz'
 import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
+import { DRAWER_BREAKDOWN_MODES, buildDynamicStatDetail } from '../utils/drawerFilters'
 import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
 
 const SHORT_MONTHS_IN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec']
@@ -136,7 +138,7 @@ function isBankDuplicateCheck(cand, existing) {
  * BankHistoryView — Inline bank transaction list with live search,
  * bank filter chips, deletion capabilities, and instant mobile-first performance.
  */
-function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport, searchTerm = '', onClearSearch, bottomToolbarSlot = null }) {
+function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvImport = true, subscription, appConfig, onOpenImport, onSelectTxn, searchTerm = '', onClearSearch, bottomToolbarSlot = null }) {
   const currentUid = uid || auth?.currentUser?.uid || ''
 
   // Instant cache state initialization (zero loading flash on tab switch)
@@ -372,6 +374,8 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
 
   // Summary metrics for current filtered view
   const [statFocus, setStatFocus] = useState(null)
+  const [bankVizMode, setBankVizMode] = useState(() => readPreferredVizMode('wv_bank_viz_mode', 'bars'))
+  const [bankBreakdownBy, setBankBreakdownBy] = useState('bank')
   const metrics = useMemo(() => {
     let totalDebit = 0
     let totalCredit = 0
@@ -385,14 +389,50 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
       net: totalCredit - totalDebit,
     }
   }, [filtered])
-  const bankDetail = useMemo(() => {
+  const bankOverviewDetail = useMemo(() => {
+    if (!filtered.length) return null
+    return buildDynamicStatDetail('bank', 'net', filtered, {
+      breakdownBy: bankBreakdownBy,
+      period: 'allTime',
+      bankFlow: 'all',
+      sortBy: 'newest',
+      limit: 25,
+    })
+  }, [filtered, bankBreakdownBy])
+  const bankInitialQuery = useMemo(() => {
     if (!statFocus) return null
-    const scopeParts = []
-    if (selectedBanks.length === 1) scopeParts.push(selectedBanks[0])
-    else if (selectedBanks.length > 1) scopeParts.push(`${selectedBanks.length} banks`)
-    if (searchTerm.trim()) scopeParts.push(`"${searchTerm.trim()}"`)
-    return buildBankStatDetail(statFocus, filtered, { scopeLabel: scopeParts.join(' · ') })
-  }, [statFocus, filtered, selectedBanks, searchTerm])
+    if (typeof statFocus === 'object' && statFocus.kind) {
+      return {
+        kind: statFocus.kind,
+        initialFilters: {
+          banks: selectedBanks,
+          query: searchTerm.trim(),
+          bankFlow: 'all',
+          ...(statFocus.initialFilters || {}),
+        },
+      }
+    }
+    return {
+      kind: statFocus,
+      initialFilters: {
+        banks: selectedBanks,
+        query: searchTerm.trim(),
+        bankFlow: statFocus === 'credit' ? 'credit' : statFocus === 'debit' ? 'debit' : 'all',
+      },
+    }
+  }, [statFocus, selectedBanks, searchTerm])
+  const handleBankVizAction = (action) => {
+    if (!action || action.type !== 'toggleFilter') return
+    const { key, value } = action
+    if (key === 'monthKey') {
+      setStatFocus({ kind: 'net', initialFilters: { period: 'month', monthKey: value } })
+    } else if (key === 'bankFlow') {
+      setStatFocus({ kind: value === 'credit' ? 'credit' : 'debit', initialFilters: { bankFlow: value } })
+    } else {
+      setStatFocus({ kind: 'net', initialFilters: { [key]: [value] } })
+    }
+  }
+  void buildBankStatDetail
 
   async function handleDelete(r) {
     if (!r || !r.id) return
@@ -654,10 +694,50 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
             </div>
           </section>
         )}
-        <StatDetailDrawer
-          detail={bankDetail}
-          onClose={() => setStatFocus(null)}
-        />
+        {bankOverviewDetail && bankOverviewDetail.breakdown?.length > 0 && (
+          <section className="overview-card bank-viz-card" aria-label="Bank breakdown overview">
+            <div className="sd-breakdown-bar">
+              <label className="sd-criterion-select-wrap">
+                <span>By</span>
+                <select
+                  aria-label="Bank breakdown criteria"
+                  value={bankBreakdownBy}
+                  onChange={(e) => setBankBreakdownBy(e.target.value)}
+                >
+                  {DRAWER_BREAKDOWN_MODES.bank.map((bm) => (
+                    <option key={bm.id} value={bm.id}>{bm.label}</option>
+                  ))}
+                </select>
+              </label>
+              <VizModeSwitch
+                value={bankVizMode}
+                onChange={(next) => {
+                  setBankVizMode(next)
+                  savePreferredVizMode(next, 'wv_bank_viz_mode')
+                }}
+                ariaLabel="Bank chart style"
+              />
+            </div>
+            <StatBreakdownViz
+              vizMode={bankVizMode}
+              items={bankOverviewDetail.breakdown}
+              canClick
+              onSelect={handleBankVizAction}
+              totalLabel={bankOverviewDetail.heroValue}
+            />
+          </section>
+        )}
+        {statFocus && (
+          <StatDetailDrawer
+            key={`bank-drawer-${typeof statFocus === 'object' ? JSON.stringify(statFocus) : statFocus}-${selectedBanks.join('|')}`}
+            mode="bank"
+            kind={typeof statFocus === 'object' ? statFocus.kind : statFocus}
+            records={allRecords}
+            initialQuery={bankInitialQuery}
+            onClose={() => setStatFocus(null)}
+            onSelectRow={onSelectTxn ? (raw) => onSelectTxn(raw) : undefined}
+          />
+        )}
 
         {searchTerm.trim() && (
           <div className="active-search-banner" role="status">

@@ -27,7 +27,7 @@ import {
 } from '../utils/appLock'
 import { pushCloudAppLock, resetCloudAppLock } from '../api/appLockSync'
 
-export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate, onLockNow, onLockChanged }) {
+export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
   const dialogRef = useToolDialog(onClose)
   const [theme, setTheme] = useState(localStorage.getItem('wv_theme') || localStorage.getItem('wp_theme') || 'light')
   const [currency, setCurrency] = useState(localStorage.getItem('wv_currency') || localStorage.getItem('wp_currency') || '₹')
@@ -47,6 +47,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   const [notifPermission, setNotifPermission] = useState(() => (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'unsupported')
   const [lockConfig, setLockConfig] = useState(() => readAppLockConfig(auth?.uid))
   const [biometricAvailable, setBiometricAvailable] = useState(false)
+  const [biometricChecked, setBiometricChecked] = useState(false)
   const [lockMode, setLockMode] = useState('') // '' | 'setup' | 'change' | 'disable' | 'remove'
   const [lockPinLength, setLockPinLength] = useState(4)
   const [currentPin, setCurrentPin] = useState('')
@@ -59,7 +60,10 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
   useEffect(() => {
     let active = true
     isPlatformBiometricAvailable().then((ok) => {
-      if (active) setBiometricAvailable(ok)
+      if (active) {
+        setBiometricAvailable(ok)
+        setBiometricChecked(true)
+      }
     })
     return () => { active = false }
   }, [])
@@ -119,6 +123,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
     setLockError('')
     setLockSuccess('')
     setLockBusy(true)
+    onBiometricPromptChange?.(true)
     try {
       const result = await verifyBiometricUnlock(auth.uid)
       if (result.ok) {
@@ -127,6 +132,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
         setLockError('Fingerprint verification unavailable. Enter your PIN instead.')
       }
     } finally {
+      onBiometricPromptChange?.(false)
       setLockBusy(false)
     }
   }
@@ -166,16 +172,25 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
 
       let credentialIdB64 = lockMode === 'change' ? (lockConfig?.credentialIdB64 || '') : ''
       let rpId = lockMode === 'change' ? (lockConfig?.rpId || '') : ''
+      let credentialTransports = lockMode === 'change' ? (lockConfig?.credentialTransports || []) : []
       let biometricEnabled = Boolean(lockMode === 'change' ? lockConfig?.biometricEnabled : false)
       let biometricDeferred = false
+      let biometricDeferredErr = ''
       if (lockMode === 'setup' && biometricAvailable) {
+        onBiometricPromptChange?.(true)
         try {
           const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
           credentialIdB64 = bio.credentialIdB64
           rpId = bio.rpId
+          credentialTransports = bio.transports || ['internal']
           biometricEnabled = true
-        } catch {
+        } catch (bioErr) {
           biometricDeferred = true
+          if (bioErr?.name && bioErr.name !== 'NotAllowedError' && bioErr.name !== 'AbortError') {
+            biometricDeferredErr = bioErr.name
+          }
+        } finally {
+          onBiometricPromptChange?.(false)
         }
       }
 
@@ -188,7 +203,16 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
         credentialIdB64,
         rpId,
       })
-      setLockConfig(saved)
+      if (biometricEnabled && credentialIdB64) {
+        const withTransports = saveBiometricCredential(auth.uid, {
+          credentialIdB64,
+          rpId,
+          transports: credentialTransports,
+        })
+        setLockConfig(withTransports || saved)
+      } else {
+        setLockConfig(saved)
+      }
       pushCloudAppLock(auth.uid, saved).catch(() => {})
       onLockChanged?.()
       resetLockFlow()
@@ -197,13 +221,40 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
           ? 'PIN updated across your devices.'
           : biometricEnabled
           ? 'App Lock enabled (PIN & fingerprint) across your devices.'
+          : biometricDeferredErr
+          ? `PIN enabled. Fingerprint setup returned ${biometricDeferredErr}; tap Enable now in Settings or the fingerprint icon on the lock screen.`
           : biometricDeferred
-          ? 'PIN enabled across your devices. Tap the fingerprint icon on the lock screen to verify fingerprint.'
+          ? 'PIN enabled across your devices. Tap Enable now in Settings or the fingerprint icon on the lock screen.'
           : 'App Lock enabled across your devices.'
       )
     } catch (err) {
       setLockError(formatUserFriendlyError(err, 'Could not update App Lock settings.'))
     } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function handleEnrollBiometricNow() {
+    if (!auth?.uid || !lockConfig?.enabled || lockBusy) return
+    setLockError('')
+    setLockSuccess('')
+    setLockBusy(true)
+    onBiometricPromptChange?.(true)
+    try {
+      const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
+      const next = saveBiometricCredential(auth.uid, bio)
+      setLockConfig(next)
+      pushCloudAppLock(auth.uid, next).catch(() => {})
+      onLockChanged?.()
+      setLockSuccess('Fingerprint / device lock is active on this device.')
+    } catch (bioErr) {
+      if (bioErr?.name === 'NotAllowedError' || bioErr?.name === 'AbortError') {
+        setLockError('Fingerprint setup was cancelled. Tap Enable now to try again.')
+      } else {
+        setLockError(formatUserFriendlyError(bioErr, 'Could not enable fingerprint unlock on this device.'))
+      }
+    } finally {
+      onBiometricPromptChange?.(false)
       setLockBusy(false)
     }
   }
@@ -221,6 +272,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
         onLockChanged?.()
         setLockSuccess('Fingerprint / device lock turned off.')
       } else {
+        onBiometricPromptChange?.(true)
         try {
           const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
           const next = saveBiometricCredential(auth.uid, bio)
@@ -234,10 +286,12 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
             setLockConfig(next)
             pushCloudAppLock(auth.uid, next).catch(() => {})
             onLockChanged?.()
-            setLockSuccess('Fingerprint enabled. Tap the icon on the lock screen to verify.')
+            setLockSuccess('Fingerprint enabled. Tap Enable now or the icon on the lock screen to verify.')
           } else {
             throw bioErr
           }
+        } finally {
+          onBiometricPromptChange?.(false)
         }
       }
     } catch (err) {
@@ -458,31 +512,42 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
                       ))}
                     </select>
                   </label>
-                  {biometricAvailable && (
-                    <div className="settings-row">
-                      <div className="settings-row-copy">
-                        <span>Fingerprint / device lock</span>
-                        <small className="settings-row-hint">
-                          {!isBiometricAllowedForConfig(lockConfig)
-                            ? 'Off · PIN only'
-                            : hasRegisteredBiometricCredential(lockConfig)
-                            ? 'Active alongside PIN'
-                            : 'Ready · tap icon on lock screen to verify'}
-                        </small>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isBiometricAllowedForConfig(lockConfig)}
-                        aria-label={isBiometricAllowedForConfig(lockConfig) ? 'Turn off fingerprint unlock' : 'Enable fingerprint unlock'}
-                        className={`settings-switch${isBiometricAllowedForConfig(lockConfig) ? ' is-on' : ''}`}
-                        disabled={lockBusy}
-                        onClick={handleToggleBiometric}
-                      >
-                        <span className="settings-switch-thumb" aria-hidden="true" />
-                      </button>
+                  <div className="settings-row">
+                    <div className="settings-row-copy">
+                      <span>Fingerprint / device lock</span>
+                      <small className="settings-row-hint">
+                        {!isBiometricAllowedForConfig(lockConfig)
+                          ? 'Off · PIN only'
+                          : hasRegisteredBiometricCredential(lockConfig)
+                          ? 'Active alongside PIN'
+                          : biometricAvailable
+                          ? 'Not yet verified on this device'
+                          : biometricChecked
+                          ? 'No fingerprint or screen lock detected in this browser'
+                          : 'Checking device sensor…'}
+                      </small>
                     </div>
-                  )}
+                    <div className="settings-action-group">
+                      {biometricAvailable && isBiometricAllowedForConfig(lockConfig) && !hasRegisteredBiometricCredential(lockConfig) && (
+                        <button type="button" disabled={lockBusy} onClick={handleEnrollBiometricNow}>
+                          Enable now
+                        </button>
+                      )}
+                      {(biometricAvailable || hasRegisteredBiometricCredential(lockConfig) || !isBiometricAllowedForConfig(lockConfig)) && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isBiometricAllowedForConfig(lockConfig)}
+                          aria-label={isBiometricAllowedForConfig(lockConfig) ? 'Turn off fingerprint unlock' : 'Enable fingerprint unlock'}
+                          className={`settings-switch${isBiometricAllowedForConfig(lockConfig) ? ' is-on' : ''}`}
+                          disabled={lockBusy}
+                          onClick={handleToggleBiometric}
+                        >
+                          <span className="settings-switch-thumb" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <div className="settings-row">
                     <span>Manage PIN</span>
                     <div className="settings-action-group" role="group" aria-label="Manage PIN">

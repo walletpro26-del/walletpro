@@ -49,6 +49,20 @@ function syncLocalConfigCache(cfg) {
   } catch (e) {}
 }
 
+export function readCachedAppConfig() {
+  if (_cachedConfig) return _cachedConfig
+  try {
+    const raw = localStorage.getItem('wv_cached_app_config')
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') {
+      _cachedConfig = { ...DEFAULTS, ...parsed }
+      return _cachedConfig
+    }
+  } catch {}
+  return null
+}
+
 /**
  * Get app configuration from Firestore (with in-memory & localStorage cache)
  * @returns {Promise<object>}
@@ -133,6 +147,7 @@ export function listenAppConfig(callback) {
         _cachedConfig = { ...DEFAULTS }
       }
       _cacheTime = Date.now()
+      syncLocalConfigCache(_cachedConfig)
       callback(_cachedConfig)
     }, (err) => {
       console.warn('[appConfig] Real-time listener warning:', err?.message)

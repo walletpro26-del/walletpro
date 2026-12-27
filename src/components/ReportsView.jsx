@@ -14,12 +14,15 @@ import './record-views.css'
 import { showAlert } from './CustomDialogModal'
 import useToolDialog from './useToolDialog'
 import StatDetailDrawer from './StatDetailDrawer'
+import StatBreakdownViz, { VizModeSwitch, readPreferredVizMode, savePreferredVizMode } from './StatBreakdownViz'
 import {
   buildExpenseStatDetail,
   buildLendingStatDetail,
   buildBankStatDetail,
+  formatINR,
   safeAmount,
 } from '../utils/overviewStats'
+import { DRAWER_BREAKDOWN_MODES, buildDynamicStatDetail } from '../utils/drawerFilters'
 import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
 
 const reportModules = { expense: 'Expenses', lending: 'Lending', bank: 'Bank' }
@@ -47,6 +50,8 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
   const [expenseBreakdownTab, setExpenseBreakdownTab] = useState('category') // 'category' | 'person'
   const [bankVisibleCount, setBankVisibleCount] = useState(40)
   const [reportStatStack, setReportStatStack] = useState([])
+  const [reportVizMode, setReportVizMode] = useState(() => readPreferredVizMode('wv_reports_viz_mode', 'bars'))
+  const [bankReportBreakdownBy, setBankReportBreakdownBy] = useState('bank')
   const [isPrinting, setIsPrinting] = useState(false)
 
   useEffect(() => {
@@ -1223,18 +1228,52 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
   const scopeParts = searchTerm.trim() ? [...appliedFilters, `“${searchTerm.trim()}”`] : appliedFilters
   const reportScopeLabel = scopeParts.length ? scopeParts.join(' · ') : 'All time'
 
-  const reportStatDetails = useMemo(() => reportStatStack.map((focus) => {
-    if (focus.module === 'expense') {
-      return buildExpenseStatDetail(focus.kind, expenseReport.items, { scopeLabel: reportScopeLabel })
+  const reportDrawerBaseFilters = useMemo(() => {
+    const mappedPeriod = activeRange === 'yesterday'
+      ? 'custom'
+      : activeRange === 'custom'
+      ? 'custom'
+      : ['today', 'thisMonth', 'lastMonth', 'thisYear'].includes(activeRange)
+      ? activeRange
+      : 'allTime'
+    const normalizedTypes = selectedTypes.map((t) => {
+      const k = normalizeLendingType(t)
+      return k === 'THEY_RETURN' ? 'THEY_RETURN' : k === 'I_RETURN' ? 'I_RETURN' : k
+    })
+    const flowFromFilter = selectedBankTypes.length === 1
+      ? (selectedBankTypes[0] === 'Debit' ? 'debit' : selectedBankTypes[0] === 'Credit' ? 'credit' : 'all')
+      : 'all'
+    return {
+      expense: {
+        period: mappedPeriod,
+        startDate: mappedPeriod === 'custom' ? startDate : '',
+        endDate: mappedPeriod === 'custom' ? endDate : '',
+        categories: selectedCats,
+        recipients: selectedWhom,
+        query: searchTerm.trim(),
+      },
+      lending: {
+        period: mappedPeriod,
+        startDate: mappedPeriod === 'custom' ? startDate : '',
+        endDate: mappedPeriod === 'custom' ? endDate : '',
+        types: normalizedTypes,
+        persons: selectedPersons,
+        query: searchTerm.trim(),
+      },
+      bank: {
+        period: mappedPeriod,
+        startDate: mappedPeriod === 'custom' ? startDate : '',
+        endDate: mappedPeriod === 'custom' ? endDate : '',
+        banks: selectedBanks,
+        bankFlow: flowFromFilter,
+        query: searchTerm.trim(),
+      },
     }
-    if (focus.module === 'lending') {
-      return buildLendingStatDetail(focus.kind, lendingReport.items, {
-        scopeLabel: reportScopeLabel,
-        person: focus.person,
-      })
-    }
-    return buildBankStatDetail(focus.kind, filteredBankTxns, { scopeLabel: reportScopeLabel })
-  }), [reportStatStack, expenseReport.items, lendingReport.items, filteredBankTxns, reportScopeLabel])
+  }, [activeRange, startDate, endDate, selectedCats, selectedWhom, selectedTypes, selectedPersons, selectedBanks, selectedBankTypes, searchTerm])
+  void reportScopeLabel
+  void buildExpenseStatDetail
+  void buildLendingStatDetail
+  void buildBankStatDetail
 
   function clearActiveModuleFilters() {
     applyQuickRange('allTime')
@@ -1334,14 +1373,31 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
           </button>
         </div>
       )}
-      {reportStatDetails.map((detail, idx) => {
-        const focus = reportStatStack[idx]
+      {reportStatStack.map((focus, idx) => {
+        const mod = focus.module
+        const recordsForMod = mod === 'expense' ? allExpenses : mod === 'lending' ? allLending : bankRecords
+        const baseInit = reportDrawerBaseFilters[mod] || {}
+        const initFilters = {
+          ...(mod === 'lending' && focus.person
+            ? { ...baseInit, persons: [focus.person], types: [] }
+            : mod === 'lending' && focus.kind === 'receivable' && !baseInit.types?.length
+            ? { ...baseInit, types: ['LEND', 'THEY_RETURN', 'FORGIVE'] }
+            : mod === 'lending' && focus.kind === 'payable' && !baseInit.types?.length
+            ? { ...baseInit, types: ['BORROW', 'I_RETURN'] }
+            : mod === 'bank' && (focus.kind === 'credit' || focus.kind === 'debit') && baseInit.bankFlow === 'all'
+            ? { ...baseInit, bankFlow: focus.kind }
+            : baseInit),
+          ...(focus.extraFilters || {}),
+        }
         return (
           <StatDetailDrawer
-            key={`${focus?.module}-${focus?.kind}-${focus?.person || idx}`}
-            detail={detail}
+            key={`${mod}-${focus?.kind}-${focus?.person || idx}-${focus?.extraKey || ''}`}
+            mode={mod}
+            kind={focus.kind}
+            records={recordsForMod}
+            initialQuery={{ kind: focus.kind, person: focus.person, initialFilters: initFilters }}
             isSubView={idx > 0}
-            covered={idx < reportStatDetails.length - 1}
+            covered={idx < reportStatStack.length - 1}
             zIndex={140 + idx}
             onClose={() => setReportStatStack((prev) => prev.slice(0, idx))}
             onBreakdownAction={(action) => {
@@ -1349,7 +1405,7 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
                 setReportStatStack((prev) => [...prev, { module: 'lending', kind: 'person', person: action.person }])
               }
             }}
-            onSelectRow={focus?.module !== 'bank' && onSelectTxn ? (raw) => {
+            onSelectRow={onSelectTxn ? (raw) => {
               onSelectTxn(raw)
             } : undefined}
           />
@@ -1667,8 +1723,18 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
       {/* Results */}
       {reportType === 'expense' ? (
         <div>
-          <div className="section-title" style={{ margin: '0 0 8px' }}>
-            {expenseBreakdownTab === 'category' ? 'By Category' : 'By Person'}
+          <div className="sd-breakdown-bar" style={{ margin: '0 0 8px' }}>
+            <div className="section-title" style={{ margin: 0 }}>
+              {expenseBreakdownTab === 'category' ? 'By Category' : 'By Person'}
+            </div>
+            <VizModeSwitch
+              value={reportVizMode}
+              onChange={(next) => {
+                setReportVizMode(next)
+                savePreferredVizMode(next, 'wv_reports_viz_mode')
+              }}
+              ariaLabel="Expense report chart style"
+            />
           </div>
 
           {/* Tab Content 1: By Category */}
@@ -1676,6 +1742,40 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
             const entries = Object.entries(expenseReport.byCat)
               .sort((a, b) => b[1] - a[1])
             const maxVal = Math.max(1, ...entries.map(([, v]) => v))
+            if (reportVizMode !== 'bars' && entries.length) {
+              const counts = new Map()
+              expenseReport.items.forEach((e) => {
+                const c = e.category || 'Uncategorized'
+                counts.set(c, (counts.get(c) || 0) + 1)
+              })
+              const vizItems = entries.map(([cat, total]) => ({
+                key: cat,
+                label: cat,
+                meta: `${counts.get(cat) || 0} entries`,
+                count: counts.get(cat) || 0,
+                rawValue: total,
+                valueText: formatINR(total),
+                pct: expenseReport.total > 0 ? Math.round((total / expenseReport.total) * 100) : 0,
+                barPct: Math.max(4, Math.round((total / maxVal) * 100)),
+                tone: 'neutral',
+                action: { category: cat },
+              }))
+              return (
+                <div className="report-viz-panel">
+                  <StatBreakdownViz
+                    vizMode={reportVizMode}
+                    items={vizItems}
+                    canClick
+                    totalLabel={formatINR(expenseReport.total)}
+                    onSelect={(action) => {
+                      if (action?.category) {
+                        setReportStatStack([{ module: 'expense', kind: 'category', extraKey: action.category, extraFilters: { categories: [action.category] } }])
+                      }
+                    }}
+                  />
+                </div>
+              )
+            }
             return (
               <div className="breakdown-list">
                 {entries.map(([cat, total]) => {
@@ -1742,6 +1842,41 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
             const entries = Object.entries(expenseReport.byWhom)
               .sort((a, b) => b[1] - a[1])
             const maxVal = Math.max(1, ...entries.map(([, v]) => v))
+            if (reportVizMode !== 'bars' && entries.length) {
+              const counts = new Map()
+              expenseReport.items.forEach((e) => {
+                const w = expenseRecipientGroup(e.forWhom)
+                counts.set(w, (counts.get(w) || 0) + 1)
+              })
+              const vizItems = entries.map(([whom, total]) => ({
+                key: whom,
+                label: whom,
+                meta: `${counts.get(whom) || 0} entries`,
+                count: counts.get(whom) || 0,
+                rawValue: total,
+                valueText: formatINR(total),
+                pct: expenseReport.total > 0 ? Math.round((total / expenseReport.total) * 100) : 0,
+                barPct: Math.max(4, Math.round((total / maxVal) * 100)),
+                tone: 'neutral',
+                action: { recipient: whom },
+              }))
+              return (
+                <div className="report-viz-panel">
+                  <StatBreakdownViz
+                    vizMode={reportVizMode}
+                    items={vizItems}
+                    canClick
+                    totalLabel={formatINR(expenseReport.total)}
+                    onSelect={(action) => {
+                      if (action?.recipient) {
+                        const first = action.recipient.split(',')[0].trim()
+                        setReportStatStack([{ module: 'expense', kind: 'filtered', extraKey: action.recipient, extraFilters: { recipients: [first] } }])
+                      }
+                    }}
+                  />
+                </div>
+              )
+            }
             return (
               <div className="breakdown-list">
                 {entries.map(([whom, total]) => {
@@ -1805,12 +1940,49 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
         </div>
       ) : reportType === 'lending' ? (
         <div>
-          <div className="section-title" style={{ margin: '0 0 8px' }}>By Person</div>
+          <div className="sd-breakdown-bar" style={{ margin: '0 0 8px' }}>
+            <div className="section-title" style={{ margin: 0 }}>By Person</div>
+            <VizModeSwitch
+              value={reportVizMode}
+              onChange={(next) => {
+                setReportVizMode(next)
+                savePreferredVizMode(next, 'wv_reports_viz_mode')
+              }}
+              ariaLabel="Lending report chart style"
+            />
+          </div>
 
           {(() => {
             const entries = Object.entries(lendingReport.byPerson)
               .sort((a, b) => Math.abs(b[1].net) - Math.abs(a[1].net))
             const maxAbs = Math.max(1, ...entries.map(([, d]) => Math.abs(d.net)))
+            if (reportVizMode !== 'bars' && entries.length) {
+              const vizItems = entries.map(([person, data]) => ({
+                key: person,
+                label: person,
+                meta: `${data.items.length} entries`,
+                count: data.items.length,
+                rawValue: data.net,
+                valueText: formatINR(data.net, { signed: true }),
+                barPct: Math.max(4, Math.round((Math.abs(data.net) / maxAbs) * 100)),
+                tone: data.net >= 0 ? 'positive' : 'negative',
+                action: { person },
+              }))
+              return (
+                <div className="report-viz-panel">
+                  <StatBreakdownViz
+                    vizMode={reportVizMode}
+                    items={vizItems}
+                    canClick
+                    onSelect={(action) => {
+                      if (action?.person) {
+                        setReportStatStack([{ module: 'lending', kind: 'person', person: action.person }])
+                      }
+                    }}
+                  />
+                </div>
+              )
+            }
             return (
               <div className="breakdown-list">
                 {entries.map(([person, data]) => {
@@ -1928,7 +2100,60 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
               )}
             </div>
           ) : (
-            <div className="ledger-card" style={{ borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
+            <>
+              {(() => {
+                const bankDetailViz = buildDynamicStatDetail('bank', 'net', filteredBankTxns, {
+                  breakdownBy: bankReportBreakdownBy,
+                  period: 'allTime',
+                  bankFlow: 'all',
+                  sortBy: 'newest',
+                  limit: 25,
+                })
+                if (!bankDetailViz.breakdown?.length) return null
+                return (
+                  <div className="report-viz-panel" style={{ marginBottom: 10 }}>
+                    <div className="sd-breakdown-bar" style={{ marginBottom: 6 }}>
+                      <label className="sd-criterion-select-wrap">
+                        <span>By</span>
+                        <select
+                          aria-label="Bank report breakdown criteria"
+                          value={bankReportBreakdownBy}
+                          onChange={(e) => setBankReportBreakdownBy(e.target.value)}
+                        >
+                          {DRAWER_BREAKDOWN_MODES.bank.map((bm) => (
+                            <option key={bm.id} value={bm.id}>{bm.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <VizModeSwitch
+                        value={reportVizMode}
+                        onChange={(next) => {
+                          setReportVizMode(next)
+                          savePreferredVizMode(next, 'wv_reports_viz_mode')
+                        }}
+                        ariaLabel="Bank report chart style"
+                      />
+                    </div>
+                    <StatBreakdownViz
+                      vizMode={reportVizMode}
+                      items={bankDetailViz.breakdown}
+                      canClick
+                      totalLabel={bankDetailViz.heroValue}
+                      onSelect={(action) => {
+                        if (!action || action.type !== 'toggleFilter') return
+                        const { key, value } = action
+                        const extraFilters = key === 'monthKey'
+                          ? { period: 'month', monthKey: value }
+                          : key === 'bankFlow'
+                          ? { bankFlow: value }
+                          : { [key]: [value] }
+                        setReportStatStack([{ module: 'bank', kind: 'net', extraKey: `${key}:${value}`, extraFilters }])
+                      }}
+                    />
+                  </div>
+                )
+              })()}
+              <div className="ledger-card" style={{ borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', padding: 12 }}>
               <div className="ledger-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
                   Bank Records ({filteredBankTxns.length.toLocaleString('en-IN')})
@@ -2011,6 +2236,7 @@ function ReportsView({ allExpenses = [], allLending = [], bankRecords: parentBan
                 </div>
               )}
             </div>
+            </>
           )}
         </div>
       )}

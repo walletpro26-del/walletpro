@@ -1,4 +1,5 @@
 const LOCK_KEY_PREFIX = 'wv_app_lock_'
+const LOCK_NONE_KEY_PREFIX = 'wv_app_lock_none_'
 const SESSION_HIDDEN_KEY = 'wv_app_lock_hidden_at'
 const DEFAULT_ITERATIONS = 210000
 const DEFAULT_AUTO_LOCK_MS = 5 * 60 * 1000
@@ -21,6 +22,7 @@ export const DEFAULT_LOCK_CONFIG = {
   biometricEnabled: false,
   biometricDisabled: false,
   credentialIdB64: '',
+  credentialTransports: [],
   rpId: '',
   failedAttempts: 0,
   lockedUntil: 0,
@@ -45,6 +47,33 @@ function getCrypto(cryptoApi) {
 
 function keyForUid(uid) {
   return `${LOCK_KEY_PREFIX}${uid}`
+}
+
+function noneKeyForUid(uid) {
+  return `${LOCK_NONE_KEY_PREFIX}${uid}`
+}
+
+export function hasConfirmedNoCloudAppLock(uid, storage) {
+  if (!uid) return false
+  try {
+    return getStorage(storage)?.getItem(noneKeyForUid(uid)) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markNoCloudAppLockConfirmed(uid, storage) {
+  if (!uid) return
+  try {
+    getStorage(storage)?.setItem(noneKeyForUid(uid), '1')
+  } catch {}
+}
+
+export function clearNoCloudAppLockConfirmed(uid, storage) {
+  if (!uid) return
+  try {
+    getStorage(storage)?.removeItem(noneKeyForUid(uid))
+  } catch {}
 }
 
 export function isValidPinFormat(pin, requiredLength) {
@@ -123,6 +152,7 @@ function writeAppLockConfig(uid, config, storage) {
   const store = getStorage(storage)
   if (!store) return
   store.setItem(keyForUid(uid), JSON.stringify(config))
+  clearNoCloudAppLockConfirmed(uid, store)
 }
 
 export function isAppLockEnabled(uid, storage) {
@@ -140,15 +170,22 @@ export function hasRegisteredBiometricCredential(config, hostname) {
   return true
 }
 
-export function saveBiometricCredential(uid, { credentialIdB64 = '', rpId = '' } = {}, storage, now = Date.now()) {
+function normalizeTransports(transports) {
+  if (!Array.isArray(transports)) return []
+  return [...new Set(transports.map((t) => String(t || '').trim()).filter(Boolean))]
+}
+
+export function saveBiometricCredential(uid, { credentialIdB64 = '', rpId = '', transports = [] } = {}, storage, now = Date.now()) {
   const current = readAppLockConfig(uid, storage)
   if (!current || !credentialIdB64) return null
   const wasDisabled = Boolean(current.biometricDisabled)
+  const resolvedTransports = normalizeTransports(transports)
   const next = {
     ...current,
     biometricEnabled: true,
     biometricDisabled: false,
     credentialIdB64,
+    credentialTransports: resolvedTransports.length > 0 ? resolvedTransports : ['internal'],
     rpId: rpId || (typeof window !== 'undefined' ? window.location.hostname : current.rpId || ''),
     failedAttempts: 0,
     lockedUntil: 0,
@@ -198,6 +235,11 @@ export async function setupAppLockPin({
     biometricEnabled: Boolean(!resolvedBiometricDisabled && resolvedCredentialId && (biometricEnabled || existing?.biometricEnabled || credentialIdB64)),
     biometricDisabled: resolvedBiometricDisabled,
     credentialIdB64: resolvedCredentialId,
+    credentialTransports: resolvedCredentialId
+      ? normalizeTransports(existing?.credentialTransports).length > 0
+        ? normalizeTransports(existing?.credentialTransports)
+        : ['internal']
+      : [],
     rpId: rpId || (typeof window !== 'undefined' ? window.location.hostname : existing?.rpId || ''),
     failedAttempts: 0,
     lockedUntil: 0,
@@ -227,13 +269,17 @@ export function updateAppLockPreferences(uid, patch, storage, now = Date.now()) 
     if (next.biometricDisabled) {
       next.biometricEnabled = false
       next.credentialIdB64 = ''
+      next.credentialTransports = []
     } else {
       next.biometricEnabled = Boolean(patch.credentialIdB64 || next.credentialIdB64)
     }
   }
   if (patch.credentialIdB64 !== undefined) {
     next.credentialIdB64 = next.biometricDisabled ? '' : patch.credentialIdB64
-    if (!next.credentialIdB64) next.biometricEnabled = false
+    if (!next.credentialIdB64) {
+      next.biometricEnabled = false
+      next.credentialTransports = []
+    }
   }
   if (patch.biometricEnabled !== undefined) {
     next.biometricEnabled = Boolean(!next.biometricDisabled && patch.biometricEnabled && next.credentialIdB64)
@@ -347,6 +393,7 @@ export function reconcileAppLockState({ local, cloud, cloudExists, fromCache = f
       biometricDisabled,
       biometricEnabled: keepCredential ? Boolean(local?.biometricEnabled) : false,
       credentialIdB64: keepCredential ? String(local.credentialIdB64) : '',
+      credentialTransports: keepCredential ? normalizeTransports(local?.credentialTransports) : [],
       rpId: keepCredential ? String(local?.rpId || '') : '',
       failedAttempts: hashChanged ? 0 : Number(local?.failedAttempts || 0),
       lockedUntil: hashChanged ? 0 : Number(local?.lockedUntil || 0),
@@ -503,16 +550,22 @@ export async function registerBiometricUnlock(user, { skipAvailabilityCheck = fa
       authenticatorSelection: {
         authenticatorAttachment: 'platform',
         userVerification: 'required',
-        residentKey: 'preferred',
+        residentKey: 'discouraged',
       },
+      hints: ['client-device'],
       timeout: 60000,
       attestation: 'none',
     },
   })
   if (!credential?.rawId) throw new Error('Biometric setup was cancelled.')
+  const rawTransports = typeof credential.response?.getTransports === 'function'
+    ? credential.response.getTransports()
+    : []
+  const transports = normalizeTransports(rawTransports)
   return {
     credentialIdB64: bytesToBase64Url(new Uint8Array(credential.rawId)),
     rpId: window.location.hostname,
+    transports: transports.length > 0 ? transports : ['internal'],
   }
 }
 
@@ -526,15 +579,18 @@ export async function verifyBiometricUnlock(uid, { storage } = {}) {
   }
   const challenge = new Uint8Array(32)
   crypto.getRandomValues(challenge)
+  const savedTransports = normalizeTransports(config.credentialTransports)
+  const transports = savedTransports.length > 0 ? savedTransports : ['internal']
   try {
     const assertion = await navigator.credentials.get({
       publicKey: {
         challenge,
         rpId: config.rpId || window.location.hostname,
         allowCredentials: [
-          { type: 'public-key', id: base64UrlToBytes(config.credentialIdB64) },
+          { type: 'public-key', id: base64UrlToBytes(config.credentialIdB64), transports },
         ],
         userVerification: 'required',
+        hints: ['client-device'],
         timeout: 60000,
       },
     })
@@ -549,7 +605,7 @@ export async function verifyBiometricUnlock(uid, { storage } = {}) {
     const name = err?.name || ''
     const cancelled = name === 'NotAllowedError' || name === 'AbortError'
     const stale = name === 'InvalidStateError' || name === 'NotFoundError' || name === 'UnknownError'
-    return { ok: false, cancelled, stale, error: err }
+    return { ok: false, cancelled, stale, errorName: name, error: err }
   }
 }
 
@@ -579,6 +635,6 @@ export async function unlockWithBiometric(user, { storage } = {}) {
       name === 'SecurityError' ||
       /not supported|no fingerprint/i.test(String(err?.message || ''))
     )
-    return { ok: false, cancelled, unavailable, error: err }
+    return { ok: false, cancelled, unavailable, errorName: name, error: err }
   }
 }

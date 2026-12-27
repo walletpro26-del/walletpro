@@ -4,7 +4,7 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v38'
+const CACHE_NAME = 'walletvibe-cache-v44'
 const VERSION_KEY = 'wv-deployed-version'
 
 // On install — cache fresh shell assets (bypassing HTTP disk cache)
@@ -102,16 +102,13 @@ self.addEventListener('fetch', (event) => {
         .catch(() => null)
       if (typeof event.waitUntil === 'function') event.waitUntil(networkPromise)
 
-      if (!cached) {
-        return (await networkPromise) || new Response('Offline', { status: 503 })
+      // Explicit update reloads (?wv_r=...) and cold first visits must wait for fresh HTML.
+      if (!cached || url.searchParams.has('wv_r')) {
+        return (await networkPromise) || cached || new Response('Offline', { status: 503 })
       }
 
-      // On slow mobile connections, open the cached shell quickly instead of blocking on a long network stall.
-      const raced = await Promise.race([
-        networkPromise,
-        new Promise((resolve) => setTimeout(() => resolve(undefined), 900)),
-      ])
-      return raced || cached
+      // Return the cached shell immediately for fast app launch while networkPromise refreshes '/' in the background.
+      return cached
     })())
     return
   }
