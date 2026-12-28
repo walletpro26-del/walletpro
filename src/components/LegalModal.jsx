@@ -1,4 +1,6 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
+import { getNextItemOnSwipe } from '../utils/tabSwipe'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -12,6 +14,18 @@ const TABS = [
 export default function LegalModal({ initialTab = 'privacy', onClose }) {
   const [activeTab, setActiveTab] = useState(initialTab)
   const dialogRef = useToolDialog(onClose)
+  const tabIds = TABS.map(([id]) => id)
+  const swipeHandlers = useHorizontalSwipe({
+    onPrev: () => {
+      const prev = getNextItemOnSwipe(tabIds, activeTab, 'prev')
+      if (prev) setActiveTab(prev)
+      else onClose?.()
+    },
+    onNext: () => {
+      const next = getNextItemOnSwipe(tabIds, activeTab, 'next')
+      if (next) setActiveTab(next)
+    },
+  })
 
   useEffect(() => {
     setActiveTab(initialTab)
@@ -20,7 +34,7 @@ export default function LegalModal({ initialTab = 'privacy', onClose }) {
   return createPortal(
     <div className="modal-overlay drawer-overlay" style={{ zIndex: 100000 }}>
       <div className="modal-backdrop" onClick={onClose} />
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="legal-title" className="modal-container policy-drawer legal-modal-drawer">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="legal-title" className="modal-container policy-drawer legal-modal-drawer" {...swipeHandlers}>
         <div className="tool-dialog-header">
           <h3 id="legal-title">Legal &amp; Governance</h3>
           <button type="button" aria-label="Back from legal and governance" onClick={onClose}>←</button>

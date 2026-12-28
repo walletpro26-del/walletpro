@@ -1,4 +1,5 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
 import { useState, useEffect, useId, useMemo, useRef, useDeferredValue } from 'react'
 import { createPortal } from 'react-dom'
 import EntryDrawer from './EntryDrawer'
@@ -146,6 +147,13 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   const [dupClusters, setDupClusters] = useState([])
   const [scanningDups, setScanningDups] = useState(false)
   const [deletingDups, setDeletingDups] = useState(false)
+  const previewSwipeHandlers = useHorizontalSwipe({
+    enabled: !loading && !deletingDups && !showMergeModal && (Boolean(csvPreviewData) || showDupScanner),
+    onPrev: () => {
+      if (showDupScanner) setShowDupScanner(false)
+      else setCsvPreviewData(null)
+    },
+  })
 
   function scanForBankDuplicates() {
     if (!allRecords || allRecords.length < 2) {
@@ -660,36 +668,11 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       mode: 'bank',
       count: selectedItems.length,
       commitFn: async (updateProgress) => {
-        const newRecords = []
-        const firestoreItems = []
-
-        selectedItems.forEach((item, i) => {
-          firestoreItems.push({
-            userId: currentUid,
-            bank: item.bank || 'Bank',
-            date: Timestamp.fromDate(item.date),
-            description: item.description || '',
-            debit: item.debit || 0,
-            credit: item.credit || 0,
-            balance: item.balance != null ? item.balance : 0,
-          })
-
-          newRecords.push({
-            id: `imported_${Date.now()}_${i}`,
-            bank: item.bank || 'Bank',
-            date: item.date,
-            description: item.description || '',
-            debit: item.debit || 0,
-            credit: item.credit || 0,
-            balance: item.balance || 0,
-            searchStr: `${item.date.toLocaleDateString('en-IN')} ${item.description || ''} ${item.bank || ''} ${item.debit || ''} ${item.credit || ''} ${item.balance || ''}`.toLowerCase(),
-          })
-        })
-
         updateProgress(50, `Saving ${selectedItems.length} bank transactions…`)
         const bankName = selectedItems[0]?.bank || 'Bank'
         const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName)
         const docIds = res?.docIds || []
+        const savedRecords = Array.isArray(res?.records) && res.records.length > 0 ? res.records : []
         const batchEntry = buildImportHistoryEntry({
           mode: 'bank',
           items: selectedItems,
@@ -702,7 +685,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         // Record successful CSV import timestamp
         recordCsvImportSuccess()
 
-        const combined = [...newRecords, ...(allRecords || [])].sort((a, b) => b.date - a.date)
+        const combined = [...savedRecords, ...(allRecords || [])].sort((a, b) => b.date - a.date)
         setAllRecords(combined)
         saveSnapshot('bank', combined, currentUid)
         setCsvPreviewData(null)
@@ -863,7 +846,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   return createPortal(
     <div className="modal-overlay drawer-overlay" style={{ zIndex: 120 }}>
       <div className="modal-backdrop" onClick={onClose}></div>
-      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="bank-drawer-title"
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="bank-drawer-title" {...previewSwipeHandlers}
         className="modal-container bank-tools-drawer">
         <header className="tool-dialog-header bank-tools-header">
           <div className="bank-tools-title">

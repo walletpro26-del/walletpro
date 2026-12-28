@@ -133,7 +133,7 @@ test('CsvImportModal and batch APIs wire real docIds, delete handlers, and cohes
   assert.match(bankModal, /appendImportHistoryEntry/)
   assert.match(expApi, /return \{ success: true, docCount, docIds \}/)
   assert.match(lendApi, /return \{ success: true, docCount, docIds \}/)
-  assert.match(bankApi, /return \{ success: true, docCount, docIds \}/)
+  assert.match(bankApi, /return \{ success: true, docCount, docIds, records \}/)
   assert.match(css, /\.import-success-card\s*\{/)
   assert.match(css, /\.import-history-row\s*\{/)
   assert.match(css, /\.import-dialog-footer\s*\{/)

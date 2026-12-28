@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import AdminPanelView from './AdminPanelView'
 import { db } from '../firebase'
 import { collection, getDocs } from 'firebase/firestore'
@@ -25,21 +25,22 @@ export default function AdminPanel({ auth, onClose }) {
   // Firestore Storage & GCP Monitoring State
   const [storageBytes, setStorageBytes] = useState(() => {
     const saved = localStorage.getItem('wv_firestore_occupancy_mb')
-    return saved ? parseFloat(saved) : 17.01 // default fallback until GCP reports
+    const value = saved === null ? NaN : Number(saved)
+    return Number.isFinite(value) && value >= 0 ? value : null
   })
   const [storageMeta, setStorageMeta] = useState(() => {
     const sampledAt = localStorage.getItem('wv_firestore_sampled_at') || null
     const source = localStorage.getItem('wv_firestore_source') || 'saved'
-    return { source, sampledAt, dailyOps: null, quotaMiB: 1024 }
+    return { source, sampledAt, dailyOps: null, quotaMiB: 1024, cached: true }
   })
   const [fetchingUsage, setFetchingUsage] = useState(false)
   const [usageError, setUsageError] = useState('')
-  const autoFetchedUsageRef = useRef(false)
+  const usageRequest = useRef(null)
   const [calculatingStorage, setCalculatingStorage] = useState(false)
   const [calcStats, setCalcStats] = useState(null)
   const [cloudMetricInput, setCloudMetricInput] = useState(() => {
     const saved = localStorage.getItem('wv_firestore_occupancy_mb')
-    return saved || '17.01'
+    return saved || ''
   })
 
   const [config, setConfig] = useState(null)
@@ -102,41 +103,60 @@ export default function AdminPanel({ auth, onClose }) {
     }
   }, [])
 
-  useEffect(() => {
-    if (activeTab !== 'storage' || autoFetchedUsageRef.current) return
-    autoFetchedUsageRef.current = true
-    loadGcpUsage(false)
-  }, [activeTab])
-
-  async function loadGcpUsage(force = false) {
+  const loadGcpUsage = useCallback(async (force = false) => {
+    if (usageRequest.current) return
+    const request = new AbortController()
+    usageRequest.current = request
     setFetchingUsage(true)
     setUsageError('')
     try {
-      const data = await fetchFirestoreUsage({ force })
-      const hasStorage = data?.storageMiB !== null && data?.storageMiB !== undefined && Number.isFinite(Number(data.storageMiB))
+      const data = await fetchFirestoreUsage({ force, signal: request.signal })
+      if (request.signal.aborted) return
+      const hasStorage = Number.isFinite(data?.storageMiB) && Boolean(data.storageSampledAt)
       if (hasStorage) {
-        const nextMiB = Number(data.storageMiB)
+        const nextMiB = data.storageMiB
         setStorageBytes(nextMiB)
         setCloudMetricInput(String(nextMiB))
         localStorage.setItem('wv_firestore_occupancy_mb', String(nextMiB))
+        localStorage.setItem('wv_firestore_sampled_at', data.storageSampledAt)
+        localStorage.setItem('wv_firestore_source', 'gcp')
       }
-      const sampledAt = data?.storageSampledAt || data?.fetchedAt || null
-      if (sampledAt) localStorage.setItem('wv_firestore_sampled_at', sampledAt)
-      localStorage.setItem('wv_firestore_source', 'gcp')
-      setStorageMeta({
-        source: 'gcp',
-        sampledAt,
+      setStorageMeta(previous => ({
+        ...previous,
+        ...(hasStorage ? { source: 'gcp', sampledAt: data.storageSampledAt } : {}),
         dailyOps: data?.dailyOps || null,
         quotaMiB: Number(data?.quotaMiB || 1024),
-        cached: Boolean(data?.cached),
-      })
-      if (force) showToast('Fetched latest usage from Google Cloud.')
+        cached: !hasStorage || Boolean(data?.cached),
+      }))
+      if (!hasStorage) setUsageError('Google Cloud has not returned a storage sample. Any previous reading stays visible.')
     } catch (err) {
-      setUsageError(err?.message || 'Could not fetch live Google Cloud metrics.')
+      if (!request.signal.aborted) {
+        setStorageMeta(previous => ({ ...previous, cached: true }))
+        setUsageError(err?.message || 'Could not fetch live Google Cloud metrics.')
+      }
     } finally {
-      setFetchingUsage(false)
+      if (usageRequest.current === request) {
+        usageRequest.current = null
+        setFetchingUsage(false)
+      }
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    if (activeTab !== 'storage' || !isAdminEmail(auth?.email)) return
+    function refreshVisibleStorage() {
+      if (document.visibilityState === 'visible') loadGcpUsage()
+    }
+    refreshVisibleStorage()
+    const timer = setInterval(refreshVisibleStorage, 60_000)
+    document.addEventListener('visibilitychange', refreshVisibleStorage)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisibleStorage)
+      usageRequest.current?.abort()
+      usageRequest.current = null
+    }
+  }, [activeTab, auth?.email, loadGcpUsage])
 
   async function loadConfig() {
     setLoading(true)

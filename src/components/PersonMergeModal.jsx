@@ -1,4 +1,6 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
+import { getNextItemOnSwipe } from '../utils/tabSwipe'
 import AppSelect from './AppSelect.jsx'
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
@@ -37,6 +39,17 @@ export default function PersonMergeModal({
   const currentUid = uid || auth?.currentUser?.uid || ''
   const [entityType, setEntityType] = useState(initialEntityType) // 'person' | 'category' | 'bank'
   const dialogRef = useToolDialog(onClose)
+  const mergeModeIds = ['suggestions', 'manual', 'rules']
+  const swipeHandlers = useHorizontalSwipe({
+    onPrev: () => {
+      const prev = getNextItemOnSwipe(mergeModeIds, activeTab, 'prev')
+      if (prev) setActiveTab(prev)
+    },
+    onNext: () => {
+      const next = getNextItemOnSwipe(mergeModeIds, activeTab, 'next')
+      if (next) setActiveTab(next)
+    },
+  })
   const [activeTab, setActiveTab] = useState('suggestions') // 'suggestions' | 'manual' | 'rules'
   const [srcName, setSrcName] = useState('')
   const [targetName, setTargetName] = useState('')
@@ -514,6 +527,7 @@ export default function PersonMergeModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="merge-modal-title"
+        {...swipeHandlers}
       >
         {/* Clean Cohesive Header */}
         <div className="export-sheet-header">

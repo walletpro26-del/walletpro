@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   PRIMARY_TABS,
+  getNextItemOnSwipe,
   getNextTabOnSwipe,
   isEdgeTouch,
   isSwipeEligibleViewport,
@@ -54,4 +55,29 @@ test('App wires passive touch swipe handlers onto the content area outside fixed
   assert.match(app, /onTouchMove={handleTabTouchMove}/)
   assert.match(app, /onTouchEnd={handleTabTouchEnd}/)
   assert.match(app, /tab-panel-stage/)
+})
+
+test('getNextItemOnSwipe and useHorizontalSwipe cover dialogs, details, and sub-tabs', () => {
+  assert.equal(getNextItemOnSwipe(['a', 'b', 'c'], 'a', 'next'), 'b')
+  assert.equal(getNextItemOnSwipe(['a', 'b', 'c'], 'c', 'next'), null)
+  assert.equal(getNextItemOnSwipe(['a', 'b', 'c'], 'b', 'prev'), 'a')
+  assert.equal(getNextItemOnSwipe(['a', 'b', 'c'], 'a', 'prev'), null)
+
+  for (const file of [
+    'src/components/TransactionModal.jsx',
+    'src/components/StatDetailDrawer.jsx',
+    'src/components/PreLoginFeaturesModal.jsx',
+    'src/components/LegalModal.jsx',
+    'src/components/PersonMergeModal.jsx',
+    'src/components/CsvImportModal.jsx',
+    'src/components/AdminPanelView.jsx',
+  ]) {
+    assert.match(read(file), /useHorizontalSwipe/)
+  }
+
+  const app = read('src/App.jsx')
+  const lock = read('src/components/AppLockScreen.jsx')
+  assert.match(app, /biometricGraceUntilRef/)
+  assert.match(lock, /_biometricPromptInFlight/)
+  assert.match(lock, /_lastBiometricSuccessAt/)
 })

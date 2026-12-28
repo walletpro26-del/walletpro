@@ -1,4 +1,6 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
+import { getNextItemOnSwipe } from '../utils/tabSwipe'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { auth } from '../firebase'
@@ -30,8 +32,20 @@ import { showAlert } from './CustomDialogModal'
 
 export default function CsvImportModal({ type = 'expense', isAdmin = false, allowNonCsvImport = true, onClose, onImportComplete }) {
   const dialogRef = useToolDialog(onClose)
-  const [mode, setMode] = useState(type) // 'expense' | 'lending'
+  const [mode, setMode] = useState(type) // 'expense' | 'lending' | 'bank'
   const [csvPreviewData, setCsvPreviewData] = useState(null)
+  const importModeIds = ['expense', 'lending', 'bank']
+  const swipeHandlers = useHorizontalSwipe({
+    enabled: !csvPreviewData,
+    onPrev: () => {
+      const prev = getNextItemOnSwipe(importModeIds, mode, 'prev')
+      if (prev) setMode(prev)
+    },
+    onNext: () => {
+      const next = getNextItemOnSwipe(importModeIds, mode, 'next')
+      if (next) setMode(next)
+    },
+  })
   const [importing, setImporting] = useState(false)
   const [aiParsing, setAiParsing] = useState(false)
   const [aiProgress, setAiProgress] = useState({ status: '', percent: 0 })
@@ -874,6 +888,7 @@ function isLendingDuplicateCheck(cand, existing) {
       <div
         ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import entries"
         className="modal-container tool-dialog import-dialog"
+        {...swipeHandlers}
       >
         <div className="import-dialog-top">
           <div className="tool-dialog-header">

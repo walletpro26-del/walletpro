@@ -1,6 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react'
 import { signInWithGoogle } from '../api/auth'
 import { listenAppConfig } from '../api/appConfig'
+import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import WalletVibeLogo from './WalletVibeLogo'
 import InstallBanner from './InstallBanner'
 
@@ -33,10 +34,14 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
     }
   }, [appConfig])
 
-  function handleCopyAdminEmail() {
-    navigator.clipboard?.writeText('walletpro26@gmail.com').catch(() => {})
-    setCopiedEmail(true)
-    setTimeout(() => setCopiedEmail(false), 3000)
+  async function handleCopyAdminEmail() {
+    try {
+      await navigator.clipboard.writeText('walletpro26@gmail.com')
+      setCopiedEmail(true)
+      setTimeout(() => setCopiedEmail(false), 3000)
+    } catch {
+      setError('Could not copy the email address. Use the contact link to email us.')
+    }
   }
 
   function closeLegalModal() {
@@ -81,7 +86,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
       await signInWithGoogle()
     } catch (err) {
       if (err.code !== 'auth/popup-closed-by-user') {
-        setError(err?.message || 'Google Login failed')
+        setError(formatUserFriendlyError(err, 'Could not sign in with Google. Please try again.'))
       }
     } finally {
       setLoading(false)
@@ -123,7 +128,6 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
 
           <aside className="lp-auth-card" aria-label="Sign in to WalletVibe">
             <div className="lp-auth-head">
-              <WalletVibeLogo size={34} className="lp-auth-logo" />
               <div>
                 <h2 className="lp-auth-title">Sign in to WalletVibe</h2>
                 <p className="lp-auth-sub">Continue with your Google account.</p>

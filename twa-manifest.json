@@ -19,8 +19,8 @@
     "path": "./android-direct.keystore",
     "alias": "walletvibe-direct"
   },
-  "appVersionName": "1.0.44",
-  "appVersionCode": 145,
+  "appVersionName": "1.0.47",
+  "appVersionCode": 148,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://walletvibe.netlify.app/manifest.json",
@@ -45,5 +45,5 @@
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
   "displayOverride": [],
-  "appVersion": "1.0.44"
+  "appVersion": "1.0.47"
 }

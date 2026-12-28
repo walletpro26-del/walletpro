@@ -1,4 +1,5 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getAttachment } from '../api/attachments'
@@ -20,6 +21,7 @@ export default function TransactionModal({ item, allLending = [], bankRecords = 
   const [showFullTimeline, setShowFullTimeline] = useState(false)
   const dialogRef = useToolDialog(onClose, Boolean(item))
   const attachmentDialogRef = useToolDialog(() => setFullscreen(false), Boolean(fullscreen && attachmentData))
+  const swipeHandlers = useHorizontalSwipe({ onPrev, onNext, enabled: Boolean(item && !fullscreen) })
 
   const bankMatches = useMemo(() => {
     if (!item || item.sheet === 'bank' || item.bank !== undefined) return []
@@ -122,7 +124,7 @@ export default function TransactionModal({ item, allLending = [], bankRecords = 
     <>
       <div className="modal-overlay drawer-overlay" style={{ zIndex: 155 }}>
         <div className="modal-backdrop" onClick={onClose}></div>
-        <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container transaction-details-drawer">
+        <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Transaction details" className="modal-container transaction-details-drawer" {...swipeHandlers}>
           <div className="modal-header">
             <div className="modal-header-info">
               <div>
@@ -358,7 +360,7 @@ export default function TransactionModal({ item, allLending = [], bankRecords = 
                 </ol>
                 {historyMeta.archivedCount > 0 && (
                   <div className="txn-tl-archived">
-                    {historyMeta.archivedCount} earlier {historyMeta.archivedCount === 1 ? 'update' : 'updates'} archived · showing latest {timelineEvents.filter((e) => e.action !== 'created').length}
+                    Details are unavailable for {historyMeta.archivedCount} earlier {historyMeta.archivedCount === 1 ? 'update' : 'updates'}.
                   </div>
                 )}
                 {timelineEvents.length > 3 && (

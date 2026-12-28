@@ -7450,15 +7450,7 @@ html.drawer-scroll-locked body { position: fixed; top: var(--drawer-scroll-top);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.24);
 }
 .lp-auth-head {
-  display: flex;
-  align-items: center;
-  gap: 11px;
   margin-bottom: 18px;
-}
-.lp-auth-logo {
-  flex-shrink: 0;
-  display: block;
-  border-radius: 8px;
 }
 .lp-auth-title {
   margin: 0;

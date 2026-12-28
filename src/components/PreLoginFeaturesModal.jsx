@@ -1,4 +1,6 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
+import { getNextItemOnSwipe } from '../utils/tabSwipe'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { signInWithGoogle } from '../api/auth'
@@ -8,6 +10,17 @@ export default function PreLoginFeaturesModal({ onClose }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const dialogRef = useToolDialog(onClose)
+  const featureOrder = ['expenses', 'lending', 'bank', 'reports', 'security']
+  const swipeHandlers = useHorizontalSwipe({
+    onPrev: () => {
+      const prev = getNextItemOnSwipe(featureOrder, activeTab, 'prev')
+      if (prev) setActiveTab(prev)
+    },
+    onNext: () => {
+      const next = getNextItemOnSwipe(featureOrder, activeTab, 'next')
+      if (next) setActiveTab(next)
+    },
+  })
 
   async function handleModalGoogleLogin() {
     setError('')
@@ -36,7 +49,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
     <div className="modal-overlay drawer-overlay" style={{ zIndex: 10000 }}>
       <div className="modal-backdrop" onClick={onClose} />
       <div
-        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="WalletVibe features" className="modal-container custom-scrollbar"
+        ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="WalletVibe features" className="modal-container custom-scrollbar" {...swipeHandlers}
         style={{
           maxWidth: 580,
           width: '94%',

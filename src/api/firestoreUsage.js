@@ -1,6 +1,6 @@
 import { auth } from '../firebase'
 
-export async function fetchFirestoreUsage({ force = false } = {}) {
+export async function fetchFirestoreUsage({ force = false, signal } = {}) {
   const currentUser = auth?.currentUser
   if (!currentUser) {
     const err = new Error('Sign in as administrator to fetch Google Cloud usage.')
@@ -11,6 +11,8 @@ export async function fetchFirestoreUsage({ force = false } = {}) {
   const url = force ? '/.netlify/functions/firestore-usage?force=1' : '/.netlify/functions/firestore-usage'
   const res = await fetch(url, {
     method: 'GET',
+    cache: 'no-store',
+    signal,
     headers: {
       Authorization: `Bearer ${token}`,
     },

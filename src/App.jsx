@@ -109,6 +109,16 @@ export default function App() {
   const [preUnlockedUid, setPreUnlockedUid] = useState('')
   const preUnlockedUidRef = useRef('')
   const biometricPromptActiveRef = useRef(false)
+  const biometricGraceUntilRef = useRef(0)
+  const handleBiometricPromptChange = useCallback((active) => {
+    biometricPromptActiveRef.current = Boolean(active)
+    if (!active) {
+      // Android's native BiometricPrompt emits a delayed visibilitychange right as it closes.
+      // Ignore resume re-locking briefly so the user is never prompted twice in a row.
+      biometricGraceUntilRef.current = Date.now() + 4000
+      clearAppHidden()
+    }
+  }, [])
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
   const contactSyncSignatureRef = useRef('')
@@ -329,7 +339,7 @@ export default function App() {
         })
         const localLock = readAppLockConfig(state.uid)
         const knownNoLock = !localLock && hasConfirmedNoCloudAppLock(state.uid)
-        const alreadyUnlockedThisBoot = preUnlockedUidRef.current === state.uid
+        const alreadyUnlockedThisBoot = preUnlockedUidRef.current === state.uid || Date.now() < biometricGraceUntilRef.current
         setIsAppLocked(Boolean(localLock?.enabled) && !alreadyUnlockedThisBoot)
         setLockSyncReady(Boolean(localLock || knownNoLock))
         clearAppHidden()
@@ -378,7 +388,7 @@ export default function App() {
           if (!result.config.enabled) {
             clearAppHidden()
             setIsAppLocked(false)
-          } else if (!result.prevConfig || !result.prevConfig.enabled) {
+          } else if ((!result.prevConfig || !result.prevConfig.enabled) && preUnlockedUidRef.current !== uid && Date.now() >= biometricGraceUntilRef.current) {
             clearAppHidden()
             setIsAppLocked(true)
           }
@@ -421,7 +431,10 @@ export default function App() {
   useEffect(() => {
     if (!authState.loggedIn || !authState.uid) return
     const handleVisibility = () => {
-      if (biometricPromptActiveRef.current) return
+      if (biometricPromptActiveRef.current || Date.now() < biometricGraceUntilRef.current) {
+        clearAppHidden()
+        return
+      }
       if (document.visibilityState === 'hidden') {
         if (isAppLockEnabled(authState.uid)) recordAppHidden(Date.now())
       } else if (document.visibilityState === 'visible') {
@@ -1103,13 +1116,12 @@ export default function App() {
         configVersion={lockConfigVersion}
         onUnlock={() => {
           clearAppHidden()
+          biometricGraceUntilRef.current = Date.now() + 4000
           preUnlockedUidRef.current = bootLockUser.uid
           setPreUnlockedUid(bootLockUser.uid)
         }}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true, uidOverride: bootLockUser.uid })}
-        onBiometricPromptChange={(active) => {
-          biometricPromptActiveRef.current = active
-        }}
+        onBiometricPromptChange={handleBiometricPromptChange}
       />
     )
   }
@@ -1151,14 +1163,13 @@ export default function App() {
         configVersion={lockConfigVersion}
         onUnlock={() => {
           clearAppHidden()
+          biometricGraceUntilRef.current = Date.now() + 4000
           preUnlockedUidRef.current = authState.uid
           setPreUnlockedUid(authState.uid)
           setIsAppLocked(false)
         }}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true })}
-        onBiometricPromptChange={(active) => {
-          biometricPromptActiveRef.current = active
-        }}
+        onBiometricPromptChange={handleBiometricPromptChange}
       />
     )
   }
@@ -1182,7 +1193,7 @@ export default function App() {
         activeTab={activeTab}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
         onLogout={() => handleLogout()}
-        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); setIsAppLocked(true) } : undefined}
+        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); biometricGraceUntilRef.current = 0; setIsAppLocked(true) } : undefined}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
         onBankSearch={() => setShowBankSearch(true)}
@@ -1543,9 +1554,9 @@ export default function App() {
             subscription={subscriptionState}
             onClose={() => setShowSettings(false)}
             onSave={() => {}}
-            onLockNow={() => { clearAppHidden(); setIsAppLocked(true) }}
+            onLockNow={() => { clearAppHidden(); biometricGraceUntilRef.current = 0; setIsAppLocked(true) }}
             onLockChanged={() => setLockConfigVersion((v) => v + 1)}
-            onBiometricPromptChange={(active) => { biometricPromptActiveRef.current = active }}
+            onBiometricPromptChange={handleBiometricPromptChange}
             onMigrate={(url) => {
               setMigrationUrl(url)
               setShowMigration(true)

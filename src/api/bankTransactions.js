@@ -221,6 +221,7 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
   const CHUNK_SIZE = 300
   let docCount = 0
   const docIds = []
+  const records = []
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -250,10 +251,13 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
 
     const docRef = await addDoc(collection(db, 'bankTransactions'), payload)
     if (docRef?.id) docIds.push(docRef.id)
+    formattedItems.forEach((fi) => {
+      records.push(toRecord({ ...fi, userId: currentUid }, docRef?.id || null))
+    })
     docCount++
   }
 
-  return { success: true, docCount, docIds }
+  return { success: true, docCount, docIds, records }
 }
 
 /**

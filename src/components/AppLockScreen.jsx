@@ -16,6 +16,9 @@ const KEYPAD_ROWS = [
   ['7', '8', '9'],
 ]
 
+let _biometricPromptInFlight = false
+let _lastBiometricSuccessAt = 0
+
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000))
   const min = Math.floor(totalSec / 60)
@@ -140,12 +143,15 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
 
   const handleBiometricUnlock = useCallback(async () => {
     if (!showBiometric || !user?.uid || biometricBusy || lockoutMs > 0) return
+    if (_biometricPromptInFlight || Date.now() - _lastBiometricSuccessAt < 4000) return
+    _biometricPromptInFlight = true
     setBiometricBusy(true)
     setError('')
     onBiometricPromptChange?.(true)
     try {
       const result = await unlockWithBiometric(user)
       if (result.ok) {
+        _lastBiometricSuccessAt = Date.now()
         pinRef.current = ''
         setPin('')
         onUnlock?.()
@@ -158,6 +164,7 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
         setError('Fingerprint failed · tap again or enter PIN')
       }
     } finally {
+      _biometricPromptInFlight = false
       onBiometricPromptChange?.(false)
       setBiometricBusy(false)
     }

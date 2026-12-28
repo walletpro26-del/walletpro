@@ -1,11 +1,16 @@
 export const PRIMARY_TABS = ['expense', 'lending', 'bank', 'reports']
 
-export function getNextTabOnSwipe(currentTab, direction) {
-  const idx = PRIMARY_TABS.indexOf(currentTab)
+export function getNextItemOnSwipe(items, current, direction) {
+  if (!Array.isArray(items) || items.length === 0) return null
+  const idx = items.indexOf(current)
   if (idx === -1) return null
-  if (direction === 'next') return idx < PRIMARY_TABS.length - 1 ? PRIMARY_TABS[idx + 1] : null
-  if (direction === 'prev') return idx > 0 ? PRIMARY_TABS[idx - 1] : null
+  if (direction === 'next') return idx < items.length - 1 ? items[idx + 1] : null
+  if (direction === 'prev') return idx > 0 ? items[idx - 1] : null
   return null
+}
+
+export function getNextTabOnSwipe(currentTab, direction) {
+  return getNextItemOnSwipe(PRIMARY_TABS, currentTab, direction)
 }
 
 export function isEdgeTouch(startX, viewportWidth, edgeZone = 24) {
@@ -49,11 +54,14 @@ export function resolveHorizontalSwipe({
   return dx < 0 ? 'next' : 'prev'
 }
 
-export function shouldIgnoreSwipeTarget(target, boundary = null) {
+export function shouldIgnoreSwipeTarget(target, boundary = null, { allowInsideDialog = false } = {}) {
   if (!target || typeof target.closest !== 'function') return true
 
-  // Never intercept touches inside form controls, overlays, dialogs, or bottom toolbar
-  if (target.closest('input, textarea, select, [contenteditable="true"], [role="slider"], [role="dialog"], .drawer-overlay, .export-sheet-overlay, .floating-panel, .entry-toolbar')) {
+  // Never intercept touches inside form controls, sliders, or (for primary tabs) overlays/dialogs
+  const selector = allowInsideDialog
+    ? 'input, textarea, select, [contenteditable="true"], [role="slider"]'
+    : 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="dialog"], .drawer-overlay, .export-sheet-overlay, .floating-panel, .entry-toolbar'
+  if (target.closest(selector)) {
     return true
   }
 

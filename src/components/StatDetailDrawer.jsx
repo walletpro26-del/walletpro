@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import EntryDrawer from './EntryDrawer'
+import useHorizontalSwipe from './useHorizontalSwipe'
 import AppSelect from './AppSelect.jsx'
 import StatBreakdownViz, {
   VIZ_DEFAULT_CHANGE_EVENT,
@@ -244,6 +245,10 @@ export default function StatDetailDrawer({
   }, [mode, facets, filters])
 
   const openFacetDef = multiFacetDefs.find((f) => f.id === activeFacet) || null
+  const backSwipeHandlers = useHorizontalSwipe({
+    onPrev: isSubView ? onClose : null,
+    enabled: Boolean(open && isSubView),
+  })
 
   return (
     <EntryDrawer
@@ -255,6 +260,7 @@ export default function StatDetailDrawer({
       style={zIndex ? { zIndex } : undefined}
       className="stat-detail-drawer"
       onClose={onClose}
+      touchHandlers={backSwipeHandlers}
     >
       {detail && isDynamic && filters && (
         <div className="sd-controls">

@@ -8,7 +8,7 @@ import {
   isVerifiedAdmin,
 } from './_shared/gcp-monitoring.js'
 
-const RESPONSE_CACHE_TTL_MS = 5 * 60 * 1000
+const RESPONSE_CACHE_TTL_MS = 60 * 1000
 const STORAGE_LOOKBACK_MS = 48 * 60 * 60 * 1000
 const OPS_LOOKBACK_MS = 24 * 60 * 60 * 1000
 
@@ -18,7 +18,7 @@ let cachedUsage = null // { data: object, fetchedAtMs: number }
 function json(statusCode, body) {
   return {
     statusCode,
-    headers: corsHeaders,
+    headers: { ...corsHeaders, 'Cache-Control': 'private, no-store' },
     body: JSON.stringify(body),
   }
 }
@@ -132,19 +132,20 @@ export async function handler(event) {
     const storageStartIso = new Date(nowMs - STORAGE_LOOKBACK_MS).toISOString()
     const opsStartIso = new Date(nowMs - OPS_LOOKBACK_MS).toISOString()
 
-    const [storageSeries, readsSeries, writesSeries, deletesSeries] = await Promise.all([
+    const [storage, reads, writes, deletes] = await Promise.allSettled([
       fetchTimeSeries({ projectId, accessToken, metricType: FIRESTORE_METRICS.storageBytes, startIso: storageStartIso, endIso }),
       fetchTimeSeries({ projectId, accessToken, metricType: FIRESTORE_METRICS.reads, startIso: opsStartIso, endIso, aggregateSum: true }),
       fetchTimeSeries({ projectId, accessToken, metricType: FIRESTORE_METRICS.writes, startIso: opsStartIso, endIso, aggregateSum: true }),
       fetchTimeSeries({ projectId, accessToken, metricType: FIRESTORE_METRICS.deletes, startIso: opsStartIso, endIso, aggregateSum: true }),
     ])
+    if (storage.status === 'rejected') throw storage.reason
 
     const payload = buildGcpUsageResponse({
       projectId,
-      storageSeries,
-      readsSeries,
-      writesSeries,
-      deletesSeries,
+      storageSeries: storage.value,
+      readsSeries: reads.value,
+      writesSeries: writes.value,
+      deletesSeries: deletes.value,
       nowIso: endIso,
     })
 

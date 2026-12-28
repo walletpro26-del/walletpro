@@ -40,6 +40,19 @@ test('website downloads serve the current and versioned APK with attachment head
   assert.equal((await serveAndroidRelease(request('/api/android-release', 'POST'), load)).status, 405)
 })
 
+test('latest APK remains available while a new signed release is being published', async () => {
+  const onlyPrevious = async (version, method) => version === 140
+    ? new Response(method === 'HEAD' ? null : payload)
+    : new Response(null, { status: 404 })
+  const metadata = await serveAndroidRelease(request('/api/android-release'), onlyPrevious)
+  assert.deepEqual(await metadata.json(), { versionCode: 140, versionName: '1.0.39' })
+  const download = await serveAndroidRelease(request('/downloads/WalletVibe-Direct.apk'), onlyPrevious)
+  assert.equal(download.headers.get('Content-Disposition'), 'attachment; filename="WalletVibe-140.apk"')
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), payload)
+  const unreleased = await serveAndroidRelease(request(`/downloads/WalletVibe-${code}.apk`), onlyPrevious)
+  assert.equal(unreleased.status, 404)
+})
+
 test('Android update notification deduplication notifies once per versionCode', () => {
   const data = new Map()
   const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }

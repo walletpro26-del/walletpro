@@ -26,8 +26,8 @@ jobs:
           apk="WalletVibe-$code.apk"
           releases=$(gh release list --limit 100 --json tagName)
           if ! jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag)' <<<"$releases" >/dev/null; then
-            echo "::notice::Android release $tag is pending a signed APK draft."
-            exit 0
+            echo "::error::Android release $tag is missing the signed APK draft."
+            exit 1
           fi
           draft=$(gh release view "$tag" --json isDraft,assets)
           jq -e --arg apk "$apk" '.assets | any(.name == $apk and .size > 0)' <<<"$draft" >/dev/null

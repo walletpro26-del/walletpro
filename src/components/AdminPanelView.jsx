@@ -1,4 +1,6 @@
 import useToolDialog from './useToolDialog'
+import useHorizontalSwipe from './useHorizontalSwipe'
+import { getNextItemOnSwipe } from '../utils/tabSwipe'
 import { createPortal } from 'react-dom'
 import AppSelect from './AppSelect.jsx'
 import './admin-panel.css'
@@ -40,6 +42,17 @@ export default function AdminPanelView({
   settings, onSettingChange, onSaveSettings, storageBytes, storageMeta, fetchingUsage, usageError, onRefreshUsage, cloudMetricInput, onCloudMetricChange, onSaveMetric, calculatingStorage, onScan, calcStats,
 }) {
   const dialogRef = useToolDialog(onClose)
+  const adminTabIds = ['users', 'settings', 'storage']
+  const swipeHandlers = useHorizontalSwipe({
+    onPrev: () => {
+      const prev = getNextItemOnSwipe(adminTabIds, activeTab, 'prev')
+      if (prev) onTabChange?.(prev)
+    },
+    onNext: () => {
+      const next = getNextItemOnSwipe(adminTabIds, activeTab, 'next')
+      if (next) onTabChange?.(next)
+    },
+  })
 
   const numericField = (label, key) => <Field label={label}><input type="number" min="0" value={settings[key]} onChange={event => onSettingChange(key, event.target.value)} /></Field>
   const toggle = (label, key) => <label className="admin-check"><input type="checkbox" checked={settings[key]} onChange={event => onSettingChange(key, event.target.checked)} /><span>{label}</span></label>
@@ -53,7 +66,7 @@ export default function AdminPanelView({
   return createPortal(
     <div className="modal-overlay drawer-overlay admin-overlay">
       <div className="modal-backdrop" onClick={onClose} />
-      <div className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-title" tabIndex={-1} ref={dialogRef}>
+      <div className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-title" tabIndex={-1} ref={dialogRef} {...swipeHandlers}>
         <header className="admin-panel-header">
           <div><h3 id="admin-panel-title">Administration</h3><p>{auth?.email}</p></div>
           <button type="button" className="admin-close" aria-label="Close administration" onClick={onClose}>×</button>
@@ -186,23 +199,24 @@ export default function AdminPanelView({
           {activeTab === 'storage' && <div className="admin-storage">
             <CardSection title="Storage usage">
               <div className="admin-storage-head">
-                <div className="admin-storage-value">{storageBytes.toFixed(2)} <span>/ {(storageMeta?.quotaMiB || 1024).toLocaleString('en-IN')} MiB</span></div>
+                <div className="admin-storage-value">{storageBytes === null ? 'Unavailable' : <>{storageBytes.toFixed(2)} <span>/ {(storageMeta?.quotaMiB || 1024).toLocaleString('en-IN')} MiB</span></>}</div>
                 <div className="admin-storage-head-actions">
                   <span className={`admin-status${storageMeta?.source === 'gcp' ? ' is-active' : ''}`}>
-                    {storageMeta?.source === 'gcp' ? 'GCP live' : storageMeta?.source === 'manual' ? 'Manual' : 'Saved'}
+                    {storageMeta?.source === 'gcp' ? (storageMeta.cached ? 'Last Google Cloud sample' : 'Google Cloud') : storageMeta?.source === 'manual' ? 'Manual' : storageBytes === null ? 'No sample' : 'Saved'}
                   </span>
                   <button type="button" disabled={fetchingUsage} onClick={onRefreshUsage}>
-                    {fetchingUsage ? 'Refreshing…' : 'Refresh GCP'}
+                    {fetchingUsage ? 'Refreshing…' : 'Refresh usage'}
                   </button>
                 </div>
               </div>
-              <progress max={storageMeta?.quotaMiB || 1024} value={Math.min(storageBytes, storageMeta?.quotaMiB || 1024)} aria-label="Firestore storage usage" />
+              {storageBytes !== null && <><progress max={storageMeta?.quotaMiB || 1024} value={Math.min(storageBytes, storageMeta?.quotaMiB || 1024)} aria-label="Firestore storage usage" />
               <p className="admin-help">
                 {((storageBytes / (storageMeta?.quotaMiB || 1024)) * 100).toFixed(2)}% used · {Math.max(0, (storageMeta?.quotaMiB || 1024) - storageBytes).toFixed(2)} MiB remaining
                 {storageMeta?.sampledAt && (
                   <> · {storageMeta.source === 'gcp' ? 'Reported' : 'Updated'} {new Date(storageMeta.sampledAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</>
                 )}
-              </p>
+              </p></>}
+              <p className="admin-help">Google Cloud samples can take up to four minutes to appear.</p>
               {usageError && <p className="admin-usage-note" role="status">{usageError}</p>}
             </CardSection>
 
