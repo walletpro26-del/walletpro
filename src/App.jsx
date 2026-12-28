@@ -85,7 +85,15 @@ function LazyLoader({ isView = false }) {
 // Record when the app opened (for update banner age check)
 window.__wv_open_time = Date.now()
 
-export default function App() {
+export default function App({
+  bootLockActive = false,
+  bootUnlockedUid = '',
+  bootBiometricActive = false,
+  onBootAuthResolved,
+  onBootLockCleared,
+  onBootLockUpdated,
+  onBootForgotPinReady,
+} = {}) {
   // Auth
   const [authState, setAuthState] = useState({ loggedIn: false, uid: null, email: '', name: '' })
   const [authReady, setAuthReady] = useState(false)
@@ -107,8 +115,9 @@ export default function App() {
     () => (bootLockHint ? { loggedIn: true, ...bootLockHint } : null),
     [bootLockHint]
   )
-  const [preUnlockedUid, setPreUnlockedUid] = useState('')
-  const preUnlockedUidRef = useRef('')
+  const [preUnlockedUid, setPreUnlockedUid] = useState(() => bootUnlockedUid || '')
+  const preUnlockedUidRef = useRef(bootUnlockedUid || '')
+  const consumedBootUnlockRef = useRef('')
   const biometricPromptActiveRef = useRef(false)
   const biometricGraceUntilRef = useRef(0)
   const handleBiometricPromptChange = useCallback((active) => {
@@ -129,6 +138,26 @@ export default function App() {
     }
     setIsAppLocked(false)
   }, [])
+  const onBootAuthResolvedRef = useRef(onBootAuthResolved)
+  const onBootLockClearedRef = useRef(onBootLockCleared)
+  const onBootLockUpdatedRef = useRef(onBootLockUpdated)
+  const handleLogoutRef = useRef(null)
+  useEffect(() => { onBootAuthResolvedRef.current = onBootAuthResolved }, [onBootAuthResolved])
+  useEffect(() => { onBootLockClearedRef.current = onBootLockCleared }, [onBootLockCleared])
+  useEffect(() => { onBootLockUpdatedRef.current = onBootLockUpdated }, [onBootLockUpdated])
+  useEffect(() => {
+    if (bootUnlockedUid && consumedBootUnlockRef.current !== bootUnlockedUid) {
+      consumedBootUnlockRef.current = bootUnlockedUid
+      handleAppUnlock(bootUnlockedUid)
+    }
+  }, [bootUnlockedUid, handleAppUnlock])
+  useEffect(() => {
+    handleBiometricPromptChange(bootBiometricActive)
+  }, [bootBiometricActive, handleBiometricPromptChange])
+  useEffect(() => {
+    if (!onBootForgotPinReady) return
+    onBootForgotPinReady(() => handleLogoutRef.current?.({ resetAppLock: true, uidOverride: bootLockUser?.uid || '' }))
+  }, [onBootForgotPinReady, bootLockUser?.uid])
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
   const contactSyncSignatureRef = useRef('')
@@ -355,6 +384,7 @@ export default function App() {
         clearAppHidden()
         setAuthState(state)
         setAuthReady(true)
+        onBootAuthResolvedRef.current?.(state)
       } else {
         if (prevUid || !state.loggedIn) {
           setAllExpenses([])
@@ -371,6 +401,7 @@ export default function App() {
         clearAppHidden()
         setAuthState(state)
         setAuthReady(true)
+        onBootAuthResolvedRef.current?.(state)
       }
     })
     return unsub
@@ -391,13 +422,16 @@ export default function App() {
     const unsub = listenCloudAppLock(uid, {
       onUpdate: (result) => {
         setLockConfigVersion((v) => v + 1)
+        onBootLockUpdatedRef.current?.()
         if (result.action === 'clear-local') {
           clearAppHidden()
           setIsAppLocked(false)
+          onBootLockClearedRef.current?.()
         } else if (result.action === 'apply-cloud' && result.config) {
           if (!result.config.enabled) {
             clearAppHidden()
             setIsAppLocked(false)
+            onBootLockClearedRef.current?.()
           } else if ((!result.prevConfig || !result.prevConfig.enabled) && preUnlockedUidRef.current !== uid && Date.now() >= biometricGraceUntilRef.current) {
             clearAppHidden()
             setIsAppLocked(true)
@@ -482,7 +516,7 @@ export default function App() {
 
   // Defer background Firestore sync & session registration until after first paint and unlock
   // so App Lock / fingerprint sensor and initial UI never contend with Firestore traffic.
-  const canStartBackgroundSync = appUiReady && authState.loggedIn && Boolean(authState.uid) && !isAppLocked
+  const canStartBackgroundSync = appUiReady && authState.loggedIn && Boolean(authState.uid) && !isAppLocked && !bootLockActive
   useEffect(() => {
     if (authReady !== true) return
     let unsubConfig = null
@@ -1110,10 +1144,17 @@ export default function App() {
     localStorage.removeItem('wv_cache_bank')
     localStorage.removeItem('wv_pending_queue')
   }
+  handleLogoutRef.current = handleLogout
 
   // Dynamic drawers compute live inside StatDetailDrawer across all tabs
   void buildExpenseStatDetail
   void buildLendingStatDetail
+
+  // When BootShell already owns the Frame 1 App Lock screen, keep rendering null
+  // so the single lock screen instance never unmounts/remounts when Firebase Auth settles.
+  if (bootLockActive) {
+    return null
+  }
 
   // Show the App Lock screen on Frame 1 before Firebase finishes IndexedDB boot
   // when this device already has an enabled local lock config for the last signed-in account.
@@ -1160,7 +1201,8 @@ export default function App() {
   }
 
   // App Lock screen (unmounts all financial data from DOM while locked)
-  if (isAppLocked) {
+  const pendingBootUnlock = Boolean(bootUnlockedUid && consumedBootUnlockRef.current !== bootUnlockedUid && bootUnlockedUid === authState.uid)
+  if (isAppLocked && !pendingBootUnlock) {
     return (
       <AppLockScreen
         key={`lock-${authState.uid}`}

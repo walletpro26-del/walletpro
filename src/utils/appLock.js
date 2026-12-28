@@ -21,6 +21,8 @@ export const DEFAULT_LOCK_CONFIG = {
   autoLockMs: DEFAULT_AUTO_LOCK_MS,
   biometricEnabled: false,
   biometricDisabled: false,
+  fingerprintDisabled: false,
+  faceLockDisabled: false,
   credentialIdB64: '',
   credentialTransports: [],
   rpId: '',
@@ -141,7 +143,20 @@ export function readAppLockConfig(uid, storage) {
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || parsed.version !== 1 || !parsed.saltB64 || !parsed.hashB64) return null
-    return { ...DEFAULT_LOCK_CONFIG, ...parsed }
+    const hasSplitFlags = parsed.fingerprintDisabled !== undefined || parsed.faceLockDisabled !== undefined
+    const fingerprintDisabled = hasSplitFlags
+      ? Boolean(parsed.fingerprintDisabled)
+      : Boolean(parsed.biometricDisabled)
+    const faceLockDisabled = hasSplitFlags
+      ? Boolean(parsed.faceLockDisabled)
+      : Boolean(parsed.biometricDisabled)
+    return {
+      ...DEFAULT_LOCK_CONFIG,
+      ...parsed,
+      fingerprintDisabled,
+      faceLockDisabled,
+      biometricDisabled: fingerprintDisabled && faceLockDisabled,
+    }
   } catch {
     return null
   }
@@ -159,8 +174,29 @@ export function isAppLockEnabled(uid, storage) {
   return Boolean(readAppLockConfig(uid, storage)?.enabled)
 }
 
+export function isFingerprintAllowedForConfig(config) {
+  if (!config?.enabled) return false
+  const hasSplitFlags = config.fingerprintDisabled !== undefined || config.faceLockDisabled !== undefined
+  return hasSplitFlags ? !config.fingerprintDisabled : !config.biometricDisabled
+}
+
+export function isFaceLockAllowedForConfig(config) {
+  if (!config?.enabled) return false
+  const hasSplitFlags = config.fingerprintDisabled !== undefined || config.faceLockDisabled !== undefined
+  return hasSplitFlags ? !config.faceLockDisabled : !config.biometricDisabled
+}
+
+export function getBiometricModeForConfig(config) {
+  const fp = isFingerprintAllowedForConfig(config)
+  const face = isFaceLockAllowedForConfig(config)
+  if (fp && face) return 'both'
+  if (fp) return 'fingerprint'
+  if (face) return 'face'
+  return 'none'
+}
+
 export function isBiometricAllowedForConfig(config) {
-  return Boolean(config?.enabled && !config?.biometricDisabled)
+  return getBiometricModeForConfig(config) !== 'none'
 }
 
 export function hasRegisteredBiometricCredential(config, hostname) {
@@ -178,12 +214,14 @@ function normalizeTransports(transports) {
 export function saveBiometricCredential(uid, { credentialIdB64 = '', rpId = '', transports = [] } = {}, storage, now = Date.now()) {
   const current = readAppLockConfig(uid, storage)
   if (!current || !credentialIdB64) return null
-  const wasDisabled = Boolean(current.biometricDisabled)
+  const wasDisabled = !isBiometricAllowedForConfig(current)
   const resolvedTransports = normalizeTransports(transports)
   const next = {
     ...current,
     biometricEnabled: true,
     biometricDisabled: false,
+    fingerprintDisabled: wasDisabled ? false : Boolean(current.fingerprintDisabled),
+    faceLockDisabled: wasDisabled ? false : Boolean(current.faceLockDisabled),
     credentialIdB64,
     credentialTransports: resolvedTransports.length > 0 ? resolvedTransports : ['internal'],
     rpId: rpId || (typeof window !== 'undefined' ? window.location.hostname : current.rpId || ''),
@@ -221,6 +259,12 @@ export async function setupAppLockPin({
   const resolvedBiometricDisabled = biometricDisabled !== undefined
     ? Boolean(biometricDisabled)
     : Boolean(existing?.biometricDisabled)
+  const resolvedFingerprintDisabled = biometricDisabled !== undefined
+    ? Boolean(biometricDisabled)
+    : Boolean(existing?.fingerprintDisabled)
+  const resolvedFaceLockDisabled = biometricDisabled !== undefined
+    ? Boolean(biometricDisabled)
+    : Boolean(existing?.faceLockDisabled)
   const resolvedCredentialId = resolvedBiometricDisabled
     ? ''
     : (credentialIdB64 || existing?.credentialIdB64 || '')
@@ -234,6 +278,8 @@ export async function setupAppLockPin({
     autoLockMs: AUTO_LOCK_OPTIONS.some((opt) => opt.value === Number(autoLockMs)) ? Number(autoLockMs) : DEFAULT_AUTO_LOCK_MS,
     biometricEnabled: Boolean(!resolvedBiometricDisabled && resolvedCredentialId && (biometricEnabled || existing?.biometricEnabled || credentialIdB64)),
     biometricDisabled: resolvedBiometricDisabled,
+    fingerprintDisabled: resolvedFingerprintDisabled,
+    faceLockDisabled: resolvedFaceLockDisabled,
     credentialIdB64: resolvedCredentialId,
     credentialTransports: resolvedCredentialId
       ? normalizeTransports(existing?.credentialTransports).length > 0
@@ -263,9 +309,19 @@ export function updateAppLockPreferences(uid, patch, storage, now = Date.now()) 
     next.autoLockMs = Number(patch.autoLockMs)
     portableChanged = true
   }
-  if (patch.biometricDisabled !== undefined) {
-    next.biometricDisabled = Boolean(patch.biometricDisabled)
+  const hasSplitPatch = patch.fingerprintDisabled !== undefined || patch.faceLockDisabled !== undefined
+  if (hasSplitPatch) {
+    if (patch.fingerprintDisabled !== undefined) next.fingerprintDisabled = Boolean(patch.fingerprintDisabled)
+    if (patch.faceLockDisabled !== undefined) next.faceLockDisabled = Boolean(patch.faceLockDisabled)
+    next.biometricDisabled = Boolean(next.fingerprintDisabled && next.faceLockDisabled)
     portableChanged = true
+  } else if (patch.biometricDisabled !== undefined) {
+    next.biometricDisabled = Boolean(patch.biometricDisabled)
+    next.fingerprintDisabled = next.biometricDisabled
+    next.faceLockDisabled = next.biometricDisabled
+    portableChanged = true
+  }
+  if (hasSplitPatch || patch.biometricDisabled !== undefined) {
     if (next.biometricDisabled) {
       next.biometricEnabled = false
       next.credentialIdB64 = ''
@@ -330,6 +386,8 @@ export function toCloudAppLockPayload(config) {
       ? Number(config.autoLockMs)
       : DEFAULT_AUTO_LOCK_MS,
     biometricDisabled: Boolean(config.biometricDisabled),
+    fingerprintDisabled: Boolean(config.fingerprintDisabled),
+    faceLockDisabled: Boolean(config.faceLockDisabled),
     deleted: false,
     updatedAt: Number(config.updatedAt || Date.now()),
   }
@@ -345,6 +403,8 @@ export function toCloudAppLockResetPayload(now = Date.now()) {
     hashB64: '',
     autoLockMs: DEFAULT_AUTO_LOCK_MS,
     biometricDisabled: false,
+    fingerprintDisabled: false,
+    faceLockDisabled: false,
     deleted: true,
     updatedAt: Number(now),
   }
@@ -377,7 +437,10 @@ export function reconcileAppLockState({ local, cloud, cloudExists, fromCache = f
 
   if (!local || cloudTime > localTime) {
     const hashChanged = !local || local.saltB64 !== cloud.saltB64 || local.hashB64 !== cloud.hashB64
-    const biometricDisabled = Boolean(cloud.biometricDisabled)
+    const hasSplitCloud = cloud.fingerprintDisabled !== undefined || cloud.faceLockDisabled !== undefined
+    const fingerprintDisabled = hasSplitCloud ? Boolean(cloud.fingerprintDisabled) : Boolean(cloud.biometricDisabled)
+    const faceLockDisabled = hasSplitCloud ? Boolean(cloud.faceLockDisabled) : Boolean(cloud.biometricDisabled)
+    const biometricDisabled = fingerprintDisabled && faceLockDisabled
     const keepCredential = !biometricDisabled && Boolean(local?.credentialIdB64)
     const merged = {
       ...DEFAULT_LOCK_CONFIG,
@@ -391,6 +454,8 @@ export function reconcileAppLockState({ local, cloud, cloudExists, fromCache = f
         ? Number(cloud.autoLockMs)
         : DEFAULT_AUTO_LOCK_MS,
       biometricDisabled,
+      fingerprintDisabled,
+      faceLockDisabled,
       biometricEnabled: keepCredential ? Boolean(local?.biometricEnabled) : false,
       credentialIdB64: keepCredential ? String(local.credentialIdB64) : '',
       credentialTransports: keepCredential ? normalizeTransports(local?.credentialTransports) : [],
@@ -521,7 +586,7 @@ export async function isPlatformBiometricAvailable() {
   }
 }
 
-export async function registerBiometricUnlock(user, { skipAvailabilityCheck = false } = {}) {
+export async function registerBiometricUnlock(user, { skipAvailabilityCheck = false, signal } = {}) {
   if (!user?.uid || typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials?.create) {
     throw new Error('Biometric unlock is not supported on this device.')
   }
@@ -535,6 +600,7 @@ export async function registerBiometricUnlock(user, { skipAvailabilityCheck = fa
   crypto.getRandomValues(challenge)
   const userHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(user.uid)))
   const credential = await navigator.credentials.create({
+    signal,
     publicKey: {
       challenge,
       rp: { name: 'WalletVibe', id: window.location.hostname },
@@ -569,7 +635,7 @@ export async function registerBiometricUnlock(user, { skipAvailabilityCheck = fa
   }
 }
 
-export async function verifyBiometricUnlock(uid, { storage } = {}) {
+export async function verifyBiometricUnlock(uid, { storage, signal } = {}) {
   const config = readAppLockConfig(uid, storage)
   if (!hasRegisteredBiometricCredential(config)) {
     return { ok: false, unavailable: true }
@@ -583,6 +649,7 @@ export async function verifyBiometricUnlock(uid, { storage } = {}) {
   const transports = savedTransports.length > 0 ? savedTransports : ['internal']
   try {
     const assertion = await navigator.credentials.get({
+      signal,
       publicKey: {
         challenge,
         rpId: config.rpId || window.location.hostname,
@@ -604,19 +671,21 @@ export async function verifyBiometricUnlock(uid, { storage } = {}) {
   } catch (err) {
     const name = err?.name || ''
     const cancelled = name === 'NotAllowedError' || name === 'AbortError'
-    const stale = name === 'InvalidStateError' || name === 'NotFoundError' || name === 'UnknownError'
-    return { ok: false, cancelled, stale, errorName: name, error: err }
+    // Keep saved credentials on transient UnknownError (e.g., sensor busy during resume).
+    const stale = name === 'InvalidStateError' || name === 'NotFoundError'
+    const transient = name === 'UnknownError'
+    return { ok: false, cancelled, stale, transient, errorName: name, error: err }
   }
 }
 
-export async function unlockWithBiometric(user, { storage } = {}) {
+export async function unlockWithBiometric(user, { storage, signal } = {}) {
   const uid = user?.uid
   const config = readAppLockConfig(uid, storage)
   if (!isBiometricAllowedForConfig(config)) {
     return { ok: false, disabled: true }
   }
   if (hasRegisteredBiometricCredential(config)) {
-    const result = await verifyBiometricUnlock(uid, { storage })
+    const result = await verifyBiometricUnlock(uid, { storage, signal })
     if (result.ok) return { ok: true, mode: 'verify' }
     if (result.stale) {
       updateAppLockPreferences(uid, { credentialIdB64: '', biometricEnabled: false }, storage)
@@ -624,7 +693,7 @@ export async function unlockWithBiometric(user, { storage } = {}) {
     return result
   }
   try {
-    const bio = await registerBiometricUnlock(user, { skipAvailabilityCheck: true })
+    const bio = await registerBiometricUnlock(user, { skipAvailabilityCheck: true, signal })
     saveBiometricCredential(uid, bio, storage)
     return { ok: true, mode: 'register', ...bio }
   } catch (err) {

@@ -1,24 +1,32 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App.jsx'
+import BootShell from './components/BootShell.jsx'
 import CustomDialogModal from './components/CustomDialogModal'
 import './styles.css'
 import { observeMobileViewport } from './utils/mobileViewport'
 const stopViewportObserver = observeMobileViewport()
 if (import.meta.hot) import.meta.hot.dispose(stopViewportObserver)
 
-// Load external webfont & icon stylesheets without inline onload handlers (enables strict CSP script-src)
-for (const href of [
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap',
-  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css',
-]) {
-  if (!document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) {
-    const link = document.createElement('link')
-    link.rel = 'stylesheet'
-    link.href = href
-    link.crossOrigin = 'anonymous'
-    document.head.appendChild(link)
+// Defer external webfont & icon stylesheets until after first paint so they never
+// compete with cold-start App Lock rendering or biometric launch on mobile.
+const injectDeferredStyles = () => {
+  for (const href of [
+    'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap',
+    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css',
+  ]) {
+    if (!document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) {
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = href
+      link.crossOrigin = 'anonymous'
+      document.head.appendChild(link)
+    }
   }
+}
+if (typeof window.requestIdleCallback === 'function') {
+  window.requestIdleCallback(injectDeferredStyles, { timeout: 600 })
+} else {
+  setTimeout(injectDeferredStyles, 150)
 }
 
 
@@ -62,7 +70,7 @@ if ('serviceWorker' in navigator) {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <BootShell />
     <CustomDialogModal />
   </React.StrictMode>,
 )

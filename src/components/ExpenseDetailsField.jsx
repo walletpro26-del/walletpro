@@ -82,48 +82,41 @@ export default function ExpenseDetailsField({
   )
   const isCurrentDefault = paymentClass.canonicalMode === savedDefaultMode && paymentClass.canonicalMode !== 'Unspecified'
 
+  const shortType = paymentClass.canonicalMode === 'Online/UPI' || paymentClass.mode === 'Unspecified'
+    ? ''
+    : paymentClass.mode
+
+  const suffixText = [isCurrentDefault ? '★' : '', shortType].filter(Boolean).join(' ')
+  const paymentLabelSuffix = suffixText ? (
+    <span
+      style={{
+        color: isCurrentDefault ? 'var(--accent-600)' : 'var(--text-muted)',
+        marginLeft: 3,
+        fontWeight: 700,
+      }}
+      title={`${isCurrentDefault ? 'Default payment type' : 'Payment mode'}${paymentClass.summary ? ` · ${paymentClass.summary}` : ''}`}
+      aria-label={`${isCurrentDefault ? 'Default ' : ''}${paymentClass.summary || paymentClass.canonicalMode}`}
+    >
+      · {suffixText}
+    </span>
+  ) : null
+
   return (
     <section className="expense-details-field" aria-labelledby={id + '-label'}>
-      <div className="details-field-heading" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap' }}>
+      <div className="details-field-heading">
         <EntrySelect
           label="Payment type"
+          labelSuffix={paymentLabelSuffix}
           value={paymentClass.canonicalMode}
           onChange={onPaymentModeChange}
           options={paymentModeOptions}
           searchable
-          minWidth={210}
+          defaultValue={savedDefaultMode}
+          canSetDefault={(opt) => !opt.disabled && opt.value !== 'Unspecified'}
+          onSetDefault={(val) => setSavedDefaultMode(saveDefaultPaymentMode(val))}
+          minWidth={228}
           inline
         />
-        {paymentClass.canonicalMode !== 'Unspecified' ? (
-          isCurrentDefault ? (
-            <span
-              className="paymode-meta-pill is-default"
-              title={`Default payment type${paymentClass.summary ? ` · ${paymentClass.summary}` : ''}`}
-              aria-label={`Default payment type ${paymentClass.summary || ''}`.trim()}
-            >
-              ★ {paymentClass.summary || 'Default'}
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="paymode-meta-pill is-action"
-              title={`Set ${paymentClass.canonicalMode} as default`}
-              aria-label={`Set ${paymentClass.canonicalMode} as default payment type`}
-              onClick={() => {
-                const next = saveDefaultPaymentMode(paymentClass.canonicalMode)
-                setSavedDefaultMode(next)
-              }}
-            >
-              ☆ {paymentClass.summary || 'Default'}
-            </button>
-          )
-        ) : (
-          paymentClass.summary && (
-            <span className="paymode-meta-pill" title={`Auto-classified as ${paymentClass.summary}`}>
-              {paymentClass.summary}
-            </span>
-          )
-        )}
       </div>
       <div ref={editor} className="entry-input-wrap entry-float-field details-editor-wrap">
         <textarea id={id} ref={input} className="entry-control details-editor" rows={2}

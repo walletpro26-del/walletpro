@@ -7,12 +7,15 @@ import {
   clearAppLock,
   clearNoCloudAppLockConfirmed,
   constantTimeEqual,
+  getBiometricModeForConfig,
   getLockoutDurationMs,
   getRemainingLockoutMs,
   hasConfirmedNoCloudAppLock,
   hasRegisteredBiometricCredential,
   isAppLockEnabled,
   isBiometricAllowedForConfig,
+  isFaceLockAllowedForConfig,
+  isFingerprintAllowedForConfig,
   isValidPinFormat,
   markAppLockSynced,
   markNoCloudAppLockConfirmed,
@@ -368,4 +371,70 @@ test('known-no-cloud-lock flag clears when a lock is saved and credential transp
   markNoCloudAppLockConfirmed('alice', local)
   clearNoCloudAppLockConfirmed('alice', local)
   assert.equal(hasConfirmedNoCloudAppLock('alice', local), false)
+})
+
+test('fingerprint and face lock toggles operate independently with legacy compatibility and cloud sync', async () => {
+  const phone = memoryStorage()
+  const laptop = memoryStorage()
+
+  await setupAppLockPin({
+    uid: 'alice',
+    pin: '2468',
+    storage: phone,
+    cryptoApi: webcrypto,
+    iterations: 1000,
+    now: 100,
+  })
+  saveBiometricCredential('alice', { credentialIdB64: 'cred-1', rpId: 'walletvibe.netlify.app' }, phone, 150)
+
+  let cfg = readAppLockConfig('alice', phone)
+  assert.equal(isFingerprintAllowedForConfig(cfg), true)
+  assert.equal(isFaceLockAllowedForConfig(cfg), true)
+  assert.equal(getBiometricModeForConfig(cfg), 'both')
+
+  // Disable face lock only — keeps credential & fingerprint active
+  cfg = updateAppLockPreferences('alice', { faceLockDisabled: true }, phone, 200)
+  assert.equal(isFingerprintAllowedForConfig(cfg), true)
+  assert.equal(isFaceLockAllowedForConfig(cfg), false)
+  assert.equal(isBiometricAllowedForConfig(cfg), true)
+  assert.equal(getBiometricModeForConfig(cfg), 'fingerprint')
+  assert.equal(cfg.biometricDisabled, false)
+  assert.equal(cfg.credentialIdB64, 'cred-1')
+
+  // Syncs split preferences to second device
+  const payload = toCloudAppLockPayload(cfg)
+  assert.equal(payload.fingerprintDisabled, false)
+  assert.equal(payload.faceLockDisabled, true)
+  assert.equal(payload.biometricDisabled, false)
+  applyCloudAppLockUpdate('alice', { exists: true, data: payload, fromCache: false }, laptop, 250)
+  assert.equal(getBiometricModeForConfig(readAppLockConfig('alice', laptop)), 'fingerprint')
+
+  // Disable fingerprint too — turns biometrics fully off (PIN only) & clears credential
+  cfg = updateAppLockPreferences('alice', { fingerprintDisabled: true }, phone, 300)
+  assert.equal(isBiometricAllowedForConfig(cfg), false)
+  assert.equal(getBiometricModeForConfig(cfg), 'none')
+  assert.equal(cfg.biometricDisabled, true)
+  assert.equal(cfg.credentialIdB64, '')
+
+  // Re-enable face lock only
+  cfg = updateAppLockPreferences('alice', { faceLockDisabled: false }, phone, 400)
+  assert.equal(isFingerprintAllowedForConfig(cfg), false)
+  assert.equal(isFaceLockAllowedForConfig(cfg), true)
+  assert.equal(getBiometricModeForConfig(cfg), 'face')
+  assert.equal(cfg.biometricDisabled, false)
+
+  // Legacy saved JSON with only biometricDisabled: true migrates both flags off
+  const legacyStore = memoryStorage()
+  legacyStore.setItem('wv_app_lock_legacy', JSON.stringify({
+    version: 1,
+    enabled: true,
+    pinLength: 4,
+    saltB64: cfg.saltB64,
+    hashB64: cfg.hashB64,
+    biometricDisabled: true,
+  }))
+  const migrated = readAppLockConfig('legacy', legacyStore)
+  assert.equal(migrated.fingerprintDisabled, true)
+  assert.equal(migrated.faceLockDisabled, true)
+  assert.equal(isBiometricAllowedForConfig(migrated), false)
 })

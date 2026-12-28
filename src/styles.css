@@ -3444,6 +3444,66 @@ input[type="checkbox"].is-danger-check:hover:not(:disabled) {
   flex-shrink: 0;
   color: var(--menu-active-fg);
 }
+.app-select-option-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 7px;
+  padding-right: 4px;
+}
+.app-select-option-row .app-select-option {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+}
+.app-select-option-row.is-active,
+.app-select-option-row:hover {
+  background: var(--menu-hover-bg);
+}
+.app-select-option-row.is-selected {
+  background: var(--menu-active-bg);
+}
+.app-select-option-row.is-selected .app-select-option {
+  color: var(--menu-active-fg);
+  font-weight: 650;
+}
+.app-select-option-row.is-selected.is-active {
+  background: var(--accent-100);
+}
+.app-select-default-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.42;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.app-select-option-row:hover .app-select-default-btn,
+.app-select-option-row.is-active .app-select-default-btn,
+.app-select-default-btn:focus-visible {
+  opacity: 0.85;
+}
+.app-select-default-btn:hover {
+  opacity: 1;
+  color: var(--accent-600);
+  background: var(--accent-50);
+}
+.app-select-default-btn.is-default {
+  opacity: 1;
+  color: var(--accent-600);
+}
+.app-select-default-spacer {
+  width: 24px;
+  flex-shrink: 0;
+}
 .app-select-empty {
   padding: 10px 8px;
   text-align: center;
@@ -3685,35 +3745,6 @@ input[type="checkbox"].is-danger-check:hover:not(:disabled) {
 }
 .import-gateway-chip {
   margin-left: 0;
-}
-.paymode-meta-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--text-secondary);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-color);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.paymode-meta-pill.is-default {
-  color: var(--accent-700);
-  background: var(--accent-50);
-  border-color: var(--accent-200);
-}
-.paymode-meta-pill.is-action {
-  cursor: pointer;
-}
-.paymode-meta-pill.is-action:hover {
-  color: var(--accent-700);
-  border-color: var(--accent-200);
-  background: var(--accent-50);
 }
 .import-warn-chip {
   display: inline-flex;
@@ -7950,6 +7981,21 @@ html.drawer-scroll-locked body { position: fixed; top: var(--drawer-scroll-top);
 .app-lock-status.is-error {
   color: #f2a29d;
 }
+.app-lock-cancel-bio {
+  margin-top: 2px;
+  padding: 5px 12px;
+  border: 1px solid rgba(183, 215, 196, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #dcece2;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.app-lock-cancel-bio:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
 .app-lock-controls {
   width: 100%;
   display: flex;
@@ -8272,6 +8318,16 @@ html.drawer-scroll-locked body { position: fixed; top: var(--drawer-scroll-top);
   color: var(--text-muted);
   font-weight: 450;
   line-height: 1.3;
+}
+.settings-lock-os-note {
+  margin: 2px 0 4px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
 }
 .settings-switch,
 .settings-dialog .settings-switch {

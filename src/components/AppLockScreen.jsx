@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   readAppLockConfig,
+  getBiometricModeForConfig,
   getRemainingLockoutMs,
   hasRegisteredBiometricCredential,
   isBiometricAllowedForConfig,
@@ -18,9 +19,72 @@ const KEYPAD_ROWS = [
 
 let _biometricPromptInFlight = false
 let _lastBiometricSuccessAt = 0
+let _lockSessionSeq = 1
+let _autoPromptedSessionSeq = 0
+let _activeAbortController = null
+const _biometricListeners = new Set()
+
+function setBiometricInFlight(active) {
+  _biometricPromptInFlight = Boolean(active)
+  for (const listener of _biometricListeners) {
+    try { listener(_biometricPromptInFlight) } catch {}
+  }
+}
+
+export function cancelActiveBiometricPrompt() {
+  if (_activeAbortController) {
+    try { _activeAbortController.abort() } catch {}
+    _activeAbortController = null
+  }
+  if (_biometricPromptInFlight) {
+    setBiometricInFlight(false)
+  }
+}
 
 export function resetBiometricAutoPromptGuard() {
   _lastBiometricSuccessAt = 0
+  _lockSessionSeq += 1
+  cancelActiveBiometricPrompt()
+}
+
+function getBiometricCopy(bioMode) {
+  if (bioMode === 'face') {
+    return {
+      short: 'face unlock',
+      busy: 'Verify face unlock…',
+      ready: 'Use face unlock or PIN',
+      setup: 'Tap face unlock to enable, or enter PIN',
+      actionUnlock: 'Unlock with face unlock or device lock',
+      actionSetup: 'Enable face unlock',
+      failed: 'Face unlock failed · tap again or enter PIN',
+      unavailable: 'Face unlock unavailable · enter PIN',
+      stale: 'Tap face unlock again, or enter PIN',
+    }
+  }
+  if (bioMode === 'fingerprint') {
+    return {
+      short: 'fingerprint',
+      busy: 'Verify fingerprint…',
+      ready: 'Use fingerprint or PIN',
+      setup: 'Tap fingerprint to enable, or enter PIN',
+      actionUnlock: 'Unlock with fingerprint or device lock',
+      actionSetup: 'Enable fingerprint unlock',
+      failed: 'Fingerprint failed · tap again or enter PIN',
+      unavailable: 'Fingerprint unavailable · enter PIN',
+      stale: 'Tap fingerprint again, or enter PIN',
+    }
+  }
+  return {
+    short: 'fingerprint / face',
+    busy: 'Verify fingerprint or face…',
+    ready: 'Use fingerprint, face, or PIN',
+    setup: 'Tap biometric icon to enable, or enter PIN',
+    actionUnlock: 'Unlock with fingerprint, face, or device lock',
+    actionSetup: 'Enable fingerprint or face unlock',
+    failed: 'Biometric failed · tap again or enter PIN',
+    unavailable: 'Biometric unavailable · enter PIN',
+    stale: 'Tap biometric icon again, or enter PIN',
+  }
 }
 
 function formatCountdown(ms) {
@@ -38,6 +102,8 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
   const pinLength = config?.pinLength === 6 ? 6 : 4
   const configHashKey = `${pinLength}:${config?.saltB64 || ''}:${config?.hashB64 || ''}`
   const biometricAllowed = isBiometricAllowedForConfig(config)
+  const biometricMode = getBiometricModeForConfig(config)
+  const bioCopy = getBiometricCopy(biometricMode)
   const hasRegisteredCredential = hasRegisteredBiometricCredential(config)
 
   const [biometricAvailable, setBiometricAvailable] = useState(false)
@@ -47,11 +113,32 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
   const [shaking, setShaking] = useState(false)
   const [lockoutMs, setLockoutMs] = useState(() => getRemainingLockoutMs(user?.uid))
   const [biometricBusy, setBiometricBusy] = useState(() => _biometricPromptInFlight)
-  const autoPromptedRef = useRef(false)
+  const [showCancelBio, setShowCancelBio] = useState(false)
   const verifyingRef = useRef(false)
   const pinRef = useRef('')
   const onUnlockRef = useRef(onUnlock)
   const onBiometricPromptChangeRef = useRef(onBiometricPromptChange)
+
+  // Keep every mounted instance synchronized with module-level in-flight state
+  // so handing off between boot lock and authenticated lock can never freeze the keypad.
+  useEffect(() => {
+    const sync = (busy) => setBiometricBusy(Boolean(busy))
+    _biometricListeners.add(sync)
+    setBiometricBusy(_biometricPromptInFlight)
+    return () => {
+      _biometricListeners.delete(sync)
+    }
+  }, [])
+
+  // Show a calm escape action if the browser/OS biometric prompt stalls or stays hidden.
+  useEffect(() => {
+    if (!biometricBusy) {
+      setShowCancelBio(false)
+      return
+    }
+    const timer = setTimeout(() => setShowCancelBio(true), 1200)
+    return () => clearTimeout(timer)
+  }, [biometricBusy])
 
   useEffect(() => {
     onUnlockRef.current = onUnlock
@@ -159,12 +246,13 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     if (!showBiometric || !user?.uid || lockoutMs > 0) return
     if (_biometricPromptInFlight) return
     if (isAuto && Date.now() - _lastBiometricSuccessAt < 4000) return
-    _biometricPromptInFlight = true
-    setBiometricBusy(true)
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    _activeAbortController = controller
+    setBiometricInFlight(true)
     setError('')
     onBiometricPromptChangeRef.current?.(true)
     try {
-      const result = await unlockWithBiometric(user)
+      const result = await unlockWithBiometric(user, { signal: controller?.signal })
       if (result.ok) {
         _lastBiometricSuccessAt = Date.now()
         pinRef.current = ''
@@ -172,27 +260,31 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
         onUnlockRef.current?.()
       } else if (result.stale) {
         setLocalConfigVersion((v) => v + 1)
-        setError('Tap fingerprint again, or enter PIN')
+        setError(bioCopy.stale)
+      } else if (result.transient) {
+        setError('Sensor busy · tap to retry or enter PIN')
       } else if (!result.cancelled && (result.unavailable || result.disabled)) {
-        setError('Fingerprint unavailable · enter PIN')
+        setError(bioCopy.unavailable)
       } else if (!result.cancelled) {
-        setError('Fingerprint failed · tap again or enter PIN')
+        setError(bioCopy.failed)
       }
     } finally {
-      _biometricPromptInFlight = false
+      if (_activeAbortController === controller) {
+        _activeAbortController = null
+      }
+      setBiometricInFlight(false)
       onBiometricPromptChangeRef.current?.(false)
-      setBiometricBusy(false)
     }
-  }, [showBiometric, user, lockoutMs])
+  }, [showBiometric, user, lockoutMs, bioCopy])
 
-  // Auto-prompt immediately on mount when a credential is already registered on this device.
-  // If launched while the document is still transitioning to visible, wait for visibilitychange.
-  // First-time fingerprint enrollment runs directly when the user taps the icon.
+  // Auto-prompt once per lock session immediately on mount when a credential is registered.
+  // Session-scoped guarding prevents duplicate prompts even across auth/boot handoffs.
   useEffect(() => {
-    if (!hasRegisteredCredential || autoPromptedRef.current || lockoutMs > 0 || localConfigVersion > 0) return
+    if (!hasRegisteredCredential || _autoPromptedSessionSeq === _lockSessionSeq || lockoutMs > 0 || localConfigVersion > 0) return
+    const sessionAtEffect = _lockSessionSeq
     const trigger = () => {
-      if (autoPromptedRef.current || pinRef.current.length > 0 || verifyingRef.current) return
-      autoPromptedRef.current = true
+      if (_autoPromptedSessionSeq === sessionAtEffect || pinRef.current.length > 0 || verifyingRef.current) return
+      _autoPromptedSessionSeq = sessionAtEffect
       handleBiometricUnlock(true)
     }
     if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -245,11 +337,11 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     : verifying
     ? 'Verifying…'
     : biometricBusy
-    ? 'Verify fingerprint…'
+    ? bioCopy.busy
     : showBiometric && hasRegisteredCredential
-    ? 'Use fingerprint or PIN'
+    ? bioCopy.ready
     : showBiometric
-    ? 'Tap fingerprint to enable, or enter PIN'
+    ? bioCopy.setup
     : 'Enter PIN'
 
   const isStatusError = Boolean(error) || lockoutMs > 0
@@ -267,6 +359,18 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
           <p className={`app-lock-status${isStatusError ? ' is-error' : ''}`} role="status" aria-live="polite">
             {statusText}
           </p>
+          {biometricBusy && showCancelBio && (
+            <button
+              type="button"
+              className="app-lock-cancel-bio"
+              onClick={() => {
+                cancelActiveBiometricPrompt()
+                setError('')
+              }}
+            >
+              Use PIN instead
+            </button>
+          )}
         </header>
 
         <div className="app-lock-controls">
@@ -302,22 +406,35 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
               <button
                 type="button"
                 className={`app-lock-key app-lock-key-ghost app-lock-key-bio${biometricBusy ? ' is-busy' : ''}${!hasRegisteredCredential ? ' is-setup' : ''}`}
-                aria-label={hasRegisteredCredential ? 'Unlock with fingerprint or device lock' : 'Enable fingerprint unlock'}
-                title={hasRegisteredCredential ? 'Unlock with fingerprint' : 'Enable fingerprint unlock'}
+                aria-label={hasRegisteredCredential ? bioCopy.actionUnlock : bioCopy.actionSetup}
+                title={hasRegisteredCredential ? bioCopy.actionUnlock : bioCopy.actionSetup}
                 disabled={verifying || lockoutMs > 0 || biometricBusy}
                 onClick={() => handleBiometricUnlock(false)}
               >
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
-                  <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
-                  <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
-                  <path d="M2 12a10 10 0 0 1 18-6" />
-                  <path d="M2 16h.01" />
-                  <path d="M21.8 16c.2-2 .131-5.354 0-6" />
-                  <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" />
-                  <path d="M8.65 22c.21-.66.45-1.32.57-2" />
-                  <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
-                </svg>
+                {biometricMode === 'face' ? (
+                  <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h2" />
+                    <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+                    <path d="M20 16v2a2 2 0 0 1-2 2h-2" />
+                    <path d="M8 20H6a2 2 0 0 1-2-2v-2" />
+                    <path d="M9 10h.01" />
+                    <path d="M15 10h.01" />
+                    <path d="M12 10v3h-1" />
+                    <path d="M9.5 16c.8.8 1.6 1.2 2.5 1.2s1.7-.4 2.5-1.2" />
+                  </svg>
+                ) : (
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+                    <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+                    <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
+                    <path d="M2 12a10 10 0 0 1 18-6" />
+                    <path d="M2 16h.01" />
+                    <path d="M21.8 16c.2-2 .131-5.354 0-6" />
+                    <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" />
+                    <path d="M8.65 22c.21-.66.45-1.32.57-2" />
+                    <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
+                  </svg>
+                )}
               </button>
             ) : pin.length > 0 ? (
               <button

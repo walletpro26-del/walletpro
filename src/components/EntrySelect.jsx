@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import AppSelect from './AppSelect.jsx'
 
-export default function EntrySelect({ label, value, onChange, inline = false, options, searchable, minWidth, children }) {
+export default function EntrySelect({ label, labelSuffix = null, value, onChange, inline = false, options, searchable, minWidth, defaultValue, onSetDefault, canSetDefault, children }) {
   const id = useId()
   const labelId = `${id}-label`
   return (
@@ -14,13 +14,19 @@ export default function EntrySelect({ label, value, onChange, inline = false, op
           onChange={onChange}
           options={options}
           searchable={searchable}
+          defaultValue={defaultValue}
+          onSetDefault={onSetDefault}
+          canSetDefault={canSetDefault}
           className="entry-app-select"
           triggerClassName="entry-control"
           minWidth={minWidth ?? (inline ? 128 : 168)}
         >
           {children}
         </AppSelect>
-        <span id={labelId} className="entry-float-label">{label}</span>
+        <span id={labelId} className="entry-float-label">
+          {label}
+          {labelSuffix}
+        </span>
       </span>
     </div>
   )

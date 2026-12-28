@@ -2,8 +2,9 @@
  * appLockSync.js — Cross-device Firestore sync for WalletVibe App Lock.
  *
  * Syncs only the portable lock settings (enabled state, salted PBKDF2-SHA256
- * PIN hash, pinLength, autoLockMs, biometricDisabled, updatedAt) under the
- * strictly owner-only collection `userAppLock/{uid}`.
+ * PIN hash, pinLength, autoLockMs, biometricDisabled, fingerprintDisabled,
+ * faceLockDisabled, updatedAt) under the strictly owner-only collection
+ * `userAppLock/{uid}`.
  *
  * Device-bound WebAuthn credential IDs (`credentialIdB64`, `rpId`) and
  * brute-force cooldown counters remain local to each device so every phone,

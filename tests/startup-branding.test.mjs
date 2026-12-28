@@ -86,4 +86,22 @@ test('Android cold start renders App Lock on Frame 1 and triggers biometric with
   assert.match(app, /onUnlock=\{\(\) => handleAppUnlock\(bootLockUser\.uid\)\}/)
   assert.match(app, /onUnlock=\{\(\) => handleAppUnlock\(authState\.uid\)\}/)
   assert.match(app, /resetBiometricAutoPromptGuard\(\)/)
+
+  // Zero-Firebase BootShell renders AppLockScreen before main App/Firebase bundle parses
+  const main = read('src/main.jsx')
+  const boot = read('src/components/BootShell.jsx')
+  const appLock = read('src/utils/appLock.js')
+  assert.match(main, /import BootShell from '\.\/components\/BootShell\.jsx'/)
+  assert.match(boot, /import\('\.\.\/App\.jsx'\)/)
+  assert.doesNotMatch(boot, /from\s+['"][^'"]*firebase/i)
+  assert.doesNotMatch(lockScreen, /from\s+['"][^'"]*firebase/i)
+  assert.doesNotMatch(appLock, /from\s+['"][^'"]*firebase/i)
+
+  // Shared reactive biometric in-flight state, lock-session guard & AbortController escape hatch
+  assert.match(lockScreen, /_biometricListeners/)
+  assert.match(lockScreen, /_autoPromptedSessionSeq === _lockSessionSeq/)
+  assert.match(lockScreen, /AbortController/)
+  assert.match(lockScreen, /Use PIN instead/)
+  assert.match(appLock, /const stale = name === 'InvalidStateError' \|\| name === 'NotFoundError'/)
+  assert.match(appLock, /const transient = name === 'UnknownError'/)
 })

@@ -64,6 +64,9 @@ export default function AppSelect({
   searchable,
   size = 'default',
   style,
+  defaultValue,
+  onSetDefault,
+  canSetDefault,
 }) {
   const generatedId = useId()
   const triggerId = id || `${generatedId}-trigger`
@@ -284,9 +287,9 @@ export default function AppSelect({
             filteredOptions.map((opt, idx) => {
               const selected = !resetOnSelect && opt.value === stringValue
               const active = idx === activeIndex
-              return (
+              const optionBtn = (
                 <button
-                  key={`${opt.value}-${idx}`}
+                  key={onSetDefault ? undefined : `${opt.value}-${idx}`}
                   type="button"
                   role="option"
                   data-option-index={idx}
@@ -315,6 +318,38 @@ export default function AppSelect({
                     </svg>
                   )}
                 </button>
+              )
+              if (!onSetDefault) return optionBtn
+              const allowDefault = canSetDefault ? canSetDefault(opt) : !opt.disabled
+              const isDefault = allowDefault && opt.value === String(defaultValue ?? '')
+              return (
+                <div
+                  key={`${opt.value}-${idx}`}
+                  className={`app-select-option-row${selected ? ' is-selected' : ''}${active ? ' is-active' : ''}`}
+                  onMouseEnter={() => { if (!opt.disabled) setActiveIndex(idx) }}
+                >
+                  {optionBtn}
+                  {allowDefault ? (
+                    <button
+                      type="button"
+                      className={`app-select-default-btn${isDefault ? ' is-default' : ''}`}
+                      aria-label={isDefault ? `${opt.label} is default` : `Set ${opt.label} as default`}
+                      aria-pressed={isDefault}
+                      title={isDefault ? 'Default' : `Set ${opt.label} as default`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onSetDefault(opt.value)
+                      }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill={isDefault ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <span className="app-select-default-spacer" aria-hidden="true" />
+                  )}
+                </div>
               )
             })
           ) : (
