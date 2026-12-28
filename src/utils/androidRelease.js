@@ -1,4 +1,5 @@
 const installedKey = 'wv_android_version_code'
+const persistedInstalledKey = 'wv_android_version_code_last'
 const pendingKey = 'wv_android_pending_version_code'
 const notifiedKey = 'wv_android_notified_version_code'
 
@@ -9,15 +10,29 @@ function versionCode(value) {
   return Number.isSafeInteger(code) && code > 0 && code <= 2_100_000_000 ? code : 0
 }
 
+function isStandaloneAndroid() {
+  if (typeof window === 'undefined') return false
+  const androidUa = /android/i.test(navigator.userAgent || '')
+  const standalone = Boolean(
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator?.standalone === true ||
+    document.referrer?.startsWith('android-app://')
+  )
+  return androidUa && standalone
+}
+
 function installedAndroidVersion() {
   const url = new URL(window.location.href)
   const launched = url.searchParams.get('wv_android')
   if (launched !== null) {
     const installed = versionCode(launched)
     try {
-      if (installed) sessionStorage.setItem(installedKey, String(installed))
-      else {
+      if (installed) {
+        sessionStorage.setItem(installedKey, String(installed))
+        localStorage.setItem(persistedInstalledKey, String(installed))
+      } else {
         sessionStorage.removeItem(installedKey)
+        localStorage.removeItem(persistedInstalledKey)
         localStorage.removeItem(pendingKey)
       }
     } catch {}
@@ -25,7 +40,14 @@ function installedAndroidVersion() {
     try { window.history.replaceState(window.history.state, '', url) } catch {}
     return installed
   }
-  try { return versionCode(sessionStorage.getItem(installedKey)) } catch { return 0 }
+  try {
+    const fromSession = versionCode(sessionStorage.getItem(installedKey))
+    if (fromSession) return fromSession
+    if (isStandaloneAndroid()) {
+      return versionCode(localStorage.getItem(persistedInstalledKey))
+    }
+    return 0
+  } catch { return 0 }
 }
 
 export const installedAndroidVersionCode = typeof window === 'undefined' ? 0 : installedAndroidVersion()

@@ -6,12 +6,13 @@ import {
 import { saveAttachment, getAttachment, deleteAttachmentChunks } from './attachments'
 import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
 import { applyContactToRecords, buildContactSyncPlan, personContactKey } from '../utils/personContacts'
+import { appendTransactionHistory, extractHistoryMeta, initTransactionHistory } from '../utils/transactionHistory'
 
 const COL = 'lending'
 
-function toFirestore(data) {
+function toFirestore(data, historyMeta = null) {
   const ts = data.date ? new Date(data.date) : new Date()
-  return {
+  const base = {
     timestamp: Timestamp.fromDate(ts),
     userId: auth.currentUser?.uid || '',
     uid: auth.currentUser?.uid || '',
@@ -29,6 +30,13 @@ function toFirestore(data) {
     hasChunkedAttachment: data.fileData ? false : (data.hasChunkedAttachment || false),
     fileData: null,
   }
+  if (historyMeta) {
+    base.createdAt = historyMeta.createdAt || ''
+    base.updatedAt = historyMeta.updatedAt || ''
+    base.editCount = historyMeta.editCount || 0
+    base.editHistory = historyMeta.editHistory || []
+  }
+  return base
 }
 
 export function normalizeLendingType(typeStr) {
@@ -54,6 +62,7 @@ function fromFirestore(docSnap) {
   const d = docSnap.data()
   const ts = d.timestamp?.toDate?.() || new Date()
   const label = getLendingLabel(d.type)
+  const hist = extractHistoryMeta(d)
 
   return {
     id: docSnap.id,
@@ -76,6 +85,7 @@ function fromFirestore(docSnap) {
     receipt: d.fileData ? 'inline' : '',
     isLend: true,
     sheet: 'lending',
+    ...hist,
   }
 }
 
@@ -102,7 +112,10 @@ registerInvalidationListener((type, uid) => {
 
 export async function addLending(data, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
-  const fsData = toFirestore(data)
+  const historyMeta = data.editHistory?.length
+    ? extractHistoryMeta(data)
+    : initTransactionHistory({ by: auth.currentUser?.email || '', source: data._source || 'app' })
+  const fsData = toFirestore(data, historyMeta)
   if (currentUid && !fsData.userId) {
     fsData.userId = currentUid
     fsData.uid = currentUid
@@ -137,6 +150,7 @@ export async function addLending(data, uidOverride = '') {
     sheet: 'lending',
     userId: currentUid,
     _createdLocalAt: Date.now(),
+    ...historyMeta,
   }
 
   // 1. Immediately update local snapshot & in-memory cache for 0ms UI reflection
@@ -194,26 +208,41 @@ export async function addLending(data, uidOverride = '') {
 export async function updateLending(id, data, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
   const ref = doc(db, COL, id)
-  const fsData = toFirestore(data)
-  delete fsData.fileData
 
   // 1. Immediately update local snapshot & in-memory cache for 0ms UI reflection
   const snapshot = loadSnapshot('lending', currentUid) || []
   const idx = snapshot.findIndex((l) => l.id === id)
+  const prevRecord = data._prevRecord || (idx !== -1 ? snapshot[idx] : {})
+  const historyMeta = data._historyComputed
+    ? extractHistoryMeta(data)
+    : appendTransactionHistory('lending', prevRecord, data, {
+        by: data._editedBy || auth.currentUser?.email || '',
+        source: data._source || 'app',
+      })
+  const cleanData = { ...data }
+  delete cleanData._prevRecord
+  delete cleanData._historyComputed
+  delete cleanData._editedBy
+  delete cleanData._source
+
+  const fsData = toFirestore(cleanData, historyMeta)
+  delete fsData.fileData
+
   let updatedItem = null
   if (idx !== -1) {
-    const ts = data.date ? new Date(data.date) : (snapshot[idx].dateObj || new Date(snapshot[idx].date))
-    const nextType = data.type || data.lendType || snapshot[idx].type || 'Lend'
+    const ts = cleanData.date ? new Date(cleanData.date) : (snapshot[idx].dateObj || new Date(snapshot[idx].date))
+    const nextType = cleanData.type || cleanData.lendType || snapshot[idx].type || 'Lend'
     updatedItem = {
       ...snapshot[idx],
-      ...data,
-      mobileNo: String(data.mobileNo ?? data.phone ?? snapshot[idx].mobileNo ?? '').trim(),
-      email: String(data.email ?? snapshot[idx].email ?? '').trim(),
+      ...cleanData,
+      mobileNo: String(cleanData.mobileNo ?? cleanData.phone ?? snapshot[idx].mobileNo ?? '').trim(),
+      email: String(cleanData.email ?? snapshot[idx].email ?? '').trim(),
       type: nextType,
       label: getLendingLabel(nextType),
       date: ts.toISOString(),
       dateObj: ts,
-      amount: parseFloat(data.amount) || snapshot[idx].amount,
+      amount: parseFloat(cleanData.amount) || snapshot[idx].amount,
+      ...historyMeta,
     }
     snapshot[idx] = updatedItem
     snapshot.sort((a, b) => b.dateObj - a.dateObj)
@@ -223,7 +252,7 @@ export async function updateLending(id, data, uidOverride = '') {
   }
 
   const saveOfflineUpdate = () => {
-    addPending({ type: 'update', collection: COL, id, data })
+    addPending({ type: 'update', collection: COL, id, data: { ...cleanData, ...historyMeta, _historyComputed: true } })
     return { success: true, id, offline: true, item: updatedItem }
   }
 
@@ -277,6 +306,7 @@ function unpackLendingDoc(docSnap) {
         fileData: null,
         isLend: true,
         sheet: 'lending',
+        ...extractHistoryMeta(item),
       }
     })
   }
@@ -444,6 +474,7 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
 
   const CHUNK_SIZE = 300
   let docCount = 0
+  const docIds = []
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -476,11 +507,12 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
       items: formattedItems,
     }
 
-    await addDoc(collection(db, COL), payload)
+    const docRef = await addDoc(collection(db, COL), payload)
+    if (docRef?.id) docIds.push(docRef.id)
     docCount++
   }
 
-  return { success: true, docCount }
+  return { success: true, docCount, docIds }
 }
 
 async function commitLendingContactUpdates(updates = [], currentUid = '') {
@@ -499,7 +531,17 @@ async function commitLendingContactUpdates(updates = [], currentUid = '') {
   }
 
   if (!navigator.onLine) {
+    const localMap = new Map((loadSnapshot('lending', currentUid) || []).map((r) => [r.id, r]))
     singleUpdates.forEach((upd) => {
+      const hist = upd._history || appendTransactionHistory('lending', localMap.get(upd.id) || {}, {
+        mobileNo: upd.mobileNo,
+        email: upd.email,
+      }, {
+        at: upd.contactUpdatedAt || new Date().toISOString(),
+        by: auth.currentUser?.email || '',
+        source: 'contact_sync',
+        action: 'updated',
+      })
       addPending({
         type: 'update',
         collection: COL,
@@ -509,6 +551,11 @@ async function commitLendingContactUpdates(updates = [], currentUid = '') {
           email: upd.email,
           contactEdited: upd.contactEdited,
           contactUpdatedAt: upd.contactUpdatedAt,
+          createdAt: hist.createdAt,
+          updatedAt: hist.updatedAt,
+          editCount: hist.editCount,
+          editHistory: hist.editHistory,
+          _historyComputed: true,
         },
       })
     })
@@ -521,12 +568,27 @@ async function commitLendingContactUpdates(updates = [], currentUid = '') {
   for (let i = 0; i < singleUpdates.length; i += BATCH_SIZE) {
     const chunk = singleUpdates.slice(i, i + BATCH_SIZE)
     const batch = writeBatch(db)
+    const localMap = new Map((loadSnapshot('lending', currentUid) || []).map((r) => [r.id, r]))
     chunk.forEach((upd) => {
+      const prev = localMap.get(upd.id) || {}
+      const hist = upd._history || appendTransactionHistory('lending', prev, {
+        mobileNo: upd.mobileNo,
+        email: upd.email,
+      }, {
+        at: upd.contactUpdatedAt || new Date().toISOString(),
+        by: auth.currentUser?.email || '',
+        source: 'contact_sync',
+        action: 'updated',
+      })
       batch.update(doc(db, COL, upd.id), {
         mobileNo: upd.mobileNo,
         email: upd.email,
         contactEdited: upd.contactEdited,
         contactUpdatedAt: upd.contactUpdatedAt,
+        createdAt: hist.createdAt,
+        updatedAt: hist.updatedAt,
+        editCount: hist.editCount,
+        editHistory: hist.editHistory,
       })
     })
     await batch.commit()
@@ -546,6 +608,15 @@ async function commitLendingContactUpdates(updates = [], currentUid = '') {
             const upd = itemMap.get(itemId) || itemMap.get(item.id)
             if (!upd) return item
             changedInDoc += 1
+            const hist = upd._history || appendTransactionHistory('lending', item, {
+              mobileNo: upd.mobileNo,
+              email: upd.email,
+            }, {
+              at: upd.contactUpdatedAt || new Date().toISOString(),
+              by: auth.currentUser?.email || '',
+              source: 'contact_sync',
+              action: 'updated',
+            })
             return {
               ...item,
               mobileNo: upd.mobileNo,
@@ -553,6 +624,10 @@ async function commitLendingContactUpdates(updates = [], currentUid = '') {
               email: upd.email,
               contactEdited: upd.contactEdited,
               contactUpdatedAt: upd.contactUpdatedAt,
+              createdAt: hist.createdAt,
+              updatedAt: hist.updatedAt,
+              editCount: hist.editCount,
+              editHistory: hist.editHistory,
             }
           })
           if (changedInDoc > 0) {
@@ -585,24 +660,36 @@ export async function propagatePersonContact(person, contact = {}, uidOverride =
   const cleanMobile = String(contact?.mobileNo || contact?.phone || '').trim()
   const cleanEmail = String(contact?.email || '').trim()
   const excluded = new Set((excludeIds || []).filter(Boolean))
+  const byEmail = auth.currentUser?.email || ''
 
   const snapshot = _memLendingCacheMap.get(currentUid) || loadSnapshot('lending', currentUid) || []
   const { updated, changedCount } = applyContactToRecords(snapshot, person, { mobileNo: cleanMobile, email: cleanEmail }, {
     mode,
     contactUpdatedAt,
   })
-  if (changedCount > 0) {
-    saveSnapshot('lending', updated, currentUid)
-    _memLendingCacheMap.set(currentUid, updated)
-    _memLendingCacheTimeMap.set(currentUid, Date.now())
-  }
-
+  const enriched = [...updated]
   const updates = []
   for (let i = 0; i < updated.length; i++) {
     const after = updated[i]
     const before = snapshot[i]
     if (after === before || !after?.id || excluded.has(after.id)) continue
     if (personContactKey(after.person) !== targetKey) continue
+    const hist = appendTransactionHistory('lending', before, {
+      mobileNo: after.mobileNo || '',
+      email: after.email || '',
+    }, {
+      at: after.contactUpdatedAt || contactUpdatedAt,
+      by: byEmail,
+      source: 'contact_sync',
+      action: 'updated',
+    })
+    enriched[i] = {
+      ...after,
+      createdAt: hist.createdAt,
+      updatedAt: hist.updatedAt,
+      editCount: hist.editCount,
+      editHistory: hist.editHistory,
+    }
     updates.push({
       id: after.id,
       parentDocId: after.parentDocId || null,
@@ -611,7 +698,14 @@ export async function propagatePersonContact(person, contact = {}, uidOverride =
       email: after.email || '',
       contactEdited: !!after.contactEdited,
       contactUpdatedAt: after.contactUpdatedAt || contactUpdatedAt,
+      _history: hist,
     })
+  }
+
+  if (changedCount > 0) {
+    saveSnapshot('lending', enriched, currentUid)
+    _memLendingCacheMap.set(currentUid, enriched)
+    _memLendingCacheTimeMap.set(currentUid, Date.now())
   }
 
   if (updates.length === 0) return { updatedCount: 0, offline: false }
@@ -629,16 +723,32 @@ export async function syncMissingPersonContacts(records = [], uidOverride = '') 
     return { ...plan, updatedCount: 0, offline: false, updatedRecords: records }
   }
 
+  const byEmail = auth.currentUser?.email || ''
   const updateMap = new Map(plan.updates.map((upd) => [upd.id, upd]))
+  const enrichedUpdates = []
   const updatedRecords = records.map((record) => {
     const upd = updateMap.get(record?.id)
     if (!upd) return record
+    const hist = appendTransactionHistory('lending', record, {
+      mobileNo: upd.mobileNo,
+      email: upd.email,
+    }, {
+      at: upd.contactUpdatedAt || new Date().toISOString(),
+      by: byEmail,
+      source: 'contact_sync',
+      action: 'updated',
+    })
+    enrichedUpdates.push({ ...upd, _history: hist })
     return {
       ...record,
       mobileNo: upd.mobileNo,
       email: upd.email,
       contactEdited: upd.contactEdited,
       contactUpdatedAt: upd.contactUpdatedAt,
+      createdAt: hist.createdAt,
+      updatedAt: hist.updatedAt,
+      editCount: hist.editCount,
+      editHistory: hist.editHistory,
     }
   })
 
@@ -646,7 +756,7 @@ export async function syncMissingPersonContacts(records = [], uidOverride = '') 
   _memLendingCacheMap.set(currentUid, updatedRecords)
   _memLendingCacheTimeMap.set(currentUid, Date.now())
 
-  const res = await commitLendingContactUpdates(plan.updates, currentUid)
+  const res = await commitLendingContactUpdates(enrichedUpdates, currentUid)
   return { ...plan, ...res, updatedRecords }
 }
 

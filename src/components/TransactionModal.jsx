@@ -7,8 +7,9 @@ const ShareFormatModal = lazy(() => import('./ShareFormatModal'))
 import { findMatchingBankProof } from '../api/bankProofMatcher'
 import { showConfirm } from './CustomDialogModal'
 import { buildPersonContactMap, formatContactSummary, resolvePersonContact } from '../utils/personContacts'
+import { extractHistoryMeta, formatTimelineTimestamp } from '../utils/transactionHistory'
 
-export default function TransactionModal({ item, allLending = [], onClose, onEdit, onDelete, onShare, onPrev, onNext }) {
+export default function TransactionModal({ item, allLending = [], bankRecords = [], onClose, onEdit, onDelete, onShare, onPrev, onNext }) {
   const [attachmentData, setAttachmentData] = useState(null)
   const [loadingAttachment, setLoadingAttachment] = useState(false)
   const [attachmentError, setAttachmentError] = useState('')
@@ -16,13 +17,14 @@ export default function TransactionModal({ item, allLending = [], onClose, onEdi
   const [fullscreen, setFullscreen] = useState(false)
   const [shareModal, setShareModal] = useState({ open: false, channel: 'whatsapp', contact: '' })
   const [showAllBankMatches, setShowAllBankMatches] = useState(false)
+  const [showFullTimeline, setShowFullTimeline] = useState(false)
   const dialogRef = useToolDialog(onClose, Boolean(item))
   const attachmentDialogRef = useToolDialog(() => setFullscreen(false), Boolean(fullscreen && attachmentData))
 
   const bankMatches = useMemo(() => {
-    if (!item) return []
-    return findMatchingBankProof(item)
-  }, [item])
+    if (!item || item.sheet === 'bank' || item.bank !== undefined) return []
+    return findMatchingBankProof(item, bankRecords)
+  }, [item, bankRecords])
 
   const displayBankMatches = useMemo(() => {
     if (!bankMatches || bankMatches.length === 0) return []
@@ -43,6 +45,23 @@ export default function TransactionModal({ item, allLending = [], onClose, onEdi
     [isLending, item, effectiveContact]
   )
   const contactSummary = isLending ? formatContactSummary(effectiveContact) : ''
+  const historyMeta = useMemo(() => extractHistoryMeta(item || {}), [item])
+  const timelineEvents = useMemo(() => {
+    const events = [...historyMeta.editHistory].reverse()
+    if (!events.length && item) {
+      const baseAt = historyMeta.createdAt || item.dateObj || item.date
+      if (baseAt) {
+        events.push({ at: baseAt, action: 'created', by: '', source: 'legacy', changes: [] })
+      }
+    }
+    return events
+  }, [historyMeta, item])
+  const visibleTimeline = showFullTimeline ? timelineEvents : timelineEvents.slice(0, 3)
+
+  useEffect(() => {
+    setShowFullTimeline(false)
+    setShowAllBankMatches(false)
+  }, [item?.id])
 
   useEffect(() => {
     if (!item || isBank) return
@@ -262,8 +281,97 @@ export default function TransactionModal({ item, allLending = [], onClose, onEdi
                     </tr>
                   </>
                 )}
+                {historyMeta.editCount > 0 && historyMeta.updatedAt && (
+                  <tr>
+                    <th scope="row">Updated</th>
+                    <td className="txn-updated-summary">
+                      <span className="txn-tl-rev">Update #{historyMeta.editCount}</span>
+                      <span>{formatTimelineTimestamp(historyMeta.updatedAt)}</span>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
+
+            {/* Change Timeline */}
+            {timelineEvents.length > 0 && (
+              <div className="txn-section-block txn-timeline-block">
+                <div className="txn-section-head">
+                  <span>
+                    {historyMeta.editCount > 0
+                      ? `Update timeline (${historyMeta.editCount})`
+                      : 'Update timeline'}
+                  </span>
+                  <span className="txn-section-hint">
+                    {historyMeta.editCount > 0
+                      ? `${historyMeta.editCount} ${historyMeta.editCount === 1 ? 'update' : 'updates'} logged`
+                      : 'No updates yet'}
+                  </span>
+                </div>
+                <ol className="txn-timeline" aria-label="Transaction history timeline">
+                  {visibleTimeline.map((ev, idx) => {
+                    const isCreated = ev.action === 'created'
+                    const revLabel = isCreated
+                      ? (ev.source === 'legacy' ? 'Original' : 'Created')
+                      : `Update #${ev.rev || Math.max(1, historyMeta.editCount - idx)}`
+                    const sourceTag = isCreated
+                      ? (ev.source === 'legacy' ? 'Recorded entry' : '')
+                      : ev.source === 'contact_sync'
+                      ? 'Contact synced'
+                      : ev.source === 'merge'
+                      ? 'Merged'
+                      : ''
+                    return (
+                      <li key={`${ev.rev ?? idx}-${ev.at}-${idx}`} className={`txn-tl-item${isCreated ? ' is-created' : ev.source === 'contact_sync' ? ' is-sync' : ' is-updated'}`}>
+                        <span className="txn-tl-dot" aria-hidden="true" />
+                        <div className="txn-tl-body">
+                          <div className="txn-tl-head">
+                            <span className="txn-tl-title">
+                              <span className={`txn-tl-rev${isCreated ? ' is-created' : ev.source === 'contact_sync' ? ' is-sync' : ''}`}>
+                                {revLabel}
+                              </span>
+                              {sourceTag && <span className="txn-tl-tag">{sourceTag}</span>}
+                            </span>
+                            <time dateTime={ev.at}>{formatTimelineTimestamp(ev.at)}</time>
+                          </div>
+                          {ev.by && <div className="txn-tl-by">{ev.by}</div>}
+                          {ev.changes?.length > 0 && (
+                            <table className="txn-tl-diff" aria-label={`Fields changed in ${revLabel}`}>
+                              <tbody>
+                                {ev.changes.map((ch, cIdx) => (
+                                  <tr key={`${ch.field}-${cIdx}`}>
+                                    <th scope="row">{ch.label}</th>
+                                    <td>
+                                      <span className="txn-tl-from">{ch.from}</span>
+                                      <span className="txn-tl-arrow" aria-hidden="true">→</span>
+                                      <span className="txn-tl-to">{ch.to}</span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ol>
+                {historyMeta.archivedCount > 0 && (
+                  <div className="txn-tl-archived">
+                    {historyMeta.archivedCount} earlier {historyMeta.archivedCount === 1 ? 'update' : 'updates'} archived · showing latest {timelineEvents.filter((e) => e.action !== 'created').length}
+                  </div>
+                )}
+                {timelineEvents.length > 3 && (
+                  <button
+                    type="button"
+                    className="txn-proof-toggle"
+                    onClick={() => setShowFullTimeline((v) => !v)}
+                  >
+                    {showFullTimeline ? 'Show latest 3 events' : `Show all ${timelineEvents.length} events`}
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Attachment */}
             {(item.hasAttachment || attachmentData || loadingAttachment || attachmentError) && (

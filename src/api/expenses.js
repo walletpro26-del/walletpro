@@ -6,12 +6,13 @@ import {
 } from 'firebase/firestore'
 import { saveAttachment, getAttachment, deleteAttachmentChunks } from './attachments'
 import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
+import { appendTransactionHistory, extractHistoryMeta, initTransactionHistory } from '../utils/transactionHistory'
 
 const COL = 'expenses'
 
-function toFirestore(data) {
+function toFirestore(data, historyMeta = null) {
   const ts = data.date ? new Date(data.date) : new Date()
-  return {
+  const base = {
     timestamp: Timestamp.fromDate(ts),
     userId: auth.currentUser?.uid || '',
     uid: auth.currentUser?.uid || '',
@@ -27,11 +28,19 @@ function toFirestore(data) {
     hasChunkedAttachment: data.fileData ? false : (data.hasChunkedAttachment || false),
     fileData: null,
   }
+  if (historyMeta) {
+    base.createdAt = historyMeta.createdAt || ''
+    base.updatedAt = historyMeta.updatedAt || ''
+    base.editCount = historyMeta.editCount || 0
+    base.editHistory = historyMeta.editHistory || []
+  }
+  return base
 }
 
 function fromFirestore(docSnap) {
   const d = docSnap.data()
   const ts = d.timestamp?.toDate?.() || new Date()
+  const hist = extractHistoryMeta(d)
   return {
     id: docSnap.id,
     date: ts.toISOString(),
@@ -48,6 +57,7 @@ function fromFirestore(docSnap) {
     hasChunkedAttachment: d.hasChunkedAttachment || false,
     fileData: d.fileData || null,
     receipt: d.fileData ? 'inline' : '',
+    ...hist,
   }
 }
 
@@ -74,7 +84,10 @@ registerInvalidationListener((type, uid) => {
 
 export async function addExpense(data, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
-  const fsData = toFirestore(data)
+  const historyMeta = data.editHistory?.length
+    ? extractHistoryMeta(data)
+    : initTransactionHistory({ by: auth.currentUser?.email || '', source: data._source || 'app' })
+  const fsData = toFirestore(data, historyMeta)
   if (currentUid && !fsData.userId) {
     fsData.userId = currentUid
     fsData.uid = currentUid
@@ -102,6 +115,7 @@ export async function addExpense(data, uidOverride = '') {
     receipt: data.fileData ? 'inline' : '',
     userId: currentUid,
     _createdLocalAt: Date.now(),
+    ...historyMeta,
   }
 
   // 1. Immediately update local snapshot & in-memory cache for 0ms UI reflection
@@ -159,21 +173,36 @@ export async function addExpense(data, uidOverride = '') {
 export async function updateExpense(id, data, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
   const ref = doc(db, COL, id)
-  const fsData = toFirestore(data)
-  delete fsData.fileData
 
   // 1. Immediately update local snapshot & in-memory cache for 0ms UI reflection
   const snapshot = loadSnapshot('expenses', currentUid) || []
   const idx = snapshot.findIndex((e) => e.id === id)
+  const prevRecord = data._prevRecord || (idx !== -1 ? snapshot[idx] : {})
+  const historyMeta = data._historyComputed
+    ? extractHistoryMeta(data)
+    : appendTransactionHistory('expense', prevRecord, data, {
+        by: data._editedBy || auth.currentUser?.email || '',
+        source: data._source || 'app',
+      })
+  const cleanData = { ...data }
+  delete cleanData._prevRecord
+  delete cleanData._historyComputed
+  delete cleanData._editedBy
+  delete cleanData._source
+
+  const fsData = toFirestore(cleanData, historyMeta)
+  delete fsData.fileData
+
   let updatedItem = null
   if (idx !== -1) {
-    const ts = data.date ? new Date(data.date) : (snapshot[idx].dateObj || new Date(snapshot[idx].date))
+    const ts = cleanData.date ? new Date(cleanData.date) : (snapshot[idx].dateObj || new Date(snapshot[idx].date))
     updatedItem = {
       ...snapshot[idx],
-      ...data,
+      ...cleanData,
       date: ts.toISOString(),
       dateObj: ts,
-      amount: parseFloat(data.amount) || snapshot[idx].amount,
+      amount: parseFloat(cleanData.amount) || snapshot[idx].amount,
+      ...historyMeta,
     }
     snapshot[idx] = updatedItem
     snapshot.sort((a, b) => b.dateObj - a.dateObj)
@@ -183,7 +212,7 @@ export async function updateExpense(id, data, uidOverride = '') {
   }
 
   const saveOfflineUpdate = () => {
-    addPending({ type: 'update', collection: COL, id, data })
+    addPending({ type: 'update', collection: COL, id, data: { ...cleanData, ...historyMeta, _historyComputed: true } })
     return { success: true, id, offline: true, item: updatedItem }
   }
 
@@ -231,6 +260,7 @@ function unpackExpenseDoc(docSnap) {
         hasChunkedAttachment: false,
         fileData: null,
         receipt: '',
+        ...extractHistoryMeta(item),
       }
     })
   }
@@ -398,6 +428,7 @@ export async function saveExpensesBatch(currentUid, itemsArray = []) {
 
   const CHUNK_SIZE = 300
   let docCount = 0
+  const docIds = []
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -425,11 +456,12 @@ export async function saveExpensesBatch(currentUid, itemsArray = []) {
       items: formattedItems,
     }
 
-    await addDoc(collection(db, COL), payload)
+    const docRef = await addDoc(collection(db, COL), payload)
+    if (docRef?.id) docIds.push(docRef.id)
     docCount++
   }
 
-  return { success: true, docCount }
+  return { success: true, docCount, docIds }
 }
 
 export async function getExpenseAttachment(id) {

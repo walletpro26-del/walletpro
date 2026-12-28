@@ -23,6 +23,7 @@ import {
 } from '../api/entityNormalizer'
 import { loadSnapshot, saveSnapshot, invalidateSnapshot } from '../api/localCache'
 import { formatUserFriendlyError } from '../utils/userFriendlyError'
+import { appendTransactionHistory } from '../utils/transactionHistory'
 
 export default function PersonMergeModal({
   allExpenses = [],
@@ -200,6 +201,23 @@ export default function PersonMergeModal({
     setSuccessMsg('')
 
     const currentUid = uid || auth?.currentUser?.uid || ''
+    const editorEmail = auth?.currentUser?.email || ''
+    const mergeAt = new Date().toISOString()
+    const buildMergePayload = (mode, prevData, patch) => {
+      const hist = appendTransactionHistory(mode, prevData, patch, {
+        at: mergeAt,
+        by: editorEmail,
+        source: 'merge',
+        action: 'updated',
+      })
+      return {
+        ...patch,
+        createdAt: hist.createdAt,
+        updatedAt: hist.updatedAt,
+        editCount: hist.editCount,
+        editHistory: hist.editHistory,
+      }
+    }
 
     try {
       let updatedExpensesCount = 0
@@ -221,7 +239,7 @@ export default function PersonMergeModal({
             for (let i = 0; i < bankSnap.docs.length; i += batchSize) {
               const batch = writeBatch(db)
               const chunk = bankSnap.docs.slice(i, i + batchSize)
-              chunk.forEach((d) => batch.update(d.ref, { bank: tgt }))
+              chunk.forEach((d) => batch.update(d.ref, buildMergePayload('bank', d.data(), { bank: tgt })))
               await batch.commit()
             }
             updatedBankCount = bankSnap.size
@@ -239,7 +257,7 @@ export default function PersonMergeModal({
             for (let i = 0; i < bankSnap_uid.docs.length; i += batchSize) {
               const batch = writeBatch(db)
               const chunk = bankSnap_uid.docs.slice(i, i + batchSize)
-              chunk.forEach((d) => batch.update(d.ref, { bank: tgt }))
+              chunk.forEach((d) => batch.update(d.ref, buildMergePayload('bank', d.data(), { bank: tgt })))
               await batch.commit()
             }
             updatedBankCount += bankSnap_uid.size
@@ -257,7 +275,7 @@ export default function PersonMergeModal({
               for (let i = 0; i < bankSnap2.docs.length; i += batchSize) {
                 const batch = writeBatch(db)
                 const chunk = bankSnap2.docs.slice(i, i + batchSize)
-                chunk.forEach((d) => batch.update(d.ref, { bank: tgt }))
+                chunk.forEach((d) => batch.update(d.ref, buildMergePayload('bank', d.data(), { bank: tgt })))
                 await batch.commit()
               }
               updatedBankCount += bankSnap2.size
@@ -271,7 +289,7 @@ export default function PersonMergeModal({
         }
 
         const newBank = allBankRecords.map((b) =>
-          b.bank?.toLowerCase() === src.toLowerCase() ? { ...b, bank: tgt } : b
+          b.bank?.toLowerCase() === src.toLowerCase() ? { ...b, ...buildMergePayload('bank', b, { bank: tgt }) } : b
         )
         saveSnapshot('bank', newBank, currentUid)
 
@@ -292,7 +310,7 @@ export default function PersonMergeModal({
             for (let i = 0; i < expSnap.docs.length; i += batchSize) {
               const batch = writeBatch(db)
               const chunk = expSnap.docs.slice(i, i + batchSize)
-              chunk.forEach((d) => batch.update(d.ref, { category: tgt }))
+              chunk.forEach((d) => batch.update(d.ref, buildMergePayload('expense', d.data(), { category: tgt })))
               await batch.commit()
             }
             updatedExpensesCount = expSnap.size
@@ -310,7 +328,7 @@ export default function PersonMergeModal({
               for (let i = 0; i < expSnap2.docs.length; i += batchSize) {
                 const batch = writeBatch(db)
                 const chunk = expSnap2.docs.slice(i, i + batchSize)
-                chunk.forEach((d) => batch.update(d.ref, { category: tgt }))
+                chunk.forEach((d) => batch.update(d.ref, buildMergePayload('expense', d.data(), { category: tgt })))
                 await batch.commit()
               }
               updatedExpensesCount += expSnap2.size
@@ -324,7 +342,7 @@ export default function PersonMergeModal({
         }
 
         const newExpenses = allExpenses.map((e) =>
-          e.category?.toLowerCase() === src.toLowerCase() ? { ...e, category: tgt } : e
+          e.category?.toLowerCase() === src.toLowerCase() ? { ...e, ...buildMergePayload('expense', e, { category: tgt }) } : e
         )
         saveSnapshot('expenses', newExpenses, currentUid)
 
@@ -345,7 +363,7 @@ export default function PersonMergeModal({
             for (let i = 0; i < expSnap.docs.length; i += batchSize) {
               const batch = writeBatch(db)
               const chunk = expSnap.docs.slice(i, i + batchSize)
-              chunk.forEach((d) => batch.update(d.ref, { forWhom: tgt }))
+              chunk.forEach((d) => batch.update(d.ref, buildMergePayload('expense', d.data(), { forWhom: tgt })))
               await batch.commit()
             }
             updatedExpensesCount = expSnap.size
@@ -363,7 +381,7 @@ export default function PersonMergeModal({
               for (let i = 0; i < expSnap2.docs.length; i += batchSize) {
                 const batch = writeBatch(db)
                 const chunk = expSnap2.docs.slice(i, i + batchSize)
-                chunk.forEach((d) => batch.update(d.ref, { forWhom: tgt }))
+                chunk.forEach((d) => batch.update(d.ref, buildMergePayload('expense', d.data(), { forWhom: tgt })))
                 await batch.commit()
               }
               updatedExpensesCount += expSnap2.size
@@ -384,7 +402,7 @@ export default function PersonMergeModal({
             for (let i = 0; i < lendSnap.docs.length; i += batchSize) {
               const batch = writeBatch(db)
               const chunk = lendSnap.docs.slice(i, i + batchSize)
-              chunk.forEach((d) => batch.update(d.ref, { person: tgt }))
+              chunk.forEach((d) => batch.update(d.ref, buildMergePayload('lending', d.data(), { person: tgt })))
               await batch.commit()
             }
             updatedLendingCount = lendSnap.size
@@ -402,7 +420,7 @@ export default function PersonMergeModal({
               for (let i = 0; i < lendSnap2.docs.length; i += batchSize) {
                 const batch = writeBatch(db)
                 const chunk = lendSnap2.docs.slice(i, i + batchSize)
-                chunk.forEach((d) => batch.update(d.ref, { person: tgt }))
+                chunk.forEach((d) => batch.update(d.ref, buildMergePayload('lending', d.data(), { person: tgt })))
                 await batch.commit()
               }
               updatedLendingCount += lendSnap2.size
@@ -416,10 +434,10 @@ export default function PersonMergeModal({
         }
 
         const newExpenses = allExpenses.map((e) =>
-          e.forWhom?.toLowerCase() === src.toLowerCase() ? { ...e, forWhom: tgt } : e
+          e.forWhom?.toLowerCase() === src.toLowerCase() ? { ...e, ...buildMergePayload('expense', e, { forWhom: tgt }) } : e
         )
         const newLending = allLending.map((l) =>
-          l.person?.toLowerCase() === src.toLowerCase() ? { ...l, person: tgt } : l
+          l.person?.toLowerCase() === src.toLowerCase() ? { ...l, ...buildMergePayload('lending', l, { person: tgt }) } : l
         )
 
         saveSnapshot('expenses', newExpenses, currentUid)

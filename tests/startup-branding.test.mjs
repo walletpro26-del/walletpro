@@ -55,11 +55,27 @@ test('web startup and Android launch surfaces display the WalletVibe logo consis
 })
 
 test('installed clients can revalidate the startup shell and recover quickly on slow networks', () => {
-  assert.match(read('src/main.jsx'), /updateViaCache: 'none'/)
+  const main = read('src/main.jsx')
+  assert.match(main, /updateViaCache: 'none'/)
+  assert.match(main, /vite:preloadError/)
+  assert.match(main, /reg\.update\(\)/)
   const sw = read('public/service-worker.js')
   assert.match(sw, /walletvibe-cache-v(?:3[9]|[4-9]\d+)/)
+  assert.match(sw, /extractShellAssetUrls/)
+  assert.match(sw, /!contentType\.includes\('text\/html'\)/)
   assert.match(sw, /event\.waitUntil\(networkPromise\)/)
   assert.match(sw, /url\.searchParams\.has\('wv_r'\)/)
   assert.match(sw, /return cached/)
   assert.match(read('netlify.toml'), /for = "\/manifest.json"[\s\S]*?Cache-Control = "no-cache"/)
+})
+
+test('Android cold start renders App Lock on Frame 1 and triggers biometric without animation-frame delay', () => {
+  const app = read('src/App.jsx')
+  assert.match(app, /const showingBootLock = !authReady && Boolean\(bootLockUser\)/)
+  assert.match(app, /key=\{`lock-\$\{bootLockUser\.uid\}`\}/)
+  assert.match(app, /preUnlockedUidRef\.current === state\.uid/)
+
+  const lockScreen = read('src/components/AppLockScreen.jsx')
+  assert.match(lockScreen, /document\.visibilityState === 'visible'/)
+  assert.doesNotMatch(lockScreen, /requestAnimationFrame\(\(\) => \{\s*autoPromptedRef\.current = true/)
 })

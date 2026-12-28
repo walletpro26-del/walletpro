@@ -163,16 +163,28 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     }
   }, [showBiometric, user, biometricBusy, lockoutMs, onUnlock, onBiometricPromptChange])
 
-  // Auto-prompt immediately on first painted frame when a credential is already registered on this device.
+  // Auto-prompt immediately on mount when a credential is already registered on this device.
+  // If launched while the document is still transitioning to visible, wait for visibilitychange.
   // First-time fingerprint enrollment runs directly when the user taps the icon.
   useEffect(() => {
     if (!hasRegisteredCredential || autoPromptedRef.current || lockoutMs > 0 || localConfigVersion > 0) return
-    const frame = requestAnimationFrame(() => {
+    const trigger = () => {
+      if (autoPromptedRef.current || pinRef.current.length > 0 || verifyingRef.current) return
       autoPromptedRef.current = true
-      if (pinRef.current.length > 0 || verifyingRef.current) return
       handleBiometricUnlock()
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      trigger()
+      return
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        document.removeEventListener('visibilitychange', onVisible)
+        trigger()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   }, [hasRegisteredCredential, lockoutMs, localConfigVersion, handleBiometricUnlock])
 
   useEffect(() => {

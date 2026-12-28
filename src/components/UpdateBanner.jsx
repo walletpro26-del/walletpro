@@ -133,12 +133,14 @@ export default function UpdateBanner({ floating = false }) {
     check()
     const timer = setInterval(check, 5 * 60 * 1000)
     window.addEventListener('online', check)
+    window.addEventListener('focus', check)
     document.addEventListener('visibilitychange', check)
     navigator.serviceWorker?.addEventListener('message', handleWorker)
     return () => {
       controller.abort()
       clearInterval(timer)
       window.removeEventListener('online', check)
+      window.removeEventListener('focus', check)
       document.removeEventListener('visibilitychange', check)
       navigator.serviceWorker?.removeEventListener('message', handleWorker)
     }
@@ -194,12 +196,14 @@ export default function UpdateBanner({ floating = false }) {
 
     const timer = setInterval(handleRoutineCheck, 5 * 60 * 1000)
     window.addEventListener('online', handleRoutineCheck)
+    window.addEventListener('focus', handleRoutineCheck)
     document.addEventListener('visibilitychange', handleRoutineCheck)
     window.addEventListener('wv-check-android-update', handleDeepLinkCheck)
     return () => {
       activeCheck?.abort()
       clearInterval(timer)
       window.removeEventListener('online', handleRoutineCheck)
+      window.removeEventListener('focus', handleRoutineCheck)
       document.removeEventListener('visibilitychange', handleRoutineCheck)
       window.removeEventListener('wv-check-android-update', handleDeepLinkCheck)
     }
@@ -236,34 +240,39 @@ export default function UpdateBanner({ floating = false }) {
   }
 
   const showUpdate = !!available && available !== dismissed
-  const showAndroid = androidUpdate && androidUpdate.code !== dismissedAndroid
-  if (!showUpdate && !notice && showAndroid) return (
-    <div className={`app-update${floating ? ' app-update-floating' : ''}`}>
-      <div role="status" aria-live="polite" className="app-update-copy">
-        <strong>Android update available</strong>
-        <span>{requestedAndroid === androidUpdate.code
-          ? 'Open the downloaded APK and tap Update — your old app is replaced with all data kept.'
-          : `WalletVibe ${androidUpdate.name} is ready. Install directly over this app (Android 9+).`}</span>
-      </div>
-      <a className="app-update-download" href={androidUpdate.download} download onClick={() => {
-        rememberAndroidDownload(androidUpdate.code)
-        setRequestedAndroid(androidUpdate.code)
-      }}>Download APK</a>
-      <button type="button" className="app-update-close" aria-label="Remind me later about the Android update"
-        onClick={() => setDismissedAndroid(androidUpdate.code)}>×</button>
-    </div>
-  )
-  if (!showUpdate && !notice) return null
+  const showWeb = showUpdate || Boolean(notice)
+  const showAndroid = Boolean(androidUpdate && androidUpdate.code !== dismissedAndroid)
+  if (!showWeb && !showAndroid) return null
 
   return (
-    <div className={`app-update${floating ? ' app-update-floating' : ''}${notice ? ' is-' + notice.tone : ''}`}>
-      <div role="status" aria-live="polite" className="app-update-copy">
-        <strong>{busy ? 'Checking for update…' : showUpdate ? 'Update available' : notice.text}</strong>
-        {showUpdate && notice && <span>{notice.text}</span>}
-      </div>
-      {showUpdate && <button type="button" onClick={update} disabled={busy}>{notice?.tone === 'warning' ? 'Retry' : 'Update now'}</button>}
-      <button type="button" className="app-update-close" aria-label={showUpdate ? 'Remind me later' : 'Dismiss update notification'} disabled={busy}
-        onClick={() => { setDismissed(available); setNotice(null) }}>×</button>
+    <div className={`app-update-stack${floating ? ' is-floating' : ''}`}>
+      {showWeb && (
+        <div className={`app-update${notice ? ' is-' + notice.tone : ''}`}>
+          <div role="status" aria-live="polite" className="app-update-copy">
+            <strong>{busy ? 'Checking for update…' : showUpdate ? 'Update available' : notice.text}</strong>
+            {showUpdate && notice && <span>{notice.text}</span>}
+          </div>
+          {showUpdate && <button type="button" onClick={update} disabled={busy}>{notice?.tone === 'warning' ? 'Retry' : 'Update now'}</button>}
+          <button type="button" className="app-update-close" aria-label={showUpdate ? 'Remind me later' : 'Dismiss update notification'} disabled={busy}
+            onClick={() => { setDismissed(available); setNotice(null) }}>×</button>
+        </div>
+      )}
+      {showAndroid && (
+        <div className="app-update">
+          <div role="status" aria-live="polite" className="app-update-copy">
+            <strong>Android update available</strong>
+            <span>{requestedAndroid === androidUpdate.code
+              ? 'Open the downloaded APK and tap Update — your old app is replaced with all data kept.'
+              : `WalletVibe ${androidUpdate.name} is ready. Install directly over this app (Android 9+).`}</span>
+          </div>
+          <a className="app-update-download" href={androidUpdate.download} download onClick={() => {
+            rememberAndroidDownload(androidUpdate.code)
+            setRequestedAndroid(androidUpdate.code)
+          }}>Download APK</a>
+          <button type="button" className="app-update-close" aria-label="Remind me later about the Android update"
+            onClick={() => setDismissedAndroid(androidUpdate.code)}>×</button>
+        </div>
+      )}
     </div>
   )
 }

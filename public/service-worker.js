@@ -4,16 +4,40 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v52'
+const CACHE_NAME = 'walletvibe-cache-v57'
 const VERSION_KEY = 'wv-deployed-version'
 
-// On install — cache fresh shell assets (bypassing HTTP disk cache)
+function extractShellAssetUrls(html) {
+  const urls = new Set()
+  const re = /(?:src|href)=["'](\/assets\/[^"']+\.(?:js|mjs|css))["']/g
+  let match
+  while ((match = re.exec(html)) !== null) {
+    urls.add(match[1])
+  }
+  return Array.from(urls)
+}
+
+// On install — cache fresh shell HTML and its core hashed JS/CSS bundles so the
+// very first cold open after an update renders instantaneously (including App Lock).
 self.addEventListener('install', (event) => {
   self.skipWaiting() // activate immediately
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       const response = await fetch('/', { cache: 'reload' })
-      if (response && response.ok) await cache.put('/', response)
+      if (response && response.ok) {
+        const html = await response.clone().text()
+        await cache.put('/', response)
+        const assets = extractShellAssetUrls(html)
+        await Promise.allSettled(
+          assets.map(async (assetUrl) => {
+            const res = await fetch(assetUrl, { credentials: 'same-origin' })
+            const type = (res.headers.get('content-type') || '').toLowerCase()
+            if (res.ok && res.type === 'basic' && !type.includes('text/html')) {
+              await cache.put(assetUrl, res)
+            }
+          })
+        )
+      }
     }).catch(() => {})
   )
 })
@@ -73,13 +97,17 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/.netlify/') || url.pathname.startsWith('/api/') || req.headers.has('Authorization')) return
 
   // Vite filenames contain content hashes: unchanged assets need no network round trip.
+  // Never cache SPA HTML fallbacks returned for stale chunk URLs after a deployment.
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME)
       const cached = await cache.match(req)
       if (cached) return cached
       const response = await fetch(req)
-      if (response.ok && response.type === 'basic') await cache.put(req, response.clone())
+      const contentType = (response.headers.get('content-type') || '').toLowerCase()
+      if (response.ok && response.type === 'basic' && !contentType.includes('text/html')) {
+        await cache.put(req, response.clone())
+      }
       return response
     })())
     return

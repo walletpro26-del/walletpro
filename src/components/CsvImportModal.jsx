@@ -2,10 +2,20 @@ import useToolDialog from './useToolDialog'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { auth } from '../firebase'
-import { saveExpensesBatch } from '../api/expenses'
-import { saveLendingBatch } from '../api/lending'
-import { saveBankTransactionsBatch, fetchBankTransactionsFromFirestore } from '../api/bankTransactions'
-import { loadSnapshot } from '../api/localCache'
+import { saveExpensesBatch, getAllExpenses, deleteExpense, invalidateExpenseInMemoryCache } from '../api/expenses'
+import { saveLendingBatch, getAllLending, deleteLending, invalidateLendingInMemoryCache } from '../api/lending'
+import { saveBankTransactionsBatch, fetchBankTransactionsFromFirestore, deleteBankTransaction, invalidateBankInMemoryCache } from '../api/bankTransactions'
+import { loadSnapshot, invalidateSnapshot } from '../api/localCache'
+import {
+  appendImportHistoryEntry,
+  buildImportHistoryEntry,
+  formatImportTimestamp,
+  getImportModeLabel,
+  getImportRecordNoun,
+  hasRealDocIds,
+  loadImportHistory,
+  removeImportHistoryEntry,
+} from '../utils/importHistory'
 import { importTaskQueue } from '../api/importTaskQueue'
 import {
   MAX_PDF_SIZE_BYTES,
@@ -38,9 +48,10 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
   const [existingBank, setExistingBank] = useState([])
   
   // Import History & Undo State
-  const [showHistory, setShowHistory] = useState(false)
+  const [showHistory, setShowHistory] = useState(true)
   const [importHistory, setImportHistory] = useState([])
   const [undoingBatchId, setUndoingBatchId] = useState(null)
+  const [sourceFileName, setSourceFileName] = useState('')
 
   // Subscribe to background importTaskQueue for real-time updates across modal closes
   useEffect(() => {
@@ -78,35 +89,30 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
 
   // Load existing records for duplicate detection + load import history
   useEffect(() => {
+    const activeUid = auth?.currentUser?.uid || ''
     async function loadData() {
       try {
-        const cachedExp = loadSnapshot('expenses') || []
-        const cachedLend = loadSnapshot('lending') || []
-        const cachedBank = loadSnapshot('bank') || []
+        const cachedExp = loadSnapshot('expenses', activeUid) || loadSnapshot('expenses') || []
+        const cachedLend = loadSnapshot('lending', activeUid) || loadSnapshot('lending') || []
+        const cachedBank = loadSnapshot('bank', activeUid) || loadSnapshot('bank') || []
         setExistingExpenses(cachedExp)
         setExistingLending(cachedLend)
         setExistingBank(cachedBank)
 
-        const exps = await getAllExpenses()
+        const [exps, lends, bankTxns] = await Promise.all([
+          getAllExpenses(false, activeUid).catch(() => []),
+          getAllLending(false, activeUid).catch(() => []),
+          fetchBankTransactionsFromFirestore(activeUid).catch(() => []),
+        ])
         if (exps?.length) setExistingExpenses(exps)
-
-        const lends = await getAllLending()
         if (lends?.length) setExistingLending(lends)
-
-        const bankTxns = await fetchBankTransactionsFromFirestore(auth?.currentUser?.uid || '')
         if (bankTxns?.length) setExistingBank(bankTxns)
-      } catch (e) {
+      } catch {
         // quiet fallback
       }
     }
     loadData()
-
-    try {
-      const hist = JSON.parse(localStorage.getItem('wv_import_history') || '[]')
-      setImportHistory(hist)
-    } catch {
-      setImportHistory([])
-    }
+    setImportHistory(loadImportHistory(activeUid))
   }, [])
 
   function downloadCsvTemplate(targetMode = mode) {
@@ -162,7 +168,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
           setAiFallbackPrompt({ file, reason: result.reason || 'Could not recognize this layout automatically.' })
           return
         }
-        processExtractedItems(result.items, 'bank')
+        processExtractedItems(result.items, 'bank', file.name)
       } catch (err) {
         if (err instanceof StatementPasswordError || err?.name === 'StatementPasswordError') {
           setPasswordPrompt({
@@ -189,6 +195,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
 
     setError('')
     setSuccessInfo(null)
+    setSourceFileName(file.name || '')
 
     const name = file.name.toLowerCase()
     const allowedExtensions = ['.pdf', '.csv', '.tsv', '.ofx', '.qfx', '.qif', '.mt940', '.sta', '.940', '.xml', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.heic']
@@ -400,12 +407,14 @@ function isLendingDuplicateCheck(cand, existing) {
   return false
 }
 
-  function processExtractedItems(rawList, targetMode = null) {
+  function processExtractedItems(rawList, targetMode = null, fileNameOverride = '') {
     if (!Array.isArray(rawList) || rawList.length === 0) {
       throw new Error('No valid transactions found in statement.')
     }
 
     const activeMode = targetMode || mode
+    const effectiveFileName = fileNameOverride || sourceFileName || ''
+    if (effectiveFileName) setSourceFileName(effectiveFileName)
     const items = []
     let duplicateCount = 0
     const seenKeys = new Set()
@@ -515,9 +524,9 @@ function isLendingDuplicateCheck(cand, existing) {
       return
     }
 
-    const previewObj = { items, duplicateCount }
+    const previewObj = { items, duplicateCount, fileName: effectiveFileName }
     setCsvPreviewData(previewObj)
-    importTaskQueue.saveDraftPreview(mode, previewObj)
+    importTaskQueue.saveDraftPreview(activeMode, previewObj)
   }
 
   function parseCsvLine(line) {
@@ -617,33 +626,20 @@ function isLendingDuplicateCheck(cand, existing) {
       const amtIdx = findCol(headers, ['amount', 'price', 'sum', 'val'])
 
       const seenKeys = new Set()
+      const bankCandidates = []
 
       rows.forEach((row, idx) => {
         const debit = debitIdx !== -1 ? parseFloat((row[debitIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : 0
         const credit = creditIdx !== -1 ? parseFloat((row[creditIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : 0
-        let rawAmt = amtIdx !== -1 ? parseFloat((row[amtIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : (debit || credit)
+        const rawAmt = amtIdx !== -1 ? parseFloat((row[amtIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : (debit || credit)
         if (!rawAmt && !debit && !credit) return
 
-        let dateStr = toLocalYMD(dateIdx !== -1 ? row[dateIdx] : null) || new Date().toISOString().split('T')[0]
+        const dateStr = toLocalYMD(dateIdx !== -1 ? row[dateIdx] : null) || new Date().toISOString().split('T')[0]
         const bank = bankIdx !== -1 ? (row[bankIdx] || 'Bank') : 'Bank'
         const description = descIdx !== -1 ? (row[descIdx] || 'Bank Transaction') : 'Bank Transaction'
         const balance = balanceIdx !== -1 ? parseFloat((row[balanceIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : 0
-
-        const refNums = extractRefNumbers(description)
-        const refKey = refNums.length > 0 ? refNums.join('_') : description.toLowerCase().trim()
-        const rowKey = `${dateStr}_${rawAmt}_${debit}_${credit}_${refKey}`
-        const isIntraDup = seenKeys.has(rowKey)
-        seenKeys.add(rowKey)
-
-        const cand = { date: dateStr, amount: rawAmt, debit, credit, description, bank }
-        const isDbDup = existingBank.some((b) => isBankDuplicateCheck(cand, b))
-        const isDup = isIntraDup || isDbDup
-        if (isDup) duplicateCount++
-
-        items.push({
+        bankCandidates.push({
           id: 'import_bank_' + idx + '_' + Date.now(),
-          selected: !isDup,
-          isDuplicate: isDup,
           date: dateStr,
           bank,
           description,
@@ -651,6 +647,20 @@ function isLendingDuplicateCheck(cand, existing) {
           credit,
           amount: rawAmt,
           balance,
+        })
+      })
+
+      const checkedBank = matchImportDuplicates(bankCandidates, existingBank)
+      checkedBank.forEach((entry) => {
+        const refNums = extractRefNumbers(entry.description)
+        const isIntraDup = refNums.length > 0 && seenKeys.has(refNums.join('_'))
+        if (refNums.length > 0) seenKeys.add(refNums.join('_'))
+        const isDup = entry.isDuplicate || isIntraDup
+        if (isDup) duplicateCount++
+        items.push({
+          ...entry,
+          isDuplicate: isDup,
+          selected: !isDup,
         })
       })
     } else {
@@ -700,7 +710,7 @@ function isLendingDuplicateCheck(cand, existing) {
       throw new Error('No valid records found in CSV file.')
     }
 
-    setCsvPreviewData({ items, duplicateCount })
+    setCsvPreviewData({ items, duplicateCount, fileName: sourceFileName })
   }
 
   function toggleSelectAll(val) {
@@ -746,56 +756,51 @@ function isLendingDuplicateCheck(cand, existing) {
       mode,
       count: selectedItems.length,
       commitFn: async (updateProgress) => {
-        const createdDocIds = []
-        let idx = 0
         const currentUid = auth?.currentUser?.uid || ''
+        if (!currentUid) {
+          throw new Error('Please sign in again before importing records.')
+        }
+        const activeFileName = csvPreviewData.fileName || sourceFileName || ''
+        const bankName = mode === 'bank' ? (selectedItems[0]?.bank || 'Bank') : ''
+        let createdDocIds = []
+
         if (mode === 'bank') {
-          updateProgress(50, `Saving bank statement (${selectedItems.length} transactions) into 1 batched document...`)
-          const bankName = selectedItems[0]?.bank || 'Bank'
+          updateProgress(50, `Saving ${selectedItems.length} bank transactions…`)
           const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName)
-          if (res?.docCount) {
-            createdDocIds.push(`batch_bank_${Date.now()}`)
-          }
+          createdDocIds = res?.docIds || []
         } else if (mode === 'expense') {
-          updateProgress(50, `Saving ${selectedItems.length} expenses into 1 batched document...`)
+          updateProgress(50, `Saving ${selectedItems.length} expenses…`)
           const res = await saveExpensesBatch(currentUid, selectedItems)
-          if (res?.docCount) {
-            createdDocIds.push(`batch_exp_${Date.now()}`)
-          }
+          createdDocIds = res?.docIds || []
         } else {
-          updateProgress(50, `Saving ${selectedItems.length} lend/borrow records into 1 batched document...`)
+          updateProgress(50, `Saving ${selectedItems.length} lend/borrow records…`)
           const res = await saveLendingBatch(currentUid, selectedItems)
-          if (res?.docCount) {
-            createdDocIds.push(`batch_lend_${Date.now()}`)
-          }
+          createdDocIds = res?.docIds || []
         }
 
-        // Record successful CSV import timestamp
         recordCsvImportSuccess()
         setCsvStats(getCsvImportStats())
 
-        // Save batch into local import history
-        const newBatchEntry = {
+        const newBatchEntry = buildImportHistoryEntry({
           batchId,
           mode,
-          count: createdDocIds.length,
-          date: new Date().toISOString(),
+          items: selectedItems,
           docIds: createdDocIds,
-        }
-
-        const updatedHistory = [newBatchEntry, ...importHistory]
+          fileName: activeFileName,
+          bankName,
+          now: new Date().toISOString(),
+        })
+        const updatedHistory = appendImportHistoryEntry(newBatchEntry, currentUid)
         setImportHistory(updatedHistory)
-        localStorage.setItem('wv_import_history', JSON.stringify(updatedHistory))
 
+        const noun = getImportRecordNoun(mode, selectedItems.length)
         setSuccessInfo({
-          message: `🎉 Successfully imported ${createdDocIds.length} ${mode === 'expense' ? 'expense' : 'lend/borrow'} record(s)!`,
-          batchId,
-          docIds: createdDocIds,
-          mode,
-          count: createdDocIds.length,
+          ...newBatchEntry,
+          message: `Imported ${selectedItems.length} ${noun}`,
         })
 
         setCsvPreviewData(null)
+        setSourceFileName('')
         importTaskQueue.clearDraftPreview(mode)
         onImportComplete?.()
         return createdDocIds
@@ -804,35 +809,50 @@ function isLendingDuplicateCheck(cand, existing) {
   }
 
   async function handleUndoBatch(batchToUndo) {
-    if (!batchToUndo || !batchToUndo.docIds?.length) return
+    if (!batchToUndo) return
+    if (!hasRealDocIds(batchToUndo)) {
+      setError('This older import entry was saved before exact batch tracking was enabled and cannot be undone automatically. Delete individual records from the tab if needed.')
+      return
+    }
 
+    const activeUid = auth?.currentUser?.uid || ''
     setUndoingBatchId(batchToUndo.batchId)
     setError('')
 
     try {
       if (batchToUndo.mode === 'expense') {
         for (const id of batchToUndo.docIds) {
-          await deleteExpense(id)
+          await deleteExpense(id, null, activeUid)
         }
+        invalidateSnapshot('expenses', activeUid)
+        invalidateExpenseInMemoryCache(activeUid)
+      } else if (batchToUndo.mode === 'bank') {
+        for (const id of batchToUndo.docIds) {
+          await deleteBankTransaction(id, null, activeUid)
+        }
+        invalidateSnapshot('bank', activeUid)
+        invalidateBankInMemoryCache(activeUid)
       } else {
         for (const id of batchToUndo.docIds) {
-          await deleteLending(id)
+          await deleteLending(id, null, activeUid)
         }
+        invalidateSnapshot('lending', activeUid)
+        invalidateLendingInMemoryCache(activeUid)
       }
 
-      // Remove from history
-      const filtered = importHistory.filter((h) => h.batchId !== batchToUndo.batchId)
+      const filtered = removeImportHistoryEntry(batchToUndo.batchId, activeUid)
       setImportHistory(filtered)
-      localStorage.setItem('wv_import_history', JSON.stringify(filtered))
 
       if (successInfo?.batchId === batchToUndo.batchId) {
         setSuccessInfo(null)
       }
 
-      setError('')
+      const removedLabel = batchToUndo.count > 0
+        ? `${batchToUndo.count} ${getImportRecordNoun(batchToUndo.mode, batchToUndo.count)}`
+        : `${batchToUndo.docIds.length} batch document${batchToUndo.docIds.length === 1 ? '' : 's'}`
       await showAlert({
-        title: 'Undo Import Completed',
-        message: `↩️ Successfully undone bulk import! Removed ${batchToUndo.docIds.length} document(s) from Firebase.`,
+        title: 'Import undone',
+        message: `Removed ${removedLabel}${batchToUndo.fileName ? ` from "${batchToUndo.fileName}"` : ''}.`,
         buttonText: 'OK',
         variant: 'success',
         icon: '↩️',
@@ -853,102 +873,64 @@ function isLendingDuplicateCheck(cand, existing) {
       <div className="modal-backdrop" onClick={onClose} />
       <div
         ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import entries"
-        className="modal-container custom-scrollbar tool-dialog import-dialog"
-        style={{
-          maxWidth: 540,
-          width: '94%',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: 0,
-          borderRadius: 14,
-          overflowY: 'auto',
-          boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
-        }}
+        className="modal-container tool-dialog import-dialog"
       >
         <div className="import-dialog-top">
-          <div className="tool-dialog-header"><h3>{csvPreviewData ? 'Import preview' : 'Import entries'}</h3><button type="button" aria-label="Close import" onClick={onClose}>×</button></div>
-          {/* Mode Switcher */}
+          <div className="tool-dialog-header">
+            <h3>{csvPreviewData ? 'Import preview' : 'Import entries'}</h3>
+            <button type="button" aria-label="Close import" onClick={onClose}>×</button>
+          </div>
           {!csvPreviewData && (
-            <div style={{ display: 'flex', gap: 4, marginTop: 8, background: 'rgba(0,0,0,0.25)', padding: 3, borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)' }}>
-              <button
-                type="button"
-                onClick={() => setMode('expense')}
-                style={{
-                  flex: 1, padding: '5px 8px', borderRadius: 6, border: 'none',
-                  background: mode === 'expense' ? '#ffffff' : 'transparent',
-                  color: mode === 'expense' ? 'var(--accent-600)' : '#cbd5e1',
-                  fontSize: 10, fontWeight: 800, cursor: 'pointer', transition: 'all 0.15s ease',
-                  boxShadow: mode === 'expense' ? '0 2px 6px rgba(0,0,0,0.15)' : 'none',
-                }}
-              >
+            <div className="import-mode-tabs" role="tablist" aria-label="Import type">
+              <button type="button" role="tab" aria-selected={mode === 'expense'} className={mode === 'expense' ? 'is-active' : ''} onClick={() => setMode('expense')}>
                 Expenses
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('lending')}
-                style={{
-                  flex: 1, padding: '5px 8px', borderRadius: 6, border: 'none',
-                  background: mode === 'lending' ? '#ffffff' : 'transparent',
-                  color: mode === 'lending' ? 'var(--accent-600)' : '#cbd5e1',
-                  fontSize: 10, fontWeight: 800, cursor: 'pointer', transition: 'all 0.15s ease',
-                  boxShadow: mode === 'lending' ? '0 2px 6px rgba(0,0,0,0.15)' : 'none',
-                }}
-              >
+              <button type="button" role="tab" aria-selected={mode === 'lending'} className={mode === 'lending' ? 'is-active' : ''} onClick={() => setMode('lending')}>
                 Lend / borrow
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('bank')}
-                style={{
-                  flex: 1, padding: '5px 8px', borderRadius: 6, border: 'none',
-                  background: mode === 'bank' ? '#ffffff' : 'transparent',
-                  color: mode === 'bank' ? 'var(--accent-600)' : '#cbd5e1',
-                  fontSize: 10, fontWeight: 800, cursor: 'pointer', transition: 'all 0.15s ease',
-                  boxShadow: mode === 'bank' ? '0 2px 6px rgba(0,0,0,0.15)' : 'none',
-                }}
-              >
+              <button type="button" role="tab" aria-selected={mode === 'bank'} className={mode === 'bank' ? 'is-active' : ''} onClick={() => setMode('bank')}>
                 Bank statement
               </button>
             </div>
           )}
         </div>
 
-        {/* Body */}
-        <div style={{ padding: 12, flex: 1 }}>
+        <div className="import-dialog-body custom-scrollbar">
           {error && (
-            <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: 10.5, fontWeight: 700, marginBottom: 10 }}>
-              <i className="fas fa-exclamation-circle" style={{ marginRight: 6 }} /> {error}
+            <div className="import-banner is-error" role="alert">
+              {error}
             </div>
           )}
 
-          {/* Success Banner + Immediate Undo Option */}
           {successInfo && (
-            <div style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', marginBottom: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 800, color: '#10b981', marginBottom: 2 }}>
-                {successInfo.message}
+            <div className="import-success-card" role="status">
+              <div className="import-success-copy">
+                <strong>{successInfo.message}</strong>
+                <span>
+                  {[
+                    getImportModeLabel(successInfo.mode),
+                    successInfo.bankName,
+                    successInfo.fileName,
+                    successInfo.dateRange,
+                    formatImportTimestamp(successInfo.importedAt || successInfo.date),
+                  ].filter(Boolean).join(' · ')}
+                </span>
               </div>
-              <p style={{ margin: '0 0 8px', fontSize: 10, color: '#64748b' }}>
-                All records have been saved to your cloud database. You can undo this import anytime:
-              </p>
-              <button
-                type="button"
-                onClick={() => handleUndoBatch(successInfo)}
-                disabled={undoingBatchId === successInfo.batchId}
-                style={{
-                  padding: '5px 10px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)',
-                  background: 'rgba(239,68,68,0.1)', color: '#ef4444', fontSize: 10, fontWeight: 800,
-                  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5
-                }}
-              >
-                {undoingBatchId === successInfo.batchId ? <><i className="fas fa-spinner fa-spin" /> Undoing...</> : <><i className="fas fa-undo" /> ↩️ Undo Import Batch</>}
-              </button>
+              {hasRealDocIds(successInfo) && (
+                <button
+                  type="button"
+                  className="import-undo-btn"
+                  onClick={() => handleUndoBatch(successInfo)}
+                  disabled={undoingBatchId === successInfo.batchId}
+                >
+                  {undoingBatchId === successInfo.batchId ? 'Undoing…' : 'Undo'}
+                </button>
+              )}
             </div>
           )}
 
           {!csvPreviewData ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {/* Dropzone Card */}
+            <>
               <div className="stmt-dropzone">
                 {aiParsing ? (
                   <div className="stmt-parsing-box">
@@ -973,7 +955,7 @@ function isLendingDuplicateCheck(cand, existing) {
                     </h4>
                     <p>
                       {mode === 'bank'
-                        ? 'PDF, Excel (locked or unlocked), CSV, TSV, TXT, OFX, QIF, MT940, XML'
+                        ? 'Matches online/UPI expenses & lend/borrow entries · PDF, Excel, CSV, OFX, QIF, MT940, XML'
                         : 'CSV, PDF, Excel, Text, or Image'}
                     </p>
                     <div className="stmt-dropzone-meta">
@@ -1035,68 +1017,62 @@ function isLendingDuplicateCheck(cand, existing) {
                   </div>
                 </div>
               )}
-              {/* Previously AI-Converted Statements (Local Device Cache) */}
-              {cachedStatements && cachedStatements.length > 0 && (
-                <div style={{ background: 'var(--bg-subtle, #f8fafc)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: 10, padding: '8px 10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                    <div style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--accent-600)', display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <span>📋 AI Statement Cache</span>
-                      <span style={{ fontSize: 9, background: 'var(--accent-50)', color: 'var(--accent-700)', padding: '1px 5px', borderRadius: 10, fontWeight: 650 }}>
-                        {cachedStatements.length} saved
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 9, color: '#64748b', fontWeight: 600 }}>
-                      ⚡ Zero AI credits used
-                    </div>
-                  </div>
 
-                  <div className="custom-scrollbar" style={{ maxHeight: 110, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {cachedStatements && cachedStatements.length > 0 && (
+                <div className="import-section-box">
+                  <div className="import-section-toggle" style={{ cursor: 'default' }}>
+                    <span>AI statement cache ({cachedStatements.length})</span>
+                    <span className="import-section-toggle-meta">Zero credits</span>
+                  </div>
+                  <div className="import-cache-list custom-scrollbar">
                     {cachedStatements.map((c) => (
-                      <div key={c.id || c.fileName} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 8px', background: 'var(--bg-card, #ffffff)', borderRadius: 6, border: '1px solid var(--border-color, #e2e8f0)' }}>
-                        <div style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
-                          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-primary, #1e293b)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            📄 {c.fileName}
+                      <div key={c.id || c.fileName} className="import-cache-row">
+                        <div className="import-history-main">
+                          <div className="import-history-top">
+                            <span className={`import-mode-badge${c.mode === 'bank' ? ' is-bank' : c.mode === 'lending' ? ' is-lending' : ''}`}>
+                              {getImportModeLabel(c.mode || mode)}
+                            </span>
+                            <span className="import-history-title" title={c.fileName}>{c.fileName}</span>
                           </div>
-                          <div style={{ fontSize: 9, color: '#64748b' }}>
-                            {new Date(c.convertedDate).toLocaleDateString('en-IN')} • {c.recordCount} records ({c.mode || mode})
+                          <div className="import-history-meta">
+                            <span>{c.recordCount || c.items?.length || 0} records</span>
+                            <span>·</span>
+                            <span>{formatImportTimestamp(c.convertedDate)}</span>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center' }}>
+                        <div className="import-row-actions">
                           <button
                             type="button"
+                            className="import-chip-btn"
                             onClick={() => downloadConvertedCsv(c.items, c.fileName, c.mode || mode)}
-                            style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid #10b981', background: '#ecfdf5', color: '#059669', fontSize: 9, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 2 }}
-                            title="Download CSV"
                           >
-                            <i className="fas fa-download" style={{ fontSize: 8 }} /> CSV
+                            CSV
                           </button>
                           <button
                             type="button"
+                            className="import-chip-btn is-primary"
                             onClick={() => {
                               try {
                                 const targetMode = c.mode || mode
                                 setMode(targetMode)
-                                processExtractedItems(c.items, targetMode)
+                                processExtractedItems(c.items, targetMode, c.fileName || '')
                               } catch (err) {
                                 setError('Failed to load statement: ' + err?.message)
                               }
                             }}
-                            style={{ padding: '2px 7px', borderRadius: 4, border: 'none', background: 'var(--accent-600)', color: '#fff', fontSize: 9, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 2 }}
-                            title="Instantly re-import without AI"
                           >
-                            <i className="fas fa-bolt" style={{ fontSize: 8 }} /> Re-Import
+                            Re-import
                           </button>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
+                            className="import-chip-btn is-danger"
+                            aria-label={`Remove ${c.fileName}`}
+                            onClick={() => {
                               const updated = deleteCachedConvertedStatement(c)
                               setCachedStatements([...updated])
                             }}
-                            style={{ padding: '2px 5px', borderRadius: 4, border: 'none', background: 'transparent', color: '#ef4444', fontSize: 10, fontWeight: 800, cursor: 'pointer' }}
-                            title="Remove item"
                           >
-                            ✕
+                            ×
                           </button>
                         </div>
                       </div>
@@ -1106,170 +1082,168 @@ function isLendingDuplicateCheck(cand, existing) {
               )}
 
               {importHistory.length > 0 && (
-                <div style={{ borderTop: '1px solid var(--border-color, #e2e8f0)', paddingTop: 8 }}>
-                  <div
+                <div className="import-section-box">
+                  <button
+                    type="button"
+                    className="import-section-toggle"
+                    aria-expanded={showHistory}
                     onClick={() => setShowHistory((s) => !s)}
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', fontSize: 10.5, fontWeight: 800, color: 'var(--text-primary, #1e293b)' }}
                   >
-                    <span><i className="fas fa-history" style={{ color: 'var(--accent-600)', marginRight: 5 }} /> Recent CSV Imports ({importHistory.length})</span>
-                    <i className={`fas fa-chevron-${showHistory ? 'up' : 'down'}`} style={{ color: '#94a3b8', fontSize: 9 }} />
-                  </div>
+                    <span>Recent imports ({importHistory.length})</span>
+                    <span className="import-section-toggle-meta">{showHistory ? 'Hide' : 'Show'}</span>
+                  </button>
 
                   {showHistory && (
-                    <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 140, overflowY: 'auto' }} className="custom-scrollbar">
-                      {importHistory.map((batch) => (
-                        <div
-                          key={batch.batchId}
-                          style={{
-                            padding: '6px 8px', borderRadius: 6, background: 'var(--bg-subtle, #f8fafc)',
-                            border: '1px solid var(--border-color, #e2e8f0)', display: 'flex',
-                            justifyContent: 'space-between', alignItems: 'center', fontSize: 9.5
-                          }}
-                        >
-                          <div>
-                            <span style={{ fontWeight: 700, color: '#334155' }}>
-                              {batch.recordCount} records ({batch.mode})
-                            </span>
-                            <span style={{ color: '#94a3b8', marginLeft: 6 }}>
-                              {new Date(batch.importedAt).toLocaleDateString('en-IN')}
-                            </span>
+                    <div className="import-history-list custom-scrollbar">
+                      {importHistory.map((batch) => {
+                        const label = batch.fileName || batch.bankName || `${getImportModeLabel(batch.mode)} import`
+                        const countText = batch.count > 0
+                          ? `${batch.count} ${getImportRecordNoun(batch.mode, batch.count)}`
+                          : `${batch.docIds?.length || 0} batch`
+                        return (
+                          <div key={batch.batchId} className="import-history-row">
+                            <div className="import-history-main">
+                              <div className="import-history-top">
+                                <span className={`import-mode-badge${batch.mode === 'bank' ? ' is-bank' : batch.mode === 'lending' ? ' is-lending' : ''}`}>
+                                  {getImportModeLabel(batch.mode)}
+                                </span>
+                                <span className="import-history-title" title={label}>{label}</span>
+                              </div>
+                              <div className="import-history-meta">
+                                <span>{countText}</span>
+                                {batch.dateRange && <><span>·</span><span>{batch.dateRange}</span></>}
+                                <span>·</span>
+                                <span>{formatImportTimestamp(batch.importedAt || batch.date)}</span>
+                              </div>
+                            </div>
+                            <div className="import-row-actions">
+                              {batch.canUndo ? (
+                                <button
+                                  type="button"
+                                  className="import-undo-btn"
+                                  onClick={() => handleUndoBatch(batch)}
+                                  disabled={undoingBatchId === batch.batchId}
+                                >
+                                  {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo'}
+                                </button>
+                              ) : (
+                                <span className="import-legacy-note" title="Imported before exact batch undo tracking">Legacy</span>
+                              )}
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleUndoBatch(batch)}
-                            disabled={undoingBatchId === batch.batchId}
-                            style={{
-                              padding: '2px 6px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.3)',
-                              background: 'rgba(239,68,68,0.08)', color: '#ef4444', fontSize: 9, fontWeight: 800,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {undoingBatchId === batch.batchId ? 'Undoing...' : 'Undo'}
-                          </button>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
                 </div>
               )}
-            </div>
+            </>
           ) : (
-            <div>
-              {/* Restored Draft Informational Banner */}
-              <div style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--accent-50)', border: '1px solid var(--accent-200)', color: 'var(--accent-700)', fontSize: 10, fontWeight: 650, marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Restored previous import preview draft.</span>
+            <>
+              <div className="import-banner is-info">
+                <span>
+                  {csvPreviewData.fileName ? `Preview: ${csvPreviewData.fileName}` : 'Preview ready'}
+                  {' · '}{csvPreviewData.items.length} rows
+                </span>
                 <button
                   type="button"
+                  className="import-chip-btn"
                   onClick={() => {
                     importTaskQueue.clearDraftPreview(mode)
                     setCsvPreviewData(null)
+                    setSourceFileName('')
                   }}
-                  style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid var(--accent-300)', background: 'var(--bg-card)', color: 'var(--accent-700)', fontSize: 9.5, fontWeight: 650, cursor: 'pointer' }}
                 >
-                  Select New File
+                  Change file
                 </button>
               </div>
 
-              {/* Intelligent Duplicate Warning Banner */}
               {csvPreviewData.duplicateCount > 0 && (
-                <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', color: '#d97706', fontSize: 10.5, fontWeight: 700, marginBottom: 10 }}>
-                  <i className="fas fa-exclamation-triangle" style={{ marginRight: 6 }} />
-                  Detected {csvPreviewData.duplicateCount} duplicate record(s) matching your existing data — auto-unchecked by default to prevent duplicates!
+                <div className="import-banner is-warning">
+                  {csvPreviewData.duplicateCount} duplicate {csvPreviewData.duplicateCount === 1 ? 'record' : 'records'} auto-unchecked.
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 800, cursor: 'pointer', color: 'var(--text-primary, #1e293b)' }}>
+              <div className="import-preview-head">
+                <label className="import-preview-select">
                   <input
                     type="checkbox"
                     checked={allSelected}
                     onChange={(e) => toggleSelectAll(e.target.checked)}
-                    style={{ accentColor: 'var(--accent-600)', width: 15, height: 15 }}
                   />
-                  Select All ({selectedCount} / {csvPreviewData.items.length})
+                  Select all ({selectedCount} / {csvPreviewData.items.length})
                 </label>
                 <button
                   type="button"
+                  className="import-link-danger"
                   onClick={() => {
                     importTaskQueue.clearDraftPreview(mode)
                     setCsvPreviewData(null)
+                    setSourceFileName('')
                   }}
-                  style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: 10.5, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
                 >
-                  ✕ Change / Pick New File
+                  Discard preview
                 </button>
               </div>
 
-              {/* Preview List */}
-              <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }} className="custom-scrollbar">
+              <div className="import-preview-list custom-scrollbar">
                 {csvPreviewData.items.map((item, idx) => (
                   <div
                     key={item.id}
                     onClick={() => toggleItem(item.id)}
-                    style={{
-                      padding: '8px 10px', borderRadius: 8,
-                      border: item.selected ? '1.5px solid var(--accent-600)' : '1px solid var(--border-color, #e2e8f0)',
-                      background: item.isDuplicate ? 'rgba(245,158,11,0.06)' : (item.selected ? 'var(--accent-50)' : 'var(--bg-subtle)'),
-                      cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, fontSize: 11
-                    }}
+                    className={`import-preview-card${item.isDuplicate ? ' is-dup' : item.selected ? ' is-selected' : ''}`}
                   >
                     <input
                       type="checkbox"
                       checked={item.selected}
                       onChange={() => {}}
-                      style={{ accentColor: 'var(--accent-600)', width: 15, height: 15 }}
+                      aria-label={`Select row ${idx + 1}`}
                     />
-                    <div style={{ flex: 1, overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: 'var(--text-primary, #1e293b)' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--accent-700)', background: 'var(--accent-50)', padding: '1px 5px', borderRadius: 4, flexShrink: 0 }}>
-                            Sl. {idx + 1}
-                          </span>
-                          {mode === 'expense' ? item.category : mode === 'bank' ? (item.bank || 'Bank') : item.person}
-                          {item.isDuplicate && (
-                            <span style={{ fontSize: 8.5, fontWeight: 800, color: '#d97706', background: 'rgba(245,158,11,0.15)', padding: '2px 6px', borderRadius: 99, border: '1px solid rgba(245,158,11,0.3)' }}>
-                              ⚠️ Duplicate (Unchecked)
-                            </span>
-                          )}
+                    <div className="import-preview-main">
+                      <div className="import-preview-top">
+                        <span className="import-preview-title">
+                          <span className="import-preview-idx">#{idx + 1}</span>
+                          <span>{mode === 'expense' ? item.category : mode === 'bank' ? (item.bank || 'Bank') : item.person}</span>
+                          {item.isDuplicate && <span className="import-preview-dup">Duplicate</span>}
                         </span>
-                        <span>₹{item.amount || item.debit || item.credit || 0}</span>
+                        <span className="import-preview-amt">₹{Number(item.amount || item.debit || item.credit || 0).toLocaleString('en-IN')}</span>
                       </div>
-                      <div style={{ fontSize: 9.5, color: '#64748b', marginTop: 2, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span>📅 {item.date}</span>
-                        {mode === 'expense' && <span>👤 {item.forWhom}</span>}
-                        {mode === 'lending' && <span>🔄 {item.type}</span>}
+                      <div className="import-preview-meta">
+                        <span>{item.date}</span>
+                        {mode === 'expense' && <span>{item.forWhom}</span>}
+                        {mode === 'lending' && <span>{item.type}</span>}
                         {mode === 'bank' && (
                           <>
-                            {item.description && <span>📝 {item.description}</span>}
-                            {item.debit > 0 && <span style={{ color: '#ef4444' }}>🔻 Debit: ₹{item.debit}</span>}
-                            {item.credit > 0 && <span style={{ color: '#10b981' }}>🟢 Credit: ₹{item.credit}</span>}
-                            {item.balance > 0 && <span>🏦 Bal: ₹{item.balance}</span>}
+                            {item.description && <span>{item.description}</span>}
+                            {item.debit > 0 && <span style={{ color: 'var(--fin-negative)' }}>Dr ₹{Number(item.debit).toLocaleString('en-IN')}</span>}
+                            {item.credit > 0 && <span style={{ color: 'var(--fin-positive)' }}>Cr ₹{Number(item.credit).toLocaleString('en-IN')}</span>}
+                            {item.balance > 0 && <span>Bal ₹{Number(item.balance).toLocaleString('en-IN')}</span>}
                           </>
                         )}
-                        {item.remarks && <span>💬 {item.remarks}</span>}
+                        {item.remarks && <span>{item.remarks}</span>}
                       </div>
                     </div>
                   </div>
                 ))}
               </div>
-
-              {/* Confirm Import Action */}
-              <button
-                type="button"
-                onClick={handleConfirmImport}
-                disabled={importing || selectedCount === 0}
-                style={{
-                  width: '100%', padding: 11, background: 'linear-gradient(135deg, #10b981, #059669)',
-                  color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 800,
-                  cursor: importing || selectedCount === 0 ? 'not-allowed' : 'pointer',
-                  marginTop: 12, boxShadow: '0 4px 12px rgba(16,185,129,0.3)'
-                }}
-              >
-                {importing ? <><i className="fas fa-spinner fa-spin" style={{ marginRight: 6 }} /> Importing Records...</> : <><i className="fas fa-file-import" style={{ marginRight: 6 }} /> Import {selectedCount} Selected Record(s)</>}
-              </button>
-            </div>
+            </>
           )}
         </div>
+
+        {csvPreviewData && (
+          <div className="import-dialog-footer">
+            <button
+              type="button"
+              className="import-confirm-btn"
+              onClick={handleConfirmImport}
+              disabled={importing || selectedCount === 0}
+            >
+              {importing
+                ? 'Importing records…'
+                : `Import ${selectedCount} ${getImportRecordNoun(mode, selectedCount)}`}
+            </button>
+          </div>
+        )}
       </div>
     </div>,
     document.body

@@ -6,6 +6,7 @@
 import { db } from '../firebase'
 import { collection, getDocs, getDocsFromCache, getDoc, getDocFromCache, query, where, deleteDoc, doc, addDoc, updateDoc, Timestamp, writeBatch } from 'firebase/firestore'
 import { saveSnapshot, loadSnapshot, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
+import { extractHistoryMeta } from '../utils/transactionHistory'
 
 export function parseSafeDate(d) {
   if (!d) return new Date()
@@ -74,6 +75,7 @@ function toRecord(data, parentDocId = null) {
     balance,
     userId: data.userId || data.uid || '',
     searchStr: `${dateObj.getDate()}/${dateObj.getMonth() + 1}/${dateObj.getFullYear()} ${desc} ${bank} ${debit} ${credit} ${balance}`.toLowerCase(),
+    ...extractHistoryMeta(data),
   }
 }
 
@@ -218,6 +220,7 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
   // Chunk items into batches of 300 to stay well under 1MB document limit
   const CHUNK_SIZE = 300
   let docCount = 0
+  const docIds = []
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -245,11 +248,12 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
       items: formattedItems,
     }
 
-    await addDoc(collection(db, 'bankTransactions'), payload)
+    const docRef = await addDoc(collection(db, 'bankTransactions'), payload)
+    if (docRef?.id) docIds.push(docRef.id)
     docCount++
   }
 
-  return { success: true, docCount }
+  return { success: true, docCount, docIds }
 }
 
 /**

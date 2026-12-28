@@ -10,7 +10,9 @@ import { db, auth } from '../firebase'
 import { collection, getDocs, query, where, writeBatch, doc, addDoc, Timestamp, deleteDoc } from 'firebase/firestore'
 import { saveSnapshot, loadSnapshot, invalidateSnapshot } from '../api/localCache'
 import { showConfirm } from './CustomDialogModal'
-import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, parseSafeDate } from '../api/bankTransactions'
+import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, saveBankTransactionsBatch, parseSafeDate } from '../api/bankTransactions'
+import { appendTransactionHistory } from '../utils/transactionHistory'
+import { appendImportHistoryEntry, buildImportHistoryEntry } from '../utils/importHistory'
 
 import {
   parsePdfWithGemini, MAX_PDF_SIZE_BYTES,
@@ -684,33 +686,18 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
           })
         })
 
-        // Write to Firestore in smaller chunks of 200 with fallback for reliability
-        const batchSize = 200
-        const totalChunks = Math.ceil(firestoreItems.length / batchSize)
-        for (let i = 0; i < firestoreItems.length; i += batchSize) {
-          const chunkNum = Math.floor(i / batchSize) + 1
-          const chunk = firestoreItems.slice(i, i + batchSize)
-          const pct = Math.round((chunkNum / totalChunks) * 100)
-          updateProgress(pct, `Saving bank transactions (Batch ${chunkNum} of ${totalChunks})...`)
-
-          try {
-            const batch = writeBatch(db)
-            chunk.forEach((docData) => {
-              const docRef = doc(collection(db, 'bankTransactions'))
-              batch.set(docRef, docData)
-            })
-            await batch.commit()
-          } catch (batchErr) {
-            // Fallback to individual addDoc calls if batch commit encounters limits
-            for (const docData of chunk) {
-              try {
-                await addDoc(collection(db, 'bankTransactions'), docData)
-              } catch (singleErr) {
-                // quiet log
-              }
-            }
-          }
-        }
+        updateProgress(50, `Saving ${selectedItems.length} bank transactions…`)
+        const bankName = selectedItems[0]?.bank || 'Bank'
+        const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName)
+        const docIds = res?.docIds || []
+        const batchEntry = buildImportHistoryEntry({
+          mode: 'bank',
+          items: selectedItems,
+          docIds,
+          fileName: csvPreviewData.filename || '',
+          bankName,
+        })
+        appendImportHistoryEntry(batchEntry, currentUid)
 
         // Record successful CSV import timestamp
         recordCsvImportSuccess()
@@ -719,7 +706,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         setAllRecords(combined)
         saveSnapshot('bank', combined, currentUid)
         setCsvPreviewData(null)
-        setImportSuccess(`✔ Successfully imported ${selectedItems.length} bank transactions!`)
+        setImportSuccess(`Imported ${selectedItems.length} bank ${selectedItems.length === 1 ? 'transaction' : 'transactions'}${csvPreviewData.filename ? ` from ${csvPreviewData.filename}` : ''}.`)
+        onMergeComplete?.()
         return combined
       },
     })
@@ -779,15 +767,32 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         return
       }
 
+      const mergeAt = new Date().toISOString()
+      const editorEmail = auth?.currentUser?.email || ''
+      const histById = new Map()
+
       // Perform Firestore batch updates
       const batchSize = 200
       for (let i = 0; i < matching.length; i += batchSize) {
         const chunk = matching.slice(i, i + batchSize)
         const batch = writeBatch(db)
         chunk.forEach((rec) => {
+          const hist = appendTransactionHistory('bank', rec, { bank: target }, {
+            at: mergeAt,
+            by: editorEmail,
+            source: 'merge',
+            action: 'updated',
+          })
+          histById.set(rec.id, hist)
           if (rec.id && !rec.id.startsWith('imported_')) {
             const docRef = doc(db, 'bankTransactions', rec.id)
-            batch.update(docRef, { bank: target })
+            batch.update(docRef, {
+              bank: target,
+              createdAt: hist.createdAt,
+              updatedAt: hist.updatedAt,
+              editCount: hist.editCount,
+              editHistory: hist.editHistory,
+            })
           }
         })
         await batch.commit()
@@ -805,9 +810,19 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       // Update local state & snapshot
       const updatedRecords = (allRecords || []).map((r) => {
         if (r.bank.toLowerCase() === src.toLowerCase()) {
+          const hist = histById.get(r.id) || appendTransactionHistory('bank', r, { bank: target }, {
+            at: mergeAt,
+            by: editorEmail,
+            source: 'merge',
+            action: 'updated',
+          })
           return {
             ...r,
             bank: target,
+            createdAt: hist.createdAt,
+            updatedAt: hist.updatedAt,
+            editCount: hist.editCount,
+            editHistory: hist.editHistory,
             searchStr: `${r.date.toLocaleDateString('en-IN')} ${r.description || ''} ${target} ${r.debit || ''} ${r.credit || ''} ${r.balance || ''}`.toLowerCase(),
           }
         }

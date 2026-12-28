@@ -24,10 +24,38 @@ for (const href of [
 
 
 
+const PRELOAD_RELOAD_KEY = 'wv_preload_reload_at'
+
+// Recover cleanly if an older open tab tries to lazy-load a chunk removed by a newer deployment.
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY) || 0)
+    if (Date.now() - last < 60_000) return
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return
+  }
+  event.preventDefault()
+  const url = new URL(window.location.href)
+  url.searchParams.set('wv_r', String(Date.now()))
+  const cleanCaches = 'caches' in window
+    ? caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('walletvibe-cache-')).map((k) => caches.delete(k)))).catch(() => {})
+    : Promise.resolve()
+  cleanCaches.finally(() => window.location.replace(url.toString()))
+})
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/service-worker.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        // Proactively check for new app deployments whenever the app returns to foreground.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {})
+          }
+        })
+      })
       .catch(() => {})
   })
 }

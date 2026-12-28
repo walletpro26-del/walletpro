@@ -31,6 +31,7 @@ import EntryDrawer from './components/EntryDrawer'
 import TransactionList from './components/TransactionList'
 import OverviewStats from './components/OverviewStats'
 import { buildExpenseStatDetail, buildLendingStatDetail } from './utils/overviewStats'
+import { appendTransactionHistory, initTransactionHistory } from './utils/transactionHistory'
 import TransactionSearch from './components/TransactionSearch'
 import { getDefaultScopesForTab } from './utils/transactionSearch'
 import {
@@ -90,6 +91,23 @@ export default function App() {
   const [isAppLocked, setIsAppLocked] = useState(false)
   const [lockSyncReady, setLockSyncReady] = useState(false)
   const [lockConfigVersion, setLockConfigVersion] = useState(0)
+  const [bootLockHint] = useState(() => {
+    try {
+      const lastUid = localStorage.getItem('wv_last_uid') || ''
+      const lastEmail = localStorage.getItem('wv_last_email') || ''
+      const cfg = lastUid ? readAppLockConfig(lastUid) : null
+      if (lastUid && cfg?.enabled) {
+        return { uid: lastUid, email: lastEmail, name: lastEmail ? lastEmail.split('@')[0] : '' }
+      }
+    } catch {}
+    return null
+  })
+  const bootLockUser = useMemo(
+    () => (bootLockHint ? { loggedIn: true, ...bootLockHint } : null),
+    [bootLockHint]
+  )
+  const [preUnlockedUid, setPreUnlockedUid] = useState('')
+  const preUnlockedUidRef = useRef('')
   const biometricPromptActiveRef = useRef(false)
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
@@ -311,7 +329,8 @@ export default function App() {
         })
         const localLock = readAppLockConfig(state.uid)
         const knownNoLock = !localLock && hasConfirmedNoCloudAppLock(state.uid)
-        setIsAppLocked(Boolean(localLock?.enabled))
+        const alreadyUnlockedThisBoot = preUnlockedUidRef.current === state.uid
+        setIsAppLocked(Boolean(localLock?.enabled) && !alreadyUnlockedThisBoot)
         setLockSyncReady(Boolean(localLock || knownNoLock))
         clearAppHidden()
         setAuthState(state)
@@ -325,6 +344,8 @@ export default function App() {
           setBankRecords([])
           setStats({ expense: computeExpenseStatsLocally([]), lending: computeLendingStatsLocally([]) })
         }
+        preUnlockedUidRef.current = ''
+        setPreUnlockedUid('')
         setIsAppLocked(false)
         setLockSyncReady(true)
         clearAppHidden()
@@ -375,7 +396,8 @@ export default function App() {
     }
   }, [authState.loggedIn, authState.uid])
 
-  const appUiReady = authReady && (!authState.loggedIn || lockSyncReady)
+  const showingBootLock = !authReady && Boolean(bootLockUser) && preUnlockedUid !== bootLockUser.uid
+  const appUiReady = showingBootLock || (authReady && (!authState.loggedIn || lockSyncReady))
 
   // Fade out startup loader only after React has painted the ready view (prevents blank frame flicker)
   useEffect(() => {
@@ -699,18 +721,40 @@ export default function App() {
     if (isUpdate) {
       const updatedDate = parseSafeDate(data.date)
       const numericAmount = parseFloat(data.amount) || 0
+      const prevRecord = allExpenses.find((e) => e.id === data.id) || {}
+      const historyMeta = appendTransactionHistory('expense', prevRecord, {
+        ...data,
+        amount: numericAmount,
+      }, {
+        by: authState.email || auth?.currentUser?.email || '',
+        source: 'app',
+      })
+      const savePayload = {
+        ...data,
+        ...historyMeta,
+        _prevRecord: prevRecord,
+        _historyComputed: true,
+      }
       setAllExpenses((prev) => {
-        const updated = prev.map((e) => (e.id === data.id ? { ...e, ...data, amount: numericAmount, dateObj: updatedDate } : e))
+        const updated = prev.map((e) => (e.id === data.id ? {
+          ...e,
+          ...data,
+          fileName: data.fileName || data.existingFileName || e.fileName || '',
+          mimeType: data.mimeType || data.existingMimeType || e.mimeType || '',
+          ...historyMeta,
+          amount: numericAmount,
+          dateObj: updatedDate,
+        } : e))
         updated.sort((a, b) => b.dateObj - a.dateObj)
         setRecentExpenses(updated.slice(0, 20))
         setStats((prevStats) => ({ ...prevStats, expense: computeExpenseStatsLocally(updated) }))
         return updated
       })
       setEditExpense(null)
-      showToast('Expense updated!')
+      showToast(historyMeta.changes.length ? 'Expense updated · timeline logged' : 'Expense saved')
 
       try {
-        const result = await updateExpense(data.id, data, activeUid)
+        const result = await updateExpense(data.id, savePayload, activeUid)
         if (result?.offline) {
           showToast('✔ Saved offline — will sync when online', true)
         }
@@ -720,6 +764,10 @@ export default function App() {
     } else {
       const tempId = `exp_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       const newDate = parseSafeDate(data.date)
+      const historyMeta = initTransactionHistory({
+        by: authState.email || auth?.currentUser?.email || '',
+        source: 'app',
+      })
       const optimisticItem = {
         id: tempId,
         date: newDate.toISOString(),
@@ -737,6 +785,7 @@ export default function App() {
         fileData: data.fileData || null,
         receipt: data.fileData ? 'inline' : '',
         _createdLocalAt: Date.now(),
+        ...historyMeta,
       }
 
       setAllExpenses((prev) => {
@@ -750,7 +799,7 @@ export default function App() {
       showToast('Expense saved!')
 
       try {
-        const result = await addExpense(data, activeUid)
+        const result = await addExpense({ ...data, ...historyMeta }, activeUid)
         if (result?.id && result.id !== tempId) {
           setAllExpenses((prev) =>
             prev.map((e) => (e.id === tempId ? { ...e, id: result.id, _createdLocalAt: Date.now() } : e))
@@ -819,8 +868,33 @@ export default function App() {
       const numericAmount = parseFloat(payload.amount) || 0
       const nextType = payload.type || payload.lendType || 'Lend'
       const nextLabel = getLendingLabel(nextType)
+      const prevRecord = allLending.find((l) => l.id === payload.id) || {}
+      const historyMeta = appendTransactionHistory('lending', prevRecord, {
+        ...payload,
+        type: nextType,
+        amount: numericAmount,
+      }, {
+        by: authState.email || auth?.currentUser?.email || '',
+        source: 'app',
+      })
+      const savePayload = {
+        ...payload,
+        ...historyMeta,
+        _prevRecord: prevRecord,
+        _historyComputed: true,
+      }
       setAllLending((prev) => {
-        let updated = prev.map((l) => (l.id === payload.id ? { ...l, ...payload, type: nextType, label: nextLabel, amount: numericAmount, dateObj: updatedDate } : l))
+        let updated = prev.map((l) => (l.id === payload.id ? {
+          ...l,
+          ...payload,
+          fileName: payload.fileName || payload.existingFileName || l.fileName || '',
+          mimeType: payload.mimeType || payload.existingMimeType || l.mimeType || '',
+          ...historyMeta,
+          type: nextType,
+          label: nextLabel,
+          amount: numericAmount,
+          dateObj: updatedDate,
+        } : l))
         if (shouldPropagate) {
           updated = applyContactToRecords(updated, payload.person, { mobileNo: cleanMobile, email: cleanEmail }, { mode: propagationMode, contactUpdatedAt }).updated
         }
@@ -830,10 +904,10 @@ export default function App() {
         return updated
       })
       setEditLending(null)
-      showToast('Record updated!')
+      showToast(historyMeta.changes.length ? 'Record updated · timeline logged' : 'Record saved')
 
       try {
-        const result = await updateLending(payload.id, payload, activeUid)
+        const result = await updateLending(payload.id, savePayload, activeUid)
         if (shouldPropagate) {
           propagatePersonContact(payload.person, { mobileNo: cleanMobile, email: cleanEmail }, activeUid, {
             mode: propagationMode,
@@ -851,6 +925,10 @@ export default function App() {
       const tempId = `lend_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       const newDate = parseSafeDate(payload.date)
       const nextType = payload.type || payload.lendType || 'Lend'
+      const historyMeta = initTransactionHistory({
+        by: authState.email || auth?.currentUser?.email || '',
+        source: 'app',
+      })
       const optimisticItem = {
         id: tempId,
         date: newDate.toISOString(),
@@ -874,6 +952,7 @@ export default function App() {
         isLend: true,
         sheet: 'lending',
         _createdLocalAt: Date.now(),
+        ...historyMeta,
       }
 
       setAllLending((prev) => {
@@ -890,7 +969,7 @@ export default function App() {
       showToast('Record saved!')
 
       try {
-        const result = await addLending(payload, activeUid)
+        const result = await addLending({ ...payload, ...historyMeta }, activeUid)
         if (result?.id && result.id !== tempId) {
           setAllLending((prev) =>
             prev.map((l) => (l.id === tempId ? { ...l, id: result.id, _createdLocalAt: Date.now() } : l))
@@ -977,8 +1056,10 @@ export default function App() {
     }
   }
 
-  async function handleLogout({ resetAppLock = false } = {}) {
-    const uid = authState.uid
+  async function handleLogout({ resetAppLock = false, uidOverride = '' } = {}) {
+    const uid = uidOverride || authState.uid
+    preUnlockedUidRef.current = ''
+    setPreUnlockedUid('')
     clearDeviceSession()
     if (resetAppLock && uid) {
       await resetCloudAppLock(uid, { timeoutMs: 2000 })
@@ -1011,6 +1092,38 @@ export default function App() {
   void buildExpenseStatDetail
   void buildLendingStatDetail
 
+  // Show the App Lock screen on Frame 1 before Firebase finishes IndexedDB boot
+  // when this device already has an enabled local lock config for the last signed-in account.
+  // Zero financial data is rendered until Firebase Auth confirms the exact same uid.
+  if (showingBootLock) {
+    return (
+      <AppLockScreen
+        key={`lock-${bootLockUser.uid}`}
+        user={bootLockUser}
+        configVersion={lockConfigVersion}
+        onUnlock={() => {
+          clearAppHidden()
+          preUnlockedUidRef.current = bootLockUser.uid
+          setPreUnlockedUid(bootLockUser.uid)
+        }}
+        onForgotPinLogout={() => handleLogout({ resetAppLock: true, uidOverride: bootLockUser.uid })}
+        onBiometricPromptChange={(active) => {
+          biometricPromptActiveRef.current = active
+        }}
+      />
+    )
+  }
+
+  // If the user unlocked via fingerprint/PIN while Firebase Auth was still settling,
+  // hold a clean brand spinner instead of flashing blank white.
+  if (!authReady && bootLockUser && preUnlockedUid === bootLockUser.uid) {
+    return (
+      <main className="app-lock-screen" role="status" aria-label="Opening WalletVibe">
+        <span aria-hidden="true" className="view-loading-spinner" />
+      </main>
+    )
+  }
+
   // The launch background stays visible until authentication and cloud lock sync resolve.
   if (!authReady) {
     return null
@@ -1033,10 +1146,13 @@ export default function App() {
   if (isAppLocked) {
     return (
       <AppLockScreen
+        key={`lock-${authState.uid}`}
         user={authState}
         configVersion={lockConfigVersion}
         onUnlock={() => {
           clearAppHidden()
+          preUnlockedUidRef.current = authState.uid
+          setPreUnlockedUid(authState.uid)
           setIsAppLocked(false)
         }}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true })}
@@ -1412,6 +1528,7 @@ export default function App() {
             <TransactionModal
               item={selectedTxn}
               allLending={allLending}
+              bankRecords={bankRecords}
               onClose={() => setSelectedTxn(null)}
               onEdit={handleEdit}
               onDelete={handleDelete}

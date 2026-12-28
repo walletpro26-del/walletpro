@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { serveAndroidRelease } from '../netlify/functions/android-release.js'
 import { markAndroidUpdateNotified, shouldNotifyAndroidUpdate } from '../src/utils/androidRelease.js'
 import manifest from '../twa-manifest.json' with { type: 'json' }
@@ -48,4 +49,23 @@ test('Android update notification deduplication notifies once per versionCode', 
   assert.equal(shouldNotifyAndroidUpdate(112, storage), false)
   assert.equal(shouldNotifyAndroidUpdate(114, storage), true)
   assert.equal(shouldNotifyAndroidUpdate(0, storage), false)
+})
+
+test('web and Android update surfaces stay synchronized and handle cold notification launches', () => {
+  const versionJson = JSON.parse(readFileSync(new URL('../public/version.json', import.meta.url), 'utf8'))
+  const gradle = readFileSync(new URL('../app/build.gradle', import.meta.url), 'utf8')
+  const sw = readFileSync(new URL('../public/service-worker.js', import.meta.url), 'utf8')
+  const androidReleaseSrc = readFileSync(new URL('../src/utils/androidRelease.js', import.meta.url), 'utf8')
+  const updateBannerSrc = readFileSync(new URL('../src/components/UpdateBanner.jsx', import.meta.url), 'utf8')
+
+  assert.equal(versionJson.version, manifest.appVersionName)
+  assert.equal(manifest.appVersion, manifest.appVersionName)
+  assert.match(gradle, new RegExp(`versionCode\\s+${manifest.appVersionCode}\\b`))
+  assert.match(gradle, new RegExp(`versionName\\s+"${manifest.appVersionName.replace(/\./g, '\\.')}"`))
+  assert.match(sw, /walletvibe-cache-v(?:5[4-9]|[6-9]\d+)/)
+  assert.match(androidReleaseSrc, /wv_android_version_code_last/)
+  assert.match(androidReleaseSrc, /isStandaloneAndroid\(\)/)
+  assert.match(updateBannerSrc, /app-update-stack/)
+  assert.match(updateBannerSrc, /window\.addEventListener\('focus', check\)/)
+  assert.match(updateBannerSrc, /window\.addEventListener\('focus', handleRoutineCheck\)/)
 })
