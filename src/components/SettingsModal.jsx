@@ -32,12 +32,18 @@ import {
   readAllDefaultVizModes,
   saveDefaultVizMode,
 } from './StatBreakdownViz'
+import {
+  buildRankedPaymentModeOptions,
+  readDefaultPaymentMode,
+  saveDefaultPaymentMode,
+} from '../utils/paymentModes'
 
-export default function SettingsModal({ auth, subscription, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
+export default function SettingsModal({ auth, subscription, paymentModeCounts = {}, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
   const dialogRef = useToolDialog(onClose)
   const [theme, setTheme] = useState(localStorage.getItem('wv_theme') || localStorage.getItem('wp_theme') || 'light')
   const [currency, setCurrency] = useState(localStorage.getItem('wv_currency') || localStorage.getItem('wp_currency') || '₹')
   const [startScreen, setStartScreen] = useState(localStorage.getItem('wv_startScreen') || localStorage.getItem('wp_startScreen') || 'expense')
+  const [defaultPaymentMode, setDefaultPaymentMode] = useState(() => readDefaultPaymentMode())
   const [defaultCharts, setDefaultCharts] = useState(() => readAllDefaultVizModes())
   const [gasUrl, setGasUrl] = useState(localStorage.getItem('wv_gas_url') || localStorage.getItem('wp_gas_url') || import.meta.env.VITE_GAS_URL || '')
   const [geminiApiKey, setGeminiApiKey] = useState(
@@ -323,6 +329,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
       localStorage.removeItem('wv_last_active_tab')
     }
     localStorage.setItem('wv_startScreen', startScreen)
+    saveDefaultPaymentMode(defaultPaymentMode)
     Object.entries(defaultCharts).forEach(([scope, mode]) => {
       saveDefaultVizMode(scope, mode)
     })
@@ -335,7 +342,7 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
       localStorage.removeItem('wv_custom_gemini_api_key')
     }
     document.documentElement.setAttribute('data-theme', theme)
-    onSave?.({ theme, currency, startScreen, gasUrl, geminiApiKey })
+    onSave?.({ theme, currency, startScreen, defaultPaymentMode, gasUrl, geminiApiKey })
     onClose()
   }
 
@@ -477,6 +484,18 @@ export default function SettingsModal({ auth, subscription, onClose, onSave, onM
                   <option value="bank">Bank History</option>
                   <option value="reports">Reports</option>
                 </AppSelect>
+              </div>
+              <div className="settings-row">
+                <span id="settings-paymode-label">Default payment type</span>
+                <AppSelect
+                  ariaLabelledBy="settings-paymode-label"
+                  value={defaultPaymentMode}
+                  onChange={setDefaultPaymentMode}
+                  options={buildRankedPaymentModeOptions(paymentModeCounts, [], defaultPaymentMode)}
+                  searchable
+                  align="end"
+                  minWidth={172}
+                />
               </div>
             </section>
 

@@ -7,14 +7,20 @@ import { auth } from '../firebase'
 import { saveExpensesBatch, getAllExpenses, deleteExpense, invalidateExpenseInMemoryCache } from '../api/expenses'
 import { saveLendingBatch, getAllLending, deleteLending, invalidateLendingInMemoryCache } from '../api/lending'
 import { saveBankTransactionsBatch, fetchBankTransactionsFromFirestore, deleteBankTransaction, invalidateBankInMemoryCache } from '../api/bankTransactions'
+import { syncImportHistoryFromCloud } from '../api/importBatches'
 import { loadSnapshot, invalidateSnapshot } from '../api/localCache'
 import {
   appendImportHistoryEntry,
   buildImportHistoryEntry,
+  detectFileTypeLabel,
+  formatBatchBankLabel,
+  formatFileSize,
+  formatGatewayBadge,
   formatImportTimestamp,
   getImportModeLabel,
   getImportRecordNoun,
   hasRealDocIds,
+  isWithinUndoWindow,
   loadImportHistory,
   removeImportHistoryEntry,
 } from '../utils/importHistory'
@@ -25,7 +31,8 @@ import {
 } from '../api/pdfExtractor'
 import { checkCsvRateLimit, recordCsvImportSuccess, getCsvImportStats } from '../api/csvRateLimit'
 import StatementPasswordPrompt from './StatementPasswordPrompt.jsx'
-import { matchImportDuplicates } from '../utils/bankStatementParsers.js'
+import { assessBankImportConfirmation, detectPaymentApp, isUnknownBankName, matchImportDuplicates, resolveRealBankName, summarizeBanks } from '../utils/bankStatementParsers.js'
+import ImportBankConfirmBar from './ImportBankConfirmBar.jsx'
 import { normalizePersonName } from '../api/entityNormalizer'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
 import { showAlert } from './CustomDialogModal'
@@ -66,6 +73,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
   const [importHistory, setImportHistory] = useState([])
   const [undoingBatchId, setUndoingBatchId] = useState(null)
   const [sourceFileName, setSourceFileName] = useState('')
+  const [sourceFileMeta, setSourceFileMeta] = useState({ fileSize: 0, fileType: '', formatLabel: '' })
 
   // Subscribe to background importTaskQueue for real-time updates across modal closes
   useEffect(() => {
@@ -103,7 +111,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
 
   // Load existing records for duplicate detection + load import history
   useEffect(() => {
-    const activeUid = auth?.currentUser?.uid || ''
+    const activeUid = auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
     async function loadData() {
       try {
         const cachedExp = loadSnapshot('expenses', activeUid) || loadSnapshot('expenses') || []
@@ -125,8 +133,15 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
         // quiet fallback
       }
     }
+    let active = true
     loadData()
     setImportHistory(loadImportHistory(activeUid))
+    if (activeUid) {
+      syncImportHistoryFromCloud(activeUid, isAdmin).then((merged) => {
+        if (active) setImportHistory(merged)
+      })
+    }
+    return () => { active = false }
   }, [])
 
   function downloadCsvTemplate(targetMode = mode) {
@@ -210,6 +225,7 @@ export default function CsvImportModal({ type = 'expense', isAdmin = false, allo
     setError('')
     setSuccessInfo(null)
     setSourceFileName(file.name || '')
+    setSourceFileMeta({ fileSize: file.size || 0, fileType: detectFileTypeLabel(file.name || ''), formatLabel: '' })
 
     const name = file.name.toLowerCase()
     const allowedExtensions = ['.pdf', '.csv', '.tsv', '.ofx', '.qfx', '.qif', '.mt940', '.sta', '.940', '.xml', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.png', '.jpg', '.jpeg', '.webp', '.heic']
@@ -470,13 +486,16 @@ function isLendingDuplicateCheck(cand, existing) {
         const credit = parseFloat(row.credit || 0) || 0
         const rawAmt = parseFloat(row.amount || debit || credit || 0)
         const dateStr = toLocalYMD(row.date) || new Date().toISOString().split('T')[0]
-        const bank = row.bank || 'Bank'
+        const rawBank = row.bank || ''
         const description = row.description || row.narration || row.particulars || 'Bank Transaction'
+        const gateway = String(row.gateway || row.paymentApp || detectPaymentApp(rawBank) || detectPaymentApp(description) || '').trim()
+        const bank = resolveRealBankName(rawBank, description, 'Unknown Bank')
         const balance = row.balance != null && row.balance !== '' ? (parseFloat(row.balance) || 0) : null
         return {
           id: 'import_bank_' + idx + '_' + Date.now(),
           date: dateStr,
           bank,
+          ...(gateway ? { gateway } : {}),
           description,
           debit,
           credit,
@@ -538,7 +557,8 @@ function isLendingDuplicateCheck(cand, existing) {
       return
     }
 
-    const previewObj = { items, duplicateCount, fileName: effectiveFileName }
+    const bankCheck = activeMode === 'bank' ? assessBankImportConfirmation(items, { bankConfident: !items.some((i) => isUnknownBankName(i.bank)) }) : null
+    const previewObj = { items, duplicateCount, fileName: effectiveFileName, fileSize: sourceFileMeta.fileSize, fileType: detectFileTypeLabel(effectiveFileName, sourceFileMeta.fileType), formatLabel: sourceFileMeta.formatLabel, bankConfident: bankCheck ? !bankCheck.needsConfirmation : true, bankConfirmed: bankCheck ? !bankCheck.needsConfirmation : true, fileGateway: items.find((i) => i.gateway)?.gateway || '' }
     setCsvPreviewData(previewObj)
     importTaskQueue.saveDraftPreview(activeMode, previewObj)
   }
@@ -649,13 +669,16 @@ function isLendingDuplicateCheck(cand, existing) {
         if (!rawAmt && !debit && !credit) return
 
         const dateStr = toLocalYMD(dateIdx !== -1 ? row[dateIdx] : null) || new Date().toISOString().split('T')[0]
-        const bank = bankIdx !== -1 ? (row[bankIdx] || 'Bank') : 'Bank'
+        const rawBank = bankIdx !== -1 ? (row[bankIdx] || '') : ''
         const description = descIdx !== -1 ? (row[descIdx] || 'Bank Transaction') : 'Bank Transaction'
+        const gateway = String(detectPaymentApp(rawBank) || detectPaymentApp(description) || '').trim()
+        const bank = resolveRealBankName(rawBank, description, 'Unknown Bank')
         const balance = balanceIdx !== -1 ? parseFloat((row[balanceIdx] || '0').replace(/[^0-9.]/g, '')) || 0 : 0
         bankCandidates.push({
           id: 'import_bank_' + idx + '_' + Date.now(),
           date: dateStr,
           bank,
+          ...(gateway ? { gateway } : {}),
           description,
           debit,
           credit,
@@ -724,7 +747,8 @@ function isLendingDuplicateCheck(cand, existing) {
       throw new Error('No valid records found in CSV file.')
     }
 
-    setCsvPreviewData({ items, duplicateCount, fileName: sourceFileName })
+    const bankCheck = mode === 'bank' ? assessBankImportConfirmation(items, { bankConfident: !items.some((i) => isUnknownBankName(i.bank)) }) : null
+    setCsvPreviewData({ items, duplicateCount, fileName: sourceFileName, fileSize: sourceFileMeta.fileSize, fileType: detectFileTypeLabel(sourceFileName, sourceFileMeta.fileType), formatLabel: 'CSV', bankConfident: bankCheck ? !bankCheck.needsConfirmation : true, bankConfirmed: bankCheck ? !bankCheck.needsConfirmation : true, fileGateway: items.find((i) => i.gateway)?.gateway || '' })
   }
 
   function toggleSelectAll(val) {
@@ -736,6 +760,20 @@ function isLendingDuplicateCheck(cand, existing) {
         ...i,
         selected: val ? (hasNonDuplicates ? !i.isDuplicate : true) : false,
       })),
+    })
+  }
+
+  function handleApplyPreviewBank(bankName, { onlyUnknown = false } = {}) {
+    const clean = String(bankName || '').trim()
+    if (!clean) return
+    setCsvPreviewData((prev) => {
+      if (!prev) return prev
+      const nextItems = prev.items.map((item) => {
+        if (onlyUnknown && !isUnknownBankName(item.bank)) return item
+        return { ...item, bank: clean }
+      })
+      const remainingUnknown = nextItems.some((i) => isUnknownBankName(i.bank))
+      return { ...prev, items: nextItems, bankConfident: !remainingUnknown, bankConfirmed: !remainingUnknown }
     })
   }
 
@@ -775,20 +813,28 @@ function isLendingDuplicateCheck(cand, existing) {
           throw new Error('Please sign in again before importing records.')
         }
         const activeFileName = csvPreviewData.fileName || sourceFileName || ''
-        const bankName = mode === 'bank' ? (selectedItems[0]?.bank || 'Bank') : ''
+        const activeFileSize = csvPreviewData.fileSize || sourceFileMeta.fileSize || 0
+        const activeFileType = detectFileTypeLabel(activeFileName, csvPreviewData.fileType || sourceFileMeta.fileType || '')
+        const activeFormatLabel = csvPreviewData.formatLabel || sourceFileMeta.formatLabel || ''
+        const bankSummary = mode === 'bank' ? summarizeBanks(selectedItems) : null
+        const bankName = mode === 'bank' ? bankSummary.primaryBank : ''
+        const bankNames = mode === 'bank' ? bankSummary.bankNames : []
+        const gateway = mode === 'bank' ? String(selectedItems.find((i) => i.gateway)?.gateway || '').trim() : ''
+        const importedAt = new Date().toISOString()
+        const batchMeta = { fileName: activeFileName, fileSize: activeFileSize, fileType: activeFileType, formatLabel: activeFormatLabel, bankName, bankNames, gateway, importedAt }
         let createdDocIds = []
 
         if (mode === 'bank') {
           updateProgress(50, `Saving ${selectedItems.length} bank transactions…`)
-          const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName)
+          const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName, batchId, batchMeta)
           createdDocIds = res?.docIds || []
         } else if (mode === 'expense') {
           updateProgress(50, `Saving ${selectedItems.length} expenses…`)
-          const res = await saveExpensesBatch(currentUid, selectedItems)
+          const res = await saveExpensesBatch(currentUid, selectedItems, batchId, batchMeta)
           createdDocIds = res?.docIds || []
         } else {
           updateProgress(50, `Saving ${selectedItems.length} lend/borrow records…`)
-          const res = await saveLendingBatch(currentUid, selectedItems)
+          const res = await saveLendingBatch(currentUid, selectedItems, batchId, batchMeta)
           createdDocIds = res?.docIds || []
         }
 
@@ -801,8 +847,14 @@ function isLendingDuplicateCheck(cand, existing) {
           items: selectedItems,
           docIds: createdDocIds,
           fileName: activeFileName,
+          fileSize: activeFileSize,
+          fileType: activeFileType,
+          formatLabel: activeFormatLabel,
           bankName,
-          now: new Date().toISOString(),
+          bankNames,
+          gateway,
+          source: 'cloud',
+          now: importedAt,
         })
         const updatedHistory = appendImportHistoryEntry(newBatchEntry, currentUid)
         setImportHistory(updatedHistory)
@@ -816,7 +868,7 @@ function isLendingDuplicateCheck(cand, existing) {
         setCsvPreviewData(null)
         setSourceFileName('')
         importTaskQueue.clearDraftPreview(mode)
-        onImportComplete?.()
+        onImportComplete?.(true)
         return createdDocIds
       },
     })
@@ -828,8 +880,16 @@ function isLendingDuplicateCheck(cand, existing) {
       setError('This older import entry was saved before exact batch tracking was enabled and cannot be undone automatically. Delete individual records from the tab if needed.')
       return
     }
+    if (!isWithinUndoWindow(batchToUndo)) {
+      setError('The 90-day undo window for this import has expired. Your data remains safely stored in Firebase.')
+      return
+    }
 
-    const activeUid = auth?.currentUser?.uid || ''
+    const activeUid = auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
+    if (!activeUid) {
+      setError('Please sign in again before undoing an import.')
+      return
+    }
     setUndoingBatchId(batchToUndo.batchId)
     setError('')
 
@@ -871,7 +931,7 @@ function isLendingDuplicateCheck(cand, existing) {
         variant: 'success',
         icon: '↩️',
       })
-      onImportComplete?.()
+      onImportComplete?.(true)
     } catch (err) {
       setError('Failed to undo import: ' + (err?.message || 'Error'))
     } finally {
@@ -879,7 +939,9 @@ function isLendingDuplicateCheck(cand, existing) {
     }
   }
 
-  const selectedCount = csvPreviewData ? csvPreviewData.items.filter((i) => i.selected).length : 0
+  const selectedItemsForGate = csvPreviewData ? csvPreviewData.items.filter((i) => i.selected) : []
+  const selectedCount = selectedItemsForGate.length
+  const bankConfirmBlocked = mode === 'bank' && selectedCount > 0 && (selectedItemsForGate.some((i) => isUnknownBankName(i.bank)) || (csvPreviewData?.bankConfident === false && !csvPreviewData?.bankConfirmed))
   const allSelected = csvPreviewData && csvPreviewData.items.length > 0 && csvPreviewData.items.every((i) => i.selected)
 
   return createPortal(
@@ -1104,17 +1166,31 @@ function isLendingDuplicateCheck(cand, existing) {
                     aria-expanded={showHistory}
                     onClick={() => setShowHistory((s) => !s)}
                   >
-                    <span>Recent imports ({importHistory.length})</span>
+                    <span>Recent imports · 90 days ({importHistory.length})</span>
                     <span className="import-section-toggle-meta">{showHistory ? 'Hide' : 'Show'}</span>
                   </button>
 
                   {showHistory && (
                     <div className="import-history-list custom-scrollbar">
                       {importHistory.map((batch) => {
-                        const label = batch.fileName || batch.bankName || `${getImportModeLabel(batch.mode)} import`
+                        const bankLabel = batch.mode === 'bank' ? formatBatchBankLabel(batch) : ''
+                        const label = bankLabel || batch.fileName || `${getImportModeLabel(batch.mode)} import`
+                        const gwLabel = formatGatewayBadge(batch.gateway)
                         const countText = batch.count > 0
                           ? `${batch.count} ${getImportRecordNoun(batch.mode, batch.count)}`
                           : `${batch.docIds?.length || 0} batch`
+                        const fileParts = [
+                          batch.fileName || '',
+                          batch.fileType || '',
+                          batch.fileSize ? formatFileSize(batch.fileSize) : '',
+                          batch.formatLabel && batch.formatLabel !== batch.fileType ? batch.formatLabel : '',
+                        ].filter(Boolean)
+                        const subParts = [
+                          fileParts.length ? fileParts.join(' · ') : '',
+                          `Imported ${formatImportTimestamp(batch.importedAt || batch.date, { compact: true })}`,
+                          batch.docIds?.length > 1 ? `${batch.docIds.length} chunks` : '',
+                          !fileParts.length ? 'Older import (file name not stored)' : '',
+                        ].filter(Boolean)
                         return (
                           <div key={batch.batchId} className="import-history-row">
                             <div className="import-history-main">
@@ -1123,26 +1199,43 @@ function isLendingDuplicateCheck(cand, existing) {
                                   {getImportModeLabel(batch.mode)}
                                 </span>
                                 <span className="import-history-title" title={label}>{label}</span>
+                                {gwLabel && <span className="import-gateway-chip" title={`Imported via ${batch.gateway}`}>via {gwLabel}</span>}{batch.gatewayAsBankCount > 0 && <span className="import-warn-chip" title="This import stored a payment gateway in the Bank column — click Undo to remove and re-import cleanly">⚠ {batch.gatewayAsBankCount} as {formatGatewayBadge(batch.gatewayAsBankLabels?.[0] || 'gateway')}</span>}
                               </div>
                               <div className="import-history-meta">
-                                <span>{countText}</span>
-                                {batch.dateRange && <><span>·</span><span>{batch.dateRange}</span></>}
-                                <span>·</span>
-                                <span>{formatImportTimestamp(batch.importedAt || batch.date)}</span>
+                                <span className="import-history-stat-strong">{countText}</span>
+                                {batch.dateRange && <span>{batch.dateRange}</span>}
                               </div>
+                              <span className="import-history-sub">{subParts.join(' · ')}</span>
                             </div>
                             <div className="import-row-actions">
                               {batch.canUndo ? (
-                                <button
-                                  type="button"
-                                  className="import-undo-btn"
-                                  onClick={() => handleUndoBatch(batch)}
-                                  disabled={undoingBatchId === batch.batchId}
-                                >
-                                  {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo'}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="import-undo-btn"
+                                    onClick={() => handleUndoBatch(batch)}
+                                    disabled={undoingBatchId === batch.batchId}
+                                  >
+                                    {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo'}
+                                  </button>
+                                  {batch.daysLeft > 0 && <span className="import-days-left">{batch.daysLeft}d left</span>}
+                                </>
                               ) : (
-                                <span className="import-legacy-note" title="Imported before exact batch undo tracking">Legacy</span>
+                                <div className="import-row-actions-inline">
+                                  <span className="import-legacy-note" title="Imported before exact batch undo tracking — remove entries manually in the tab if needed">Legacy</span>
+                                  <button
+                                    type="button"
+                                    className="import-chip-btn is-danger"
+                                    aria-label={`Remove ${label} from history`}
+                                    title="Remove legacy entry from history"
+                                    onClick={() => {
+                                      const activeUid = auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
+                                      setImportHistory(removeImportHistoryEntry(batch.batchId, activeUid))
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -1172,6 +1265,16 @@ function isLendingDuplicateCheck(cand, existing) {
                   Change file
                 </button>
               </div>
+
+              {mode === 'bank' && (
+                <ImportBankConfirmBar
+                  items={csvPreviewData.items}
+                  bankConfident={Boolean(csvPreviewData.bankConfident)}
+                  bankConfirmed={Boolean(csvPreviewData.bankConfirmed)}
+                  fileGateway={csvPreviewData.fileGateway || ''}
+                  onApplyBank={handleApplyPreviewBank}
+                />
+              )}
 
               {csvPreviewData.duplicateCount > 0 && (
                 <div className="import-banner is-warning">
@@ -1218,7 +1321,8 @@ function isLendingDuplicateCheck(cand, existing) {
                       <div className="import-preview-top">
                         <span className="import-preview-title">
                           <span className="import-preview-idx">#{idx + 1}</span>
-                          <span>{mode === 'expense' ? item.category : mode === 'bank' ? (item.bank || 'Bank') : item.person}</span>
+                          <span>{mode === 'expense' ? item.category : mode === 'bank' ? (item.bank || 'Unknown Bank') : item.person}</span>
+                          {mode === 'bank' && item.gateway && <span className="import-gateway-chip">via {formatGatewayBadge(item.gateway)}</span>}
                           {item.isDuplicate && <span className="import-preview-dup">Duplicate</span>}
                         </span>
                         <span className="import-preview-amt">₹{Number(item.amount || item.debit || item.credit || 0).toLocaleString('en-IN')}</span>
@@ -1251,10 +1355,12 @@ function isLendingDuplicateCheck(cand, existing) {
               type="button"
               className="import-confirm-btn"
               onClick={handleConfirmImport}
-              disabled={importing || selectedCount === 0}
+              disabled={importing || selectedCount === 0 || bankConfirmBlocked}
             >
               {importing
                 ? 'Importing records…'
+                : bankConfirmBlocked
+                ? 'Confirm bank to import'
                 : `Import ${selectedCount} ${getImportRecordNoun(mode, selectedCount)}`}
             </button>
           </div>

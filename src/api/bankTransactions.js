@@ -5,8 +5,10 @@
 
 import { db } from '../firebase'
 import { collection, getDocs, getDocsFromCache, getDoc, getDocFromCache, query, where, deleteDoc, doc, addDoc, updateDoc, Timestamp, writeBatch } from 'firebase/firestore'
-import { saveSnapshot, loadSnapshot, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
+import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
 import { extractHistoryMeta } from '../utils/transactionHistory'
+import { buildBatchDocMetadata } from '../utils/importHistory'
+import { detectPaymentApp, isPaymentGatewayName, resolveRealBankName, summarizeBanks } from '../utils/bankStatementParsers'
 
 export function parseSafeDate(d) {
   if (!d) return new Date()
@@ -62,11 +64,14 @@ function toRecord(data, parentDocId = null) {
   const balance = parseFloat(data.balance || 0)
   const bank = data.bank || 'Bank'
   const desc = data.description || data.narration || ''
+  const gateway = String(data.gateway || data.paymentApp || detectPaymentApp(bank) || detectPaymentApp(desc) || '').trim()
 
   return {
     id: data.id,
     parentDocId: parentDocId || data.parentDocId || null,
+    importBatchId: data.importBatchId || '',
     bank,
+    gateway,
     date: dateObj,
     dateObj,
     description: desc,
@@ -74,7 +79,7 @@ function toRecord(data, parentDocId = null) {
     credit,
     balance,
     userId: data.userId || data.uid || '',
-    searchStr: `${dateObj.getDate()}/${dateObj.getMonth() + 1}/${dateObj.getFullYear()} ${desc} ${bank} ${debit} ${credit} ${balance}`.toLowerCase(),
+    searchStr: `${dateObj.getDate()}/${dateObj.getMonth() + 1}/${dateObj.getFullYear()} ${desc} ${bank} ${gateway} ${debit} ${credit} ${balance}`.toLowerCase(),
     ...extractHistoryMeta(data),
   }
 }
@@ -113,6 +118,8 @@ function unpackFirestoreDocs(docSnapshots, currentUid) {
           id: item.id || `${d.id}_idx_${idx}`,
           userId: docUid,
           bank: item.bank || data.bank || 'Bank',
+          gateway: item.gateway || item.paymentApp || data.gateway || '',
+          importBatchId: data.importBatchId || '',
         }, d.id))
       })
     } else {
@@ -150,6 +157,8 @@ export async function fetchBankTransactionsFromFirestore(currentUid = '', isAdmi
   }
 
   let rawDocs = []
+  let snapUid = null
+  let snapAll = null
 
   // 3. User-scoped query by 'userId' field
   const snapScoped = await safeGetDocs(
@@ -159,14 +168,14 @@ export async function fetchBankTransactionsFromFirestore(currentUid = '', isAdmi
     rawDocs = snapScoped.docs
   } else {
     // 4. Fallback query by legacy 'uid' field
-    const snapUid = await safeGetDocs(
+    snapUid = await safeGetDocs(
       query(collection(db, 'bankTransactions'), where('uid', '==', currentUid))
     )
     if (snapUid && !snapUid.empty) {
       rawDocs = snapUid.docs
     } else if (isAdmin) {
       // 5. Admin fallback
-      const snapAll = await safeGetDocs(query(collection(db, 'bankTransactions')))
+      snapAll = await safeGetDocs(query(collection(db, 'bankTransactions')))
       if (snapAll) rawDocs = snapAll.docs
     }
   }
@@ -187,8 +196,11 @@ export async function fetchBankTransactionsFromFirestore(currentUid = '', isAdmi
   }
   records.sort((a, b) => b.date - a.date)
 
-  // 6. Final fallback: localStorage cache
-  if (records.length === 0) {
+  // 6. Final fallback: localStorage cache only when offline or Firestore queries failed.
+  // When Firestore succeeded and returned 0 docs (e.g., after undoing the last import batch),
+  // persist [] so deleted records are never resurrected from stale cache.
+  const firestoreSucceeded = snapScoped !== null || snapUid !== null || snapAll !== null
+  if (records.length === 0 && !firestoreSucceeded) {
     const cached = loadSnapshot('bank', currentUid) || loadSnapshot('bank')
     if (cached && cached.length > 0) {
       records = cached.map((r) => toRecord({ ...r, id: r.id || 'cached' })).sort((a, b) => b.date - a.date)
@@ -210,9 +222,9 @@ export async function fetchBankTransactionsFromFirestore(currentUid = '', isAdmi
  * @param {string} defaultBank
  * @returns {Promise<{ success: boolean, docCount: number }>}
  */
-export async function saveBankTransactionsBatch(currentUid, itemsArray = [], defaultBank = 'Bank') {
+export async function saveBankTransactionsBatch(currentUid, itemsArray = [], defaultBank = 'Bank', batchId = '', batchMeta = {}) {
   if (!currentUid) throw new Error('User not authenticated')
-  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0 }
+  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0, docIds: [], records: [] }
 
   invalidateSnapshot('bank', currentUid)
   invalidateBankInMemoryCache(currentUid)
@@ -222,27 +234,61 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
   let docCount = 0
   const docIds = []
   const records = []
+  const importedAt = batchMeta?.importedAt || new Date().toISOString()
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
     const formattedItems = chunk.map((item, idx) => {
       const dateObj = parseSafeDate(item.date || item.dateObj)
+      const desc = item.description || item.narration || ''
+      const rawBank = item.bank || defaultBank
+      const gateway = String(item.gateway || item.paymentApp || batchMeta?.gateway || detectPaymentApp(rawBank) || detectPaymentApp(desc) || '').trim()
+      const bank = resolveRealBankName(
+        rawBank,
+        desc,
+        defaultBank && !isPaymentGatewayName(defaultBank) ? defaultBank : 'Unknown Bank'
+      )
       return {
         id: item.id || `bt_${Date.now()}_${i + idx}_${Math.floor(Math.random() * 1000)}`,
         date: dateObj.toISOString(),
-        bank: item.bank || defaultBank,
-        description: item.description || item.narration || '',
+        bank,
+        ...(gateway ? { gateway } : {}),
+        description: desc,
         debit: parseFloat(item.debit || 0),
         credit: parseFloat(item.credit || 0),
         balance: parseFloat(item.balance || 0),
       }
     })
 
+    const bankSummary = summarizeBanks(formattedItems)
+    const docBank = bankSummary.primaryBank !== 'Unknown Bank'
+      ? bankSummary.primaryBank
+      : (defaultBank && !isPaymentGatewayName(defaultBank) ? defaultBank : 'Unknown Bank')
+    const docGateway = String(batchMeta?.gateway || formattedItems.find((fi) => fi.gateway)?.gateway || '').trim()
+
+    const { meta, expiresAtMs } = buildBatchDocMetadata({
+      batchId,
+      fileName: batchMeta?.fileName || '',
+      fileSize: batchMeta?.fileSize || 0,
+      fileType: batchMeta?.fileType || '',
+      formatLabel: batchMeta?.formatLabel || '',
+      bankName: docBank,
+      bankNames: bankSummary.bankNames,
+      gateway: docGateway,
+      dateRange: batchMeta?.dateRange || '',
+      items: formattedItems,
+      importedAt,
+    })
+
     const payload = {
       userId: currentUid,
       uid: currentUid,
-      bank: defaultBank,
+      bank: docBank,
+      ...(bankSummary.bankNames.length ? { bankNames: bankSummary.bankNames } : {}),
+      ...(docGateway ? { gateway: docGateway } : {}),
       isBatch: true,
+      ...meta,
+      importExpiresAt: Timestamp.fromMillis(expiresAtMs),
       count: formattedItems.length,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
@@ -252,7 +298,7 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
     const docRef = await addDoc(collection(db, 'bankTransactions'), payload)
     if (docRef?.id) docIds.push(docRef.id)
     formattedItems.forEach((fi) => {
-      records.push(toRecord({ ...fi, userId: currentUid }, docRef?.id || null))
+      records.push(toRecord({ ...fi, userId: currentUid, importBatchId: batchId }, docRef?.id || null))
     })
     docCount++
   }
@@ -261,23 +307,32 @@ export async function saveBankTransactionsBatch(currentUid, itemsArray = [], def
 }
 
 /**
- * Delete a single bank transaction from Firestore (supports single docs and batch sub-items)
+ * Delete a single bank transaction or an entire batched statement doc from Firestore.
  */
 export async function deleteBankTransaction(id, parentDocId = null, currentUid = '') {
-  if (!id) return
+  if (!id) return { success: false }
   const effUid = currentUid || (typeof window !== 'undefined' ? localStorage.getItem('wv_last_uid') || '' : '')
-  
+
   // 1. Immediately delete from local snapshot & memory cache for 0ms UI reflection
+  // Remove both exact single-doc matches and unpacked children belonging to a deleted batch doc.
   const snapshot = loadSnapshot('bank', effUid) || []
-  const filtered = snapshot.filter((r) => r.id !== id)
+  const filtered = snapshot.filter((r) => r.id !== id && r.parentDocId !== id)
   saveSnapshot('bank', filtered, effUid)
   _memBankCacheMap.set(effUid, filtered)
   _memBankCacheTimeMap.set(effUid, Date.now())
 
+  const saveOfflineDelete = () => {
+    addPending({ type: 'delete', collection: 'bankTransactions', id })
+    return { success: true, offline: true }
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return saveOfflineDelete()
+  }
+
   if (parentDocId) {
     try {
       const ref = doc(db, 'bankTransactions', parentDocId)
-      // Check if doc exists and filter out item from array
       const snap = await safeGetDoc(ref)
       if (snap && snap.exists()) {
         const data = snap.data()
@@ -291,7 +346,7 @@ export async function deleteBankTransaction(id, parentDocId = null, currentUid =
           } else {
             await updateDoc(ref, { items: updatedItems, count: updatedItems.length, updatedAt: Timestamp.now() })
           }
-          return
+          return { success: true }
         }
       }
     } catch (err) {
@@ -299,7 +354,19 @@ export async function deleteBankTransaction(id, parentDocId = null, currentUid =
     }
   }
 
-  await deleteDoc(doc(db, 'bankTransactions', id)).catch((err) => console.warn('[bankTransactions] deleteDoc failed:', err?.message))
+  try {
+    await Promise.race([
+      deleteDoc(doc(db, 'bankTransactions', id)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout_unavailable')), 8000)),
+    ])
+    return { success: true }
+  } catch (err) {
+    if (err?.code === 'not-found') return { success: true }
+    if ((typeof navigator !== 'undefined' && !navigator.onLine) || err?.code === 'unavailable' || err?.message?.includes('unavailable') || err?.message === 'timeout_unavailable') {
+      return saveOfflineDelete()
+    }
+    throw err
+  }
 }
 
 /**

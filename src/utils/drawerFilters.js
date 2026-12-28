@@ -6,6 +6,8 @@ import {
   toValidDate,
 } from './overviewStats.js'
 import { normalizeBankDescription } from './bankDescriptionNormalizer.js'
+import { detectPaymentApp, isPaymentGatewayName, resolveRealBankName } from './bankStatementParsers.js'
+import { formatPaymentModeLabel, classifyPaymentMethod } from './paymentModes.js'
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -49,6 +51,8 @@ export const DRAWER_BREAKDOWN_MODES = {
   expense: [
     { id: 'category', label: 'Category' },
     { id: 'recipient', label: 'Person' },
+    { id: 'paymentType', label: 'Online/Offline' },
+    { id: 'paymentRail', label: 'Rail' },
     { id: 'paymentMode', label: 'Mode' },
     { id: 'detail', label: 'Item' },
     { id: 'month', label: 'Month' },
@@ -65,6 +69,7 @@ export const DRAWER_BREAKDOWN_MODES = {
   ],
   bank: [
     { id: 'bank', label: 'Bank' },
+    { id: 'gateway', label: 'Gateway' },
     { id: 'channel', label: 'Channel' },
     { id: 'merchant', label: 'Merchant' },
     { id: 'flow', label: 'Flow' },
@@ -75,6 +80,13 @@ export const DRAWER_BREAKDOWN_MODES = {
 }
 
 const bankMetaCache = new WeakMap()
+
+export function resolveBankDisplay(record) {
+  const rawBank = String(record?.bank || '').trim()
+  const desc = String(record?.description || record?.narration || '').trim()
+  if (rawBank && !isPaymentGatewayName(rawBank)) return rawBank
+  return resolveRealBankName(rawBank, desc, 'Unassigned Bank')
+}
 
 function getBankMeta(record) {
   if (record && typeof record === 'object' && bankMetaCache.has(record)) {
@@ -92,7 +104,10 @@ function getBankMeta(record) {
         .map((w) => (w.length <= 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
         .join(' ')
     : (desc ? desc.slice(0, 28) : 'Unknown')
-  const meta = { channel, merchant }
+  const rawGateway = String(record?.gateway || record?.paymentApp || detectPaymentApp(record?.bank || '') || detectPaymentApp(desc) || '').trim()
+  const gateway = rawGateway || 'Direct Bank'
+  const bank = resolveBankDisplay(record)
+  const meta = { channel, merchant, gateway, bank }
   if (record && typeof record === 'object') bankMetaCache.set(record, meta)
   return meta
 }
@@ -253,10 +268,13 @@ export function createInitialDrawerFilters(mode, query = {}, now = new Date()) {
   let targetMonthKey = init.monthKey || ''
   let categories = Array.isArray(init.categories) ? [...init.categories] : []
   let recipients = Array.isArray(init.recipients) ? [...init.recipients] : []
+  let paymentTypes = Array.isArray(init.paymentTypes) ? [...init.paymentTypes] : []
+  let paymentRails = Array.isArray(init.paymentRails) ? [...init.paymentRails] : []
   let paymentModes = Array.isArray(init.paymentModes) ? [...init.paymentModes] : []
   let persons = Array.isArray(init.persons) ? [...init.persons] : []
   let types = Array.isArray(init.types) ? [...init.types] : []
   let banks = Array.isArray(init.banks) ? [...init.banks] : []
+  let gateways = Array.isArray(init.gateways) ? [...init.gateways] : []
   let channels = Array.isArray(init.channels) ? [...init.channels] : []
   let merchants = Array.isArray(init.merchants) ? [...init.merchants] : []
   let bankFlow = init.bankFlow || 'all'
@@ -303,6 +321,8 @@ export function createInitialDrawerFilters(mode, query = {}, now = new Date()) {
     maxAmount: init.maxAmount !== undefined ? String(init.maxAmount) : '',
     categories,
     recipients,
+    paymentTypes,
+    paymentRails,
     paymentModes,
     details: Array.isArray(init.details) ? [...init.details] : [],
     hasAttachment: init.hasAttachment || 'all', // 'all' | 'yes' | 'no'
@@ -311,6 +331,7 @@ export function createInitialDrawerFilters(mode, query = {}, now = new Date()) {
     balanceStatus: init.balanceStatus || 'all', // 'all' | 'receivable' | 'payable' | 'settled'
     contactFilter: init.contactFilter || 'all', // 'all' | 'with' | 'missing'
     banks,
+    gateways,
     channels,
     merchants,
     bankFlow, // 'all' | 'credit' | 'debit'
@@ -343,6 +364,8 @@ export function extractDrawerFacets(mode, records = []) {
   if (mode === 'expense') {
     const cats = new Map()
     const recs = new Map()
+    const types = new Map()
+    const rails = new Map()
     const modes = new Map()
     let hasAttachments = false
     for (const item of records) {
@@ -352,13 +375,18 @@ export function extractDrawerFacets(mode, records = []) {
       for (const r of splitRecipients(item?.forWhom)) {
         recs.set(r, (recs.get(r) || 0) + 1)
       }
-      const pm = String(item?.paymentMode || '').trim() || 'Unspecified'
-      modes.set(pm, (modes.get(pm) || 0) + 1)
+      const cls = classifyPaymentMethod(item?.paymentMode, item?.gateway, item?.details)
+      types.set(cls.mode, (types.get(cls.mode) || 0) + 1)
+      const railLabel = cls.rail || 'Unspecified'
+      rails.set(railLabel, (rails.get(railLabel) || 0) + 1)
+      modes.set(cls.canonicalMode, (modes.get(cls.canonicalMode) || 0) + 1)
       if (item?.hasAttachment || item?.fileData || item?.receipt) hasAttachments = true
     }
     return {
       categories: sortByCountThenName(cats),
       recipients: sortByCountThenName(recs),
+      paymentTypes: sortByCountThenName(types),
+      paymentRails: sortByCountThenName(rails),
       paymentModes: sortByCountThenName(modes),
       hasAttachments,
       months: buildMonths(),
@@ -391,18 +419,20 @@ export function extractDrawerFacets(mode, records = []) {
   }
 
   const banks = new Map()
+  const gateways = new Map()
   const channels = new Map()
   const merchants = new Map()
   for (const item of records) {
     addMonth(item)
-    const bank = String(item?.bank || '').trim() || 'Bank'
-    banks.set(bank, (banks.get(bank) || 0) + 1)
     const meta = getBankMeta(item)
+    banks.set(meta.bank, (banks.get(meta.bank) || 0) + 1)
+    gateways.set(meta.gateway, (gateways.get(meta.gateway) || 0) + 1)
     channels.set(meta.channel, (channels.get(meta.channel) || 0) + 1)
     merchants.set(meta.merchant, (merchants.get(meta.merchant) || 0) + 1)
   }
   return {
     banks: sortByCountThenName(banks),
+    gateways: sortByCountThenName(gateways),
     channels: sortByCountThenName(channels),
     merchants: sortByCountThenName(merchants).slice(0, 20),
     months: buildMonths(),
@@ -421,6 +451,8 @@ export function filterAndSortDrawerRecords(mode, records = [], filters = {}, now
 
   const catSet = filters.categories?.length ? new Set(filters.categories.map((v) => v.toLowerCase())) : null
   const recSet = filters.recipients?.length ? new Set(filters.recipients.map((v) => v.toLowerCase())) : null
+  const pTypeSet = filters.paymentTypes?.length ? new Set(filters.paymentTypes.map((v) => v.toLowerCase())) : null
+  const pRailSet = filters.paymentRails?.length ? new Set(filters.paymentRails.map((v) => v.toLowerCase())) : null
   const modeSet = filters.paymentModes?.length ? new Set(filters.paymentModes.map((v) => v.toLowerCase())) : null
   const detailSet = filters.details?.length ? new Set(filters.details.map((v) => v.toLowerCase())) : null
 
@@ -431,6 +463,7 @@ export function filterAndSortDrawerRecords(mode, records = [], filters = {}, now
     : null
 
   const bankSet = filters.banks?.length ? new Set(filters.banks.map((v) => v.toLowerCase())) : null
+  const gatewaySet = filters.gateways?.length ? new Set(filters.gateways.map((v) => v.toLowerCase())) : null
   const channelSet = filters.channels?.length ? new Set(filters.channels.map((v) => v.toLowerCase())) : null
   const merchantSet = filters.merchants?.length ? new Set(filters.merchants.map((v) => v.toLowerCase())) : null
   const flow = filters.bankFlow || 'all'
@@ -458,7 +491,12 @@ export function filterAndSortDrawerRecords(mode, records = [], filters = {}, now
         const list = splitRecipients(item?.forWhom).map((r) => r.toLowerCase())
         if (!list.some((r) => recSet.has(r))) return false
       }
-      if (modeSet && !modeSet.has((String(item?.paymentMode || '').trim() || 'Unspecified').toLowerCase())) return false
+      if (pTypeSet || pRailSet || modeSet) {
+        const cls = classifyPaymentMethod(item?.paymentMode, item?.gateway, item?.details)
+        if (pTypeSet && !pTypeSet.has(cls.mode.toLowerCase())) return false
+        if (pRailSet && !pRailSet.has((cls.rail || 'Unspecified').toLowerCase())) return false
+        if (modeSet && !modeSet.has(cls.canonicalMode.toLowerCase())) return false
+      }
       if (detailSet) {
         const dLabel = (String(item?.details || '').trim() || 'Unspecified').toLowerCase()
         if (!detailSet.has(dLabel)) return false
@@ -494,9 +532,10 @@ export function filterAndSortDrawerRecords(mode, records = [], filters = {}, now
     const debit = Math.max(0, safeAmount(item?.debit))
     if (flow === 'credit' && credit <= 0) return false
     if (flow === 'debit' && debit <= 0) return false
-    if (bankSet && !bankSet.has((String(item?.bank || '').trim() || 'Bank').toLowerCase())) return false
-    if (channelSet || merchantSet) {
+    if (bankSet || gatewaySet || channelSet || merchantSet) {
       const meta = getBankMeta(item)
+      if (bankSet && !bankSet.has(meta.bank.toLowerCase())) return false
+      if (gatewaySet && !gatewaySet.has(meta.gateway.toLowerCase())) return false
       if (channelSet && !channelSet.has(meta.channel.toLowerCase())) return false
       if (merchantSet && !merchantSet.has(meta.merchant.toLowerCase())) return false
     }
@@ -553,6 +592,8 @@ export function getActiveDrawerFilterChips(mode, filters = {}, now = new Date())
   if (mode === 'expense') {
     pushArray('categories', 'Category')
     pushArray('recipients', 'Person')
+    pushArray('paymentTypes', 'Type')
+    pushArray('paymentRails', 'Rail')
     pushArray('paymentModes', 'Mode')
     pushArray('details', 'Item')
     if (filters.hasAttachment === 'yes') chips.push({ id: 'att', label: 'With receipt', patch: { hasAttachment: 'all' } })
@@ -571,6 +612,7 @@ export function getActiveDrawerFilterChips(mode, filters = {}, now = new Date())
     if (filters.bankFlow === 'credit') chips.push({ id: 'flow', label: 'Credits only', patch: { bankFlow: 'all' } })
     if (filters.bankFlow === 'debit') chips.push({ id: 'flow', label: 'Debits only', patch: { bankFlow: 'all' } })
     pushArray('banks', 'Bank')
+    pushArray('gateways', 'Gateway')
     pushArray('channels', 'Channel')
     pushArray('merchants', 'Merchant')
   }
@@ -767,8 +809,15 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
         const recipients = splitRecipients(e?.forWhom)
         const share = recipients.length > 0 ? amt / recipients.length : amt
         for (const r of recipients) bump(r, r, share)
+      } else if (breakdownBy === 'paymentType') {
+        const cls = classifyPaymentMethod(e?.paymentMode, e?.gateway, e?.details)
+        bump(cls.mode, cls.mode, amt)
+      } else if (breakdownBy === 'paymentRail') {
+        const cls = classifyPaymentMethod(e?.paymentMode, e?.gateway, e?.details)
+        const railLabel = cls.rail || 'Unspecified'
+        bump(railLabel, railLabel, amt)
       } else if (breakdownBy === 'paymentMode') {
-        const pm = String(e?.paymentMode || '').trim() || 'Unspecified'
+        const pm = formatPaymentModeLabel(e?.paymentMode)
         bump(pm, pm, amt)
       } else if (breakdownBy === 'detail') {
         const itemLabel = String(e?.details || '').trim() || 'Unspecified'
@@ -813,6 +862,10 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
     const totalBreakdown = rawEntries.length
     const toggleKey = breakdownBy === 'recipient'
       ? 'recipients'
+      : breakdownBy === 'paymentType'
+      ? 'paymentTypes'
+      : breakdownBy === 'paymentRail'
+      ? 'paymentRails'
       : breakdownBy === 'paymentMode'
       ? 'paymentModes'
       : breakdownBy === 'detail'
@@ -838,7 +891,7 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
     const rows = matched.slice(0, limit).map((item, idx) => {
       const category = String(item?.category || '').trim() || 'Uncategorized'
       const whom = splitRecipients(item?.forWhom).join(', ')
-      const subParts = [formatDateShort(item), whom, item?.paymentMode, String(item?.details || '').trim()].filter(Boolean)
+      const subParts = [formatDateShort(item), whom, formatPaymentModeLabel(item?.paymentMode), String(item?.details || '').trim()].filter(Boolean)
       return {
         key: item?.id || `exp-${idx}`,
         title: category,
@@ -1236,7 +1289,10 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
   for (const r of matched) {
     const credit = Math.max(0, safeAmount(r?.credit))
     const debit = Math.max(0, safeAmount(r?.debit))
-    if (breakdownBy === 'channel') {
+    if (breakdownBy === 'gateway') {
+      const meta = getBankMeta(r)
+      bumpBank(meta.gateway, meta.gateway, credit, debit)
+    } else if (breakdownBy === 'channel') {
       const meta = getBankMeta(r)
       bumpBank(meta.channel, meta.channel, credit, debit)
     } else if (breakdownBy === 'merchant') {
@@ -1258,7 +1314,7 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
       const t = tierForAmount(Math.max(credit, debit))
       bumpBank(t.id, t.label, credit, debit)
     } else {
-      const name = String(r?.bank || '').trim() || 'Bank'
+      const name = getBankMeta(r).bank
       bumpBank(name, name, credit, debit)
     }
   }
@@ -1302,7 +1358,9 @@ export function buildDynamicStatDetail(mode, kind, allRecords = [], filters = {}
     sortMode = 'keep'
   }
 
-  const toggleKey = breakdownBy === 'channel'
+  const toggleKey = breakdownBy === 'gateway'
+    ? 'gateways'
+    : breakdownBy === 'channel'
     ? 'channels'
     : breakdownBy === 'merchant'
     ? 'merchants'

@@ -41,7 +41,10 @@ test('expense drawer filters dynamically across period, person, mode, amount, an
   const facets = extractDrawerFacets('expense', EXPENSES)
   assert.equal(facets.categories.length, 3)
   assert.equal(facets.recipients.some((r) => r.value === 'Gulfam'), true)
-  assert.equal(facets.paymentModes.some((p) => p.value === 'UPI'), true)
+  assert.equal(facets.paymentModes.some((p) => p.value === 'Online/UPI'), true)
+  assert.equal(facets.paymentTypes.some((p) => p.value === 'Online'), true)
+  assert.equal(facets.paymentTypes.some((p) => p.value === 'Offline'), true)
+  assert.equal(facets.paymentRails.some((p) => p.value === 'UPI'), true)
   assert.equal(facets.hasAttachments, true)
 
   const monthInit = createInitialDrawerFilters('expense', { kind: 'month', monthKey: '2026-12' }, NOW)
@@ -66,7 +69,7 @@ test('expense drawer filters dynamically across period, person, mode, amount, an
   assert.equal(gulfamDetail.heroValue, '₹600')
 
   // Breakdown by payment mode, weekday, and amount tier
-  for (const bm of ['paymentMode', 'detail', 'month', 'weekday', 'tier']) {
+  for (const bm of ['paymentType', 'paymentRail', 'paymentMode', 'detail', 'month', 'weekday', 'tier']) {
     const view = buildDynamicStatDetail('expense', 'total', EXPENSES, { ...clearAllDrawerFilters('expense', monthInit), breakdownBy: bm }, { now: NOW })
     assert.ok(view.breakdown.length > 0, `Expected bars for ${bm}`)
   }

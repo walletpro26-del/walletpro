@@ -4,6 +4,8 @@
  * Only matches strictly above 85% confidence are returned as verified proofs.
  */
 
+import { classifyPaymentMethod } from './paymentModes.js'
+
 function parseSafeDate(d) {
   if (!d) return new Date()
   if (d instanceof Date) return d
@@ -27,8 +29,8 @@ export function matchBankProofRecords(item, bankRecords = []) {
   if (itemAmt <= 0) return []
 
   const itemDate = parseSafeDate(item.dateObj || item.date)
-  const paymentMode = String(item.paymentMode || '').toLowerCase()
-  const isOnlineMode = !isLending && /(upi|online|net\s*bank|bank|neft|rtgs|imps|card|debit|credit|wallet|gpay|phonepe|paytm)/.test(paymentMode)
+  const paymentClass = classifyPaymentMethod(item.paymentMode, item.gateway, item.details)
+  const isOnlineMode = !isLending && paymentClass.mode === 'Online'
   const isIncoming = isLending && (
     item.type === 'Borrow' ||
     item.type === 'Borrowed' ||

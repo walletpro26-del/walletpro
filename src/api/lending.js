@@ -7,6 +7,7 @@ import { saveAttachment, getAttachment, deleteAttachmentChunks } from './attachm
 import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
 import { applyContactToRecords, buildContactSyncPlan, personContactKey } from '../utils/personContacts'
 import { appendTransactionHistory, extractHistoryMeta, initTransactionHistory } from '../utils/transactionHistory'
+import { buildBatchDocMetadata } from '../utils/importHistory'
 
 const COL = 'lending'
 
@@ -286,6 +287,7 @@ function unpackLendingDoc(docSnap) {
       return {
         id: item.id || `${docSnap.id}_idx_${idx}`,
         parentDocId: docSnap.id,
+        importBatchId: data.importBatchId || '',
         date: ts.toISOString(),
         dateObj: ts,
         person: item.person || '',
@@ -317,8 +319,9 @@ export async function deleteLending(id, parentDocId = null, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
 
   // 1. Immediately delete from local snapshot & memory cache for 0ms UI reflection
+  // Remove both exact single-doc matches and unpacked children belonging to a deleted batch doc.
   const snapshot = loadSnapshot('lending', currentUid) || []
-  const filtered = snapshot.filter((l) => l.id !== id)
+  const filtered = snapshot.filter((l) => l.id !== id && l.parentDocId !== id)
   saveSnapshot('lending', filtered, currentUid)
   _memLendingCacheMap.set(currentUid, filtered)
   _memLendingCacheTimeMap.set(currentUid, Date.now())
@@ -361,6 +364,7 @@ export async function deleteLending(id, parentDocId = null, uidOverride = '') {
     deleteAttachmentChunks(COL, id).catch(() => {})
     return { success: true }
   } catch (err) {
+    if (err?.code === 'not-found') return { success: true }
     if (!navigator.onLine || err?.code === 'unavailable' || err?.message?.includes('unavailable') || err?.message === 'timeout_unavailable') {
       return saveOfflineDelete()
     }
@@ -465,9 +469,9 @@ export async function getAllLending(forceRefresh = false, uidOverride = '') {
  * @param {Array<object>} itemsArray
  * @returns {Promise<{ success: boolean, docCount: number }>}
  */
-export async function saveLendingBatch(currentUid, itemsArray = []) {
+export async function saveLendingBatch(currentUid, itemsArray = [], batchId = '', batchMeta = {}) {
   if (!currentUid) throw new Error('User not authenticated')
-  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0 }
+  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0, docIds: [] }
 
   invalidateSnapshot('lending', currentUid)
   invalidateLendingInMemoryCache(currentUid)
@@ -475,6 +479,7 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
   const CHUNK_SIZE = 300
   let docCount = 0
   const docIds = []
+  const importedAt = batchMeta?.importedAt || new Date().toISOString()
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -497,10 +502,23 @@ export async function saveLendingBatch(currentUid, itemsArray = []) {
       }
     })
 
+    const { meta, expiresAtMs } = buildBatchDocMetadata({
+      batchId,
+      fileName: batchMeta?.fileName || '',
+      fileSize: batchMeta?.fileSize || 0,
+      fileType: batchMeta?.fileType || '',
+      formatLabel: batchMeta?.formatLabel || '',
+      dateRange: batchMeta?.dateRange || '',
+      items: formattedItems,
+      importedAt,
+    })
+
     const payload = {
       userId: currentUid,
       uid: currentUid,
       isBatch: true,
+      ...meta,
+      importExpiresAt: Timestamp.fromMillis(expiresAtMs),
       count: formattedItems.length,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),

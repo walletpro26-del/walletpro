@@ -10,6 +10,8 @@ import { fetchBankTransactionsFromFirestore, deleteBankTransaction, deleteBankTr
 import { formatUserFriendlyError } from '../utils/userFriendlyError'
 import { downloadBankCsvTemplate } from '../utils/csvTemplate'
 import { normalizeBankDescription } from '../utils/bankDescriptionNormalizer'
+import { isPaymentGatewayName, detectPaymentApp } from '../utils/bankStatementParsers'
+import { formatGatewayBadge } from '../utils/importHistory'
 import BankLinkCard from './BankLinkCard'
 import StatDetailDrawer from './StatDetailDrawer'
 import StatBreakdownViz, {
@@ -18,7 +20,7 @@ import StatBreakdownViz, {
   readDefaultVizMode,
 } from './StatBreakdownViz'
 import { buildBankStatDetail, safeAmount } from '../utils/overviewStats'
-import { DRAWER_BREAKDOWN_MODES, buildDynamicStatDetail } from '../utils/drawerFilters'
+import { DRAWER_BREAKDOWN_MODES, buildDynamicStatDetail, resolveBankDisplay } from '../utils/drawerFilters'
 import { createSearchIndex, filterIndexedRecords } from '../utils/transactionSearch'
 
 const SHORT_MONTHS_IN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec']
@@ -164,6 +166,9 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
   const [selectedBanks, setSelectedBanks] = useState([])
   const [bankFilterOpen, setBankFilterOpen] = useState(false)
   const bankFilterRef = useRef(null)
+  const [selectedGateways, setSelectedGateways] = useState([])
+  const [gatewayFilterOpen, setGatewayFilterOpen] = useState(false)
+  const gatewayFilterRef = useRef(null)
   const [deletingId, setDeletingId] = useState(null)
   const [expandedRecord, setExpandedRecord] = useState(null)
   const [error, setError] = useState('')
@@ -339,15 +344,29 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
     }
   }, [currentUid, isAdmin])
 
-  // Extract unique bank names and counts in a single pass
-  const { uniqueBanks, bankCounts } = useMemo(() => {
-    const counts = new Map()
+  // Extract unique real bank names, payment gateways, and legacy gateway-as-bank rows
+  const { uniqueBanks, bankCounts, uniqueGateways, gatewayCounts, legacyGatewayRows, legacyGatewayNames } = useMemo(() => {
+    const bCounts = new Map()
+    const gCounts = new Map()
+    const legacy = []
+    const legacyNames = new Set()
     allRecords.forEach((r) => {
-      if (r.bank) counts.set(r.bank, (counts.get(r.bank) || 0) + 1)
+      const bankLabel = resolveBankDisplay(r)
+      bCounts.set(bankLabel, (bCounts.get(bankLabel) || 0) + 1)
+      const gw = String(r.gateway || detectPaymentApp(r.bank) || detectPaymentApp(r.description) || '').trim() || 'Direct Bank'
+      gCounts.set(gw, (gCounts.get(gw) || 0) + 1)
+      if (isPaymentGatewayName(r.bank)) {
+        legacy.push(r)
+        legacyNames.add(detectPaymentApp(r.bank) || r.bank)
+      }
     })
     return {
-      uniqueBanks: Array.from(counts.keys()).sort(),
-      bankCounts: counts,
+      uniqueBanks: Array.from(bCounts.keys()).sort(),
+      bankCounts: bCounts,
+      uniqueGateways: Array.from(gCounts.keys()).sort((a, b) => (gCounts.get(b) || 0) - (gCounts.get(a) || 0)),
+      gatewayCounts: gCounts,
+      legacyGatewayRows: legacy,
+      legacyGatewayNames: Array.from(legacyNames),
     }
   }, [allRecords])
 
@@ -359,19 +378,28 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
     [allRecords]
   )
 
-  // Filter records by bank name & bottom search query
+  // Filter records by real bank, payment gateway & bottom search query
   const filtered = useMemo(() => {
     const hasQuery = Boolean(searchTerm.trim())
-    const matched = hasQuery ? filterIndexedRecords(searchIndex, searchTerm) : allRecords
-    if (selectedBanks.length === 0) return matched
-    const bankSet = new Set(selectedBanks)
-    return matched.filter((r) => bankSet.has(r.bank))
-  }, [allRecords, searchIndex, searchTerm, selectedBanks])
+    let matched = hasQuery ? filterIndexedRecords(searchIndex, searchTerm) : allRecords
+    if (selectedBanks.length > 0) {
+      const bankSet = new Set(selectedBanks)
+      matched = matched.filter((r) => bankSet.has(resolveBankDisplay(r)))
+    }
+    if (selectedGateways.length > 0) {
+      const gwSet = new Set(selectedGateways)
+      matched = matched.filter((r) => {
+        const gw = String(r.gateway || detectPaymentApp(r.bank) || detectPaymentApp(r.description) || '').trim() || 'Direct Bank'
+        return gwSet.has(gw)
+      })
+    }
+    return matched
+  }, [allRecords, searchIndex, searchTerm, selectedBanks, selectedGateways])
 
   // Reset pagination on filter change
   useEffect(() => {
     setVisibleCount(30)
-  }, [searchTerm, selectedBanks])
+  }, [searchTerm, selectedBanks, selectedGateways])
 
   const visibleRecords = useMemo(() => {
     return filtered.slice(0, visibleCount)
@@ -420,6 +448,7 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
         kind: statFocus.kind,
         initialFilters: {
           banks: selectedBanks,
+          gateways: selectedGateways,
           query: searchTerm.trim(),
           bankFlow: 'all',
           ...(statFocus.initialFilters || {}),
@@ -430,11 +459,12 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
       kind: statFocus,
       initialFilters: {
         banks: selectedBanks,
+        gateways: selectedGateways,
         query: searchTerm.trim(),
         bankFlow: statFocus === 'credit' ? 'credit' : statFocus === 'debit' ? 'debit' : 'all',
       },
     }
-  }, [statFocus, selectedBanks, searchTerm])
+  }, [statFocus, selectedBanks, selectedGateways, searchTerm])
   const handleBankVizAction = (action) => {
     if (!action || action.type !== 'toggleFilter') return
     const { key, value } = action
@@ -739,7 +769,7 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
         )}
         {statFocus && (
           <StatDetailDrawer
-            key={`bank-drawer-${typeof statFocus === 'object' ? JSON.stringify(statFocus) : statFocus}-${selectedBanks.join('|')}`}
+            key={`bank-drawer-${typeof statFocus === 'object' ? JSON.stringify(statFocus) : statFocus}-${selectedBanks.join('|')}-${selectedGateways.join('|')}`}
             mode="bank"
             kind={typeof statFocus === 'object' ? statFocus.kind : statFocus}
             records={allRecords}
@@ -747,6 +777,14 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
             onClose={() => setStatFocus(null)}
             onSelectRow={onSelectTxn ? (raw) => onSelectTxn(raw) : undefined}
           />
+        )}
+
+        {legacyGatewayRows.length > 0 && (
+          <div className="import-banner is-warning" style={{ marginBottom: 6 }}>
+            <span>
+              {legacyGatewayRows.length} older {legacyGatewayRows.length === 1 ? 'row lists' : 'rows list'} a payment gateway ({legacyGatewayNames.join(', ')}) as the bank. Grouped as <strong>Unassigned Bank</strong> above — undo that import in <strong>Import → Recent imports</strong> or remap via <strong>Merge bank names</strong> (the gateway label is kept).
+            </span>
+          </div>
         )}
 
         {searchTerm.trim() && (
@@ -823,6 +861,72 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
                             }}
                           />
                           <span className="bank-checkbox-name">{bName}</span>
+                          <span className="bank-checkbox-count">{count.toLocaleString('en-IN')}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </FloatingPanel>
+              </div>
+            )}
+
+            {uniqueGateways.length > 0 && (
+              <div className="bank-dropdown-anchor" ref={gatewayFilterRef}>
+                <button
+                  type="button"
+                  className={`bank-dropdown-trigger dropdown-toggle${selectedGateways.length > 0 ? ' is-active' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={gatewayFilterOpen}
+                  aria-label={gatewayFilterOpen ? 'Close gateway filter' : 'Filter by payment gateway'}
+                  title="Filter by payment gateway"
+                  onClick={() => setGatewayFilterOpen((prev) => !prev)}
+                >
+                  <span className="bank-dropdown-label">
+                    {selectedGateways.length === 0
+                      ? 'All gateways'
+                      : selectedGateways.length === 1
+                      ? formatGatewayBadge(selectedGateways[0])
+                      : `${selectedGateways.length} gateways`}
+                  </span>
+                  <DropdownToggleIcon open={gatewayFilterOpen} />
+                </button>
+
+                <FloatingPanel
+                  open={gatewayFilterOpen}
+                  anchorRef={gatewayFilterRef}
+                  onDismiss={() => setGatewayFilterOpen(false)}
+                  align="end"
+                  minWidth={210}
+                  maxHeight={260}
+                  className="combobox-panel bank-filter-panel"
+                >
+                  <div className="combobox-options custom-scrollbar" role="listbox" aria-label="Payment gateways" aria-multiselectable="true">
+                    <label className="bank-checkbox-option">
+                      <input
+                        type="checkbox"
+                        checked={selectedGateways.length === 0}
+                        onChange={() => setSelectedGateways([])}
+                      />
+                      <span className="bank-checkbox-name">All gateways</span>
+                      <span className="bank-checkbox-count">{allRecords.length.toLocaleString('en-IN')}</span>
+                    </label>
+                    {uniqueGateways.map((gwName) => {
+                      const count = gatewayCounts.get(gwName) || 0
+                      const checked = selectedGateways.includes(gwName)
+                      return (
+                        <label key={gwName} className="bank-checkbox-option">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setSelectedGateways((prev) =>
+                                prev.includes(gwName)
+                                  ? prev.filter((item) => item !== gwName)
+                                  : [...prev, gwName]
+                              )
+                            }}
+                          />
+                          <span className="bank-checkbox-name">{gwName}</span>
                           <span className="bank-checkbox-count">{count.toLocaleString('en-IN')}</span>
                         </label>
                       )
@@ -919,7 +1023,7 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
           No bank transactions match filter criteria.
           {searchTerm && <div>Searching for "<strong>{searchTerm}</strong>"</div>}
           <button
-            onClick={() => { onClearSearch?.(); setSelectedBanks([]) }}
+            onClick={() => { onClearSearch?.(); setSelectedBanks([]); setSelectedGateways([]) }}
             style={{ marginTop: 8, background: 'none', border: 'none', color: 'var(--accent-600)', fontSize: 11, fontWeight: 650, cursor: 'pointer', textDecoration: 'underline' }}
           >
             Clear Filters
@@ -956,7 +1060,15 @@ function BankHistoryView({ bankRecords = [], uid, isAdmin = false, allowNonCsvIm
                     <div className="bank-record-meta">
                       <span>{formatDate(r.date)}</span>
                       {r.bank && <span className="bank-meta-dot" aria-hidden="true">·</span>}
-                      {r.bank && <span>{r.bank}</span>}
+                      {r.bank && (
+                        <span>
+                          {r.bank}
+                          {isPaymentGatewayName(r.bank) && <span className="bank-gateway-chip" title="Payment gateway stored as bank — use Bank Tools → Merge bank names to assign the real bank">Gateway</span>}
+                        </span>
+                      )}
+                      {r.gateway && !isPaymentGatewayName(r.bank) && (
+                        <span className="bank-gateway-chip" title={`Paid via ${r.gateway}`}>via {formatGatewayBadge(r.gateway)}</span>
+                      )}
                       {r.balance != null && <span className="bank-meta-dot" aria-hidden="true">·</span>}
                       {r.balance != null && <span>Bal ₹{formatBalance(r.balance)}</span>}
                     </div>

@@ -43,7 +43,7 @@ import {
 } from './utils/tabSwipe'
 import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
-import AppLockScreen from './components/AppLockScreen'
+import AppLockScreen, { resetBiometricAutoPromptGuard } from './components/AppLockScreen'
 import {
   clearAppHidden,
   clearAppLock,
@@ -55,6 +55,7 @@ import {
   shouldLockAfterResume,
 } from './utils/appLock'
 import { listenCloudAppLock, resetCloudAppLock } from './api/appLockSync'
+import { readDefaultPaymentMode } from './utils/paymentModes'
 
 // Code-split views, forms & modals for fast mobile cold start
 const LoginScreen = lazy(() => import('./components/LoginScreen'))
@@ -118,6 +119,15 @@ export default function App() {
       biometricGraceUntilRef.current = Date.now() + 4000
       clearAppHidden()
     }
+  }, [])
+  const handleAppUnlock = useCallback((targetUid) => {
+    clearAppHidden()
+    biometricGraceUntilRef.current = Date.now() + 4000
+    if (targetUid) {
+      preUnlockedUidRef.current = targetUid
+      setPreUnlockedUid(targetUid)
+    }
+    setIsAppLocked(false)
   }, [])
   const activeAccount = useRef('')
   const dashboardRequest = useRef(0)
@@ -1114,12 +1124,7 @@ export default function App() {
         key={`lock-${bootLockUser.uid}`}
         user={bootLockUser}
         configVersion={lockConfigVersion}
-        onUnlock={() => {
-          clearAppHidden()
-          biometricGraceUntilRef.current = Date.now() + 4000
-          preUnlockedUidRef.current = bootLockUser.uid
-          setPreUnlockedUid(bootLockUser.uid)
-        }}
+        onUnlock={() => handleAppUnlock(bootLockUser.uid)}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true, uidOverride: bootLockUser.uid })}
         onBiometricPromptChange={handleBiometricPromptChange}
       />
@@ -1161,13 +1166,7 @@ export default function App() {
         key={`lock-${authState.uid}`}
         user={authState}
         configVersion={lockConfigVersion}
-        onUnlock={() => {
-          clearAppHidden()
-          biometricGraceUntilRef.current = Date.now() + 4000
-          preUnlockedUidRef.current = authState.uid
-          setPreUnlockedUid(authState.uid)
-          setIsAppLocked(false)
-        }}
+        onUnlock={() => handleAppUnlock(authState.uid)}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true })}
         onBiometricPromptChange={handleBiometricPromptChange}
       />
@@ -1193,7 +1192,7 @@ export default function App() {
         activeTab={activeTab}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
         onLogout={() => handleLogout()}
-        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); biometricGraceUntilRef.current = 0; setIsAppLocked(true) } : undefined}
+        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); biometricGraceUntilRef.current = 0; resetBiometricAutoPromptGuard(); setIsAppLocked(true) } : undefined}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
         onBankSearch={() => setShowBankSearch(true)}
@@ -1430,7 +1429,7 @@ export default function App() {
                   {isExpenseTab ? (
                     <ExpenseForm key={editExpense?.id || 'new'} suggestions={suggestions}
                       onSave={handleSaveExpense} loading={loading} editData={editExpense}
-                      defaultPaymentMode={entryDefaults.current.paymentMode} />
+                      defaultPaymentMode={entryDefaults.current.paymentMode || readDefaultPaymentMode()} />
                   ) : (
                     <LendingForm key={editLending?.id || 'new'} allLending={allLending}
                       suggestions={{ persons: [...new Set(allLending.map(record => record.person).filter(Boolean))] }}
@@ -1552,9 +1551,10 @@ export default function App() {
           <SettingsModal
             auth={authState}
             subscription={subscriptionState}
+            paymentModeCounts={suggestions?.paymentModeCounts}
             onClose={() => setShowSettings(false)}
-            onSave={() => {}}
-            onLockNow={() => { clearAppHidden(); biometricGraceUntilRef.current = 0; setIsAppLocked(true) }}
+            onSave={() => { delete entryDefaults.current.paymentMode }}
+            onLockNow={() => { clearAppHidden(); biometricGraceUntilRef.current = 0; resetBiometricAutoPromptGuard(); setIsAppLocked(true) }}
             onLockChanged={() => setLockConfigVersion((v) => v + 1)}
             onBiometricPromptChange={handleBiometricPromptChange}
             onMigrate={(url) => {

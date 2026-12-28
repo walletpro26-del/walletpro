@@ -5,7 +5,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   detectBankName,
+  detectPaymentApp,
   inferDateOrder,
+  isPaymentGatewayName,
   matchImportDuplicates,
   parseCamt053Xml,
   parseDelimitedText,
@@ -17,6 +19,8 @@ import {
   parseStatementAmount,
   parseStatementDate,
   parseTextStatement,
+  resolveRealBankName,
+  summarizeBanks,
   verifyRunningBalances,
 } from '../src/utils/bankStatementParsers.js'
 import { isEncryptedOfficeFile, isOleCompoundFile } from '../src/utils/officeCrypto.js'
@@ -45,6 +49,21 @@ test('parses Indian, US, UK, and European dates, amounts, and bank names safely'
   assert.equal(detectBankName('SBIN0004321'), 'SBI')
   assert.equal(detectBankName('Revolut statement'), 'Revolut')
   assert.equal(detectBankName('Chase Checking'), 'Chase')
+
+  // SBI Excel whose UPI rows reference counterparty J&K Bank ("jaka") must stay SBI!
+  const sbiRows = [
+    ['Account Statement', 'State Bank of India'],
+    ['IFS Code', 'SBIN0001478'],
+    [''],
+    ['Txn Date', 'Description', 'Debit', 'Credit', 'Balance'],
+    ['02 Jan 2026', 'WDL TFR UPI/DR/123456789012/Self/jaka/Sent', '500.00', '', '9500.00'],
+    ['03 Jan 2026', 'WDL TFR UPI/DR/123456789013/Shop/hdfc/Pay', '200.00', '', '9300.00'],
+  ]
+  const sbiRes = parseSpreadsheetRows(sbiRows, 'AccountStatement_27122026.xlsx')
+  assert.equal(sbiRes.bank, 'SBI')
+  assert.equal(sbiRes.items.length, 2)
+  assert.equal(sbiRes.items[0].bank, 'SBI')
+  assert.equal(sbiRes.items[1].bank, 'SBI')
 })
 
 test('parses Google Pay, PhonePe (skipping FAILED), and Paytm PDFs', () => {
@@ -67,9 +86,23 @@ test('parses Google Pay, PhonePe (skipping FAILED), and Paytm PDFs', () => {
   ]
   const gRes = parsePdfStatementPages([{ page: 1, width: 595, height: 842, words: gpayWords }], 'gpay.pdf')
   assert.equal(gRes.format, 'gpay_pdf')
+  assert.equal(gRes.gateway, 'Google Pay')
   assert.equal(gRes.items.length, 2)
   assert.equal(gRes.items[0].debit, 450)
+  assert.equal(gRes.items[0].bank, 'J&K Bank')
+  assert.equal(gRes.items[0].gateway, 'Google Pay')
   assert.equal(gRes.items[1].credit, 1200)
+  assert.equal(gRes.items[1].bank, 'HDFC Bank')
+  assert.equal(gRes.items[1].gateway, 'Google Pay')
+  assert.deepEqual(gRes.bankNames, ['HDFC Bank', 'J&K Bank'])
+  assert.equal(isPaymentGatewayName('Google Pay'), true)
+  assert.equal(isPaymentGatewayName('PhonePe'), true)
+  assert.equal(isPaymentGatewayName('Paytm Payments Bank'), false)
+  assert.equal(detectBankName('UPI/PAYTM/123456789012', ''), '')
+  assert.equal(detectPaymentApp('Paid via GPay'), 'Google Pay')
+  assert.equal(resolveRealBankName('Google Pay', 'UPI/JAKA/612345678901/DR/Store'), 'J&K Bank')
+  assert.equal(resolveRealBankName('Google Pay', 'Reward Cashback'), 'Unknown Bank')
+  assert.equal(summarizeBanks(gRes.items).displayLabel, 'HDFC Bank + J&K Bank')
 
   const phonePeWords = [
     { x: 20, y: 60, width: 160, height: 10, text: 'PhonePe Transaction Statement' },
@@ -100,8 +133,11 @@ test('parses Google Pay, PhonePe (skipping FAILED), and Paytm PDFs', () => {
   ]
   const ptRes = parsePdfStatementPages([{ page: 1, width: 595, height: 842, words: paytmWords }], 'paytm.pdf')
   assert.equal(ptRes.format, 'paytm_pdf')
+  assert.equal(ptRes.gateway, 'Paytm')
   assert.equal(ptRes.items.length, 1)
   assert.equal(ptRes.items[0].debit, 60)
+  assert.equal(ptRes.items[0].bank, 'Unknown Bank')
+  assert.equal(ptRes.items[0].gateway, 'Paytm')
 })
 
 test('parses kerned headers, merged spans, wrapped rows, and single-amount Dr/Cr PDFs', () => {

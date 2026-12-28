@@ -7,11 +7,14 @@ import {
 import { saveAttachment, getAttachment, deleteAttachmentChunks } from './attachments'
 import { saveSnapshot, loadSnapshot, addPending, isCacheFresh, invalidateSnapshot, registerInvalidationListener } from './localCache'
 import { appendTransactionHistory, extractHistoryMeta, initTransactionHistory } from '../utils/transactionHistory'
+import { buildBatchDocMetadata } from '../utils/importHistory'
+import { countPaymentModes, classifyPaymentMethod } from '../utils/paymentModes'
 
 const COL = 'expenses'
 
 function toFirestore(data, historyMeta = null) {
   const ts = data.date ? new Date(data.date) : new Date()
+  const pm = classifyPaymentMethod(data.paymentMode || 'Cash', data.gateway || '', data.details || '')
   const base = {
     timestamp: Timestamp.fromDate(ts),
     userId: auth.currentUser?.uid || '',
@@ -20,7 +23,10 @@ function toFirestore(data, historyMeta = null) {
     category: data.category || '',
     details: data.details || '',
     amount: parseFloat(data.amount) || 0,
-    paymentMode: data.paymentMode || 'Cash',
+    paymentMode: pm.canonicalMode,
+    paymentType: pm.mode,
+    paymentRail: pm.rail,
+    ...(pm.gateway ? { gateway: pm.gateway } : {}),
     remarks: data.remarks || '',
     fileName: data.fileName || data.existingFileName || '',
     mimeType: data.mimeType || data.existingMimeType || '',
@@ -41,6 +47,7 @@ function fromFirestore(docSnap) {
   const d = docSnap.data()
   const ts = d.timestamp?.toDate?.() || new Date()
   const hist = extractHistoryMeta(d)
+  const pm = classifyPaymentMethod(d.paymentMode || 'Cash', d.gateway || '', d.details || '')
   return {
     id: docSnap.id,
     date: ts.toISOString(),
@@ -49,7 +56,10 @@ function fromFirestore(docSnap) {
     category: d.category || '',
     details: d.details || '',
     amount: parseFloat(d.amount) || 0,
-    paymentMode: d.paymentMode || 'Cash',
+    paymentMode: pm.canonicalMode,
+    paymentType: d.paymentType || pm.mode,
+    paymentRail: d.paymentRail || pm.rail,
+    gateway: d.gateway || pm.gateway || '',
     remarks: d.remarks || '',
     fileName: d.fileName || '',
     mimeType: d.mimeType || '',
@@ -97,6 +107,7 @@ export async function addExpense(data, uidOverride = '') {
   const ts = data.date ? new Date(data.date) : new Date()
 
   // Full unpacked optimistic item for instant UI & local cache
+  const optPm = classifyPaymentMethod(data.paymentMode || 'Cash', data.gateway || '', data.details || '')
   const optimisticItem = {
     id: tempId,
     date: ts.toISOString(),
@@ -105,7 +116,10 @@ export async function addExpense(data, uidOverride = '') {
     category: data.category || '',
     details: data.details || '',
     amount: parseFloat(data.amount) || 0,
-    paymentMode: data.paymentMode || 'Cash',
+    paymentMode: optPm.canonicalMode,
+    paymentType: optPm.mode,
+    paymentRail: optPm.rail,
+    gateway: optPm.gateway,
     remarks: data.remarks || '',
     fileName: data.fileName || data.existingFileName || '',
     mimeType: data.mimeType || data.existingMimeType || '',
@@ -243,16 +257,21 @@ function unpackExpenseDoc(docSnap) {
   if (data.isBatch && Array.isArray(data.items)) {
     return data.items.map((item, idx) => {
       const ts = item.date ? new Date(item.date) : new Date()
+      const pm = classifyPaymentMethod(item.paymentMode || 'Cash', item.gateway || '', item.details || '')
       return {
         id: item.id || `${docSnap.id}_idx_${idx}`,
         parentDocId: docSnap.id,
+        importBatchId: data.importBatchId || '',
         date: ts.toISOString(),
         dateObj: ts,
         forWhom: item.forWhom || 'Self',
         category: item.category || '',
         details: item.details || '',
         amount: parseFloat(item.amount) || 0,
-        paymentMode: item.paymentMode || 'Cash',
+        paymentMode: pm.canonicalMode,
+        paymentType: item.paymentType || pm.mode,
+        paymentRail: item.paymentRail || pm.rail,
+        gateway: item.gateway || pm.gateway || '',
         remarks: item.remarks || '',
         fileName: item.fileName || '',
         mimeType: item.mimeType || '',
@@ -271,8 +290,9 @@ export async function deleteExpense(id, parentDocId = null, uidOverride = '') {
   const currentUid = uidOverride || auth.currentUser?.uid || ''
 
   // 1. Immediately delete from local snapshot & memory cache for 0ms UI reflection
+  // Remove both exact single-doc matches and unpacked children belonging to a deleted batch doc.
   const snapshot = loadSnapshot('expenses', currentUid) || []
-  const filtered = snapshot.filter((e) => e.id !== id)
+  const filtered = snapshot.filter((e) => e.id !== id && e.parentDocId !== id)
   saveSnapshot('expenses', filtered, currentUid)
   _memExpenseCacheMap.set(currentUid, filtered)
   _memExpenseCacheTimeMap.set(currentUid, Date.now())
@@ -315,6 +335,7 @@ export async function deleteExpense(id, parentDocId = null, uidOverride = '') {
     deleteAttachmentChunks(COL, id).catch(() => {})
     return { success: true }
   } catch (err) {
+    if (err?.code === 'not-found') return { success: true }
     if (!navigator.onLine || err?.code === 'unavailable' || err?.message?.includes('unavailable') || err?.message === 'timeout_unavailable') {
       return saveOfflineDelete()
     }
@@ -419,9 +440,9 @@ export async function getAllExpenses(forceRefresh = false, uidOverride = '') {
  * @param {Array<object>} itemsArray
  * @returns {Promise<{ success: boolean, docCount: number }>}
  */
-export async function saveExpensesBatch(currentUid, itemsArray = []) {
+export async function saveExpensesBatch(currentUid, itemsArray = [], batchId = '', batchMeta = {}) {
   if (!currentUid) throw new Error('User not authenticated')
-  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0 }
+  if (!Array.isArray(itemsArray) || itemsArray.length === 0) return { success: true, docCount: 0, docIds: [] }
 
   invalidateSnapshot('expenses', currentUid)
   invalidateExpenseInMemoryCache(currentUid)
@@ -429,6 +450,7 @@ export async function saveExpensesBatch(currentUid, itemsArray = []) {
   const CHUNK_SIZE = 300
   let docCount = 0
   const docIds = []
+  const importedAt = batchMeta?.importedAt || new Date().toISOString()
 
   for (let i = 0; i < itemsArray.length; i += CHUNK_SIZE) {
     const chunk = itemsArray.slice(i, i + CHUNK_SIZE)
@@ -446,10 +468,23 @@ export async function saveExpensesBatch(currentUid, itemsArray = []) {
       }
     })
 
+    const { meta, expiresAtMs } = buildBatchDocMetadata({
+      batchId,
+      fileName: batchMeta?.fileName || '',
+      fileSize: batchMeta?.fileSize || 0,
+      fileType: batchMeta?.fileType || '',
+      formatLabel: batchMeta?.formatLabel || '',
+      dateRange: batchMeta?.dateRange || '',
+      items: formattedItems,
+      importedAt,
+    })
+
     const payload = {
       userId: currentUid,
       uid: currentUid,
       isBatch: true,
+      ...meta,
+      importExpiresAt: Timestamp.fromMillis(expiresAtMs),
       count: formattedItems.length,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
@@ -512,10 +547,13 @@ export function computeSuggestions(expenses) {
     if (e.details) detailsSet.add(e.details.trim())
   }
 
+  const paymentModeCounts = countPaymentModes(expenses)
   return {
     forWhom: [...forWhomSet],
     categories: [...categorySet],
     details: [...detailsSet],
+    paymentModes: Object.keys(paymentModeCounts),
+    paymentModeCounts,
     detailPatterns: buildDetailPatterns(expenses),
   }
 }

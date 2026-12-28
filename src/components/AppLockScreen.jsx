@@ -19,6 +19,10 @@ const KEYPAD_ROWS = [
 let _biometricPromptInFlight = false
 let _lastBiometricSuccessAt = 0
 
+export function resetBiometricAutoPromptGuard() {
+  _lastBiometricSuccessAt = 0
+}
+
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000))
   const min = Math.floor(totalSec / 60)
@@ -42,10 +46,20 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
   const [verifying, setVerifying] = useState(false)
   const [shaking, setShaking] = useState(false)
   const [lockoutMs, setLockoutMs] = useState(() => getRemainingLockoutMs(user?.uid))
-  const [biometricBusy, setBiometricBusy] = useState(false)
+  const [biometricBusy, setBiometricBusy] = useState(() => _biometricPromptInFlight)
   const autoPromptedRef = useRef(false)
   const verifyingRef = useRef(false)
   const pinRef = useRef('')
+  const onUnlockRef = useRef(onUnlock)
+  const onBiometricPromptChangeRef = useRef(onBiometricPromptChange)
+
+  useEffect(() => {
+    onUnlockRef.current = onUnlock
+  }, [onUnlock])
+
+  useEffect(() => {
+    onBiometricPromptChangeRef.current = onBiometricPromptChange
+  }, [onBiometricPromptChange])
 
   const showBiometric = biometricAllowed && (hasRegisteredCredential || biometricAvailable)
 
@@ -141,20 +155,21 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     setError('')
   }, [lockoutMs, biometricBusy])
 
-  const handleBiometricUnlock = useCallback(async () => {
-    if (!showBiometric || !user?.uid || biometricBusy || lockoutMs > 0) return
-    if (_biometricPromptInFlight || Date.now() - _lastBiometricSuccessAt < 4000) return
+  const handleBiometricUnlock = useCallback(async (isAuto = false) => {
+    if (!showBiometric || !user?.uid || lockoutMs > 0) return
+    if (_biometricPromptInFlight) return
+    if (isAuto && Date.now() - _lastBiometricSuccessAt < 4000) return
     _biometricPromptInFlight = true
     setBiometricBusy(true)
     setError('')
-    onBiometricPromptChange?.(true)
+    onBiometricPromptChangeRef.current?.(true)
     try {
       const result = await unlockWithBiometric(user)
       if (result.ok) {
         _lastBiometricSuccessAt = Date.now()
         pinRef.current = ''
         setPin('')
-        onUnlock?.()
+        onUnlockRef.current?.()
       } else if (result.stale) {
         setLocalConfigVersion((v) => v + 1)
         setError('Tap fingerprint again, or enter PIN')
@@ -165,10 +180,10 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
       }
     } finally {
       _biometricPromptInFlight = false
-      onBiometricPromptChange?.(false)
+      onBiometricPromptChangeRef.current?.(false)
       setBiometricBusy(false)
     }
-  }, [showBiometric, user, biometricBusy, lockoutMs, onUnlock, onBiometricPromptChange])
+  }, [showBiometric, user, lockoutMs])
 
   // Auto-prompt immediately on mount when a credential is already registered on this device.
   // If launched while the document is still transitioning to visible, wait for visibilitychange.
@@ -178,7 +193,7 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
     const trigger = () => {
       if (autoPromptedRef.current || pinRef.current.length > 0 || verifyingRef.current) return
       autoPromptedRef.current = true
-      handleBiometricUnlock()
+      handleBiometricUnlock(true)
     }
     if (typeof document === 'undefined' || document.visibilityState === 'visible') {
       trigger()
@@ -290,7 +305,7 @@ export default function AppLockScreen({ user, configVersion = 0, onUnlock, onFor
                 aria-label={hasRegisteredCredential ? 'Unlock with fingerprint or device lock' : 'Enable fingerprint unlock'}
                 title={hasRegisteredCredential ? 'Unlock with fingerprint' : 'Enable fingerprint unlock'}
                 disabled={verifying || lockoutMs > 0 || biometricBusy}
-                onClick={handleBiometricUnlock}
+                onClick={() => handleBiometricUnlock(false)}
               >
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />

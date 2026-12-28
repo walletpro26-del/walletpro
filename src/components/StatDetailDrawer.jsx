@@ -225,6 +225,8 @@ export default function StatDetailDrawer({
       return [
         { id: 'categories', label: 'Category', options: facets.categories || [], selected: filters.categories },
         { id: 'recipients', label: 'Person', options: facets.recipients || [], selected: filters.recipients },
+        { id: 'paymentTypes', label: 'Online/Offline', options: facets.paymentTypes || [], selected: filters.paymentTypes },
+        { id: 'paymentRails', label: 'Rail', options: facets.paymentRails || [], selected: filters.paymentRails },
         { id: 'paymentModes', label: 'Mode', options: facets.paymentModes || [], selected: filters.paymentModes },
       ].filter((f) => f.options.length > 0)
     }
@@ -237,6 +239,7 @@ export default function StatDetailDrawer({
     if (mode === 'bank') {
       return [
         { id: 'banks', label: 'Bank', options: facets.banks || [], selected: filters.banks },
+        { id: 'gateways', label: 'Gateway', options: facets.gateways || [], selected: filters.gateways },
         { id: 'channels', label: 'Channel', options: facets.channels || [], selected: filters.channels },
         { id: 'merchants', label: 'Merchant', options: facets.merchants || [], selected: filters.merchants },
       ].filter((f) => f.options.length > 0)

@@ -6,6 +6,7 @@ import ExpenseDetailsField from './ExpenseDetailsField'
 import EntryForm from './EntryForm'
 import { getDetailSuggestions } from '../utils/expenseDetailSuggestions'
 import { splitExpenseRecipients } from '../utils/personContacts'
+import { classifyPaymentMethod } from '../utils/paymentModes'
 
 export default function ExpenseForm({ suggestions, onSave, loading, editData, onCancelEdit, defaultPaymentMode = 'Online/UPI' }) {
   const today = new Date().toISOString().split('T')[0]
@@ -111,8 +112,13 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
   function handleSubmit(e) {
     e.preventDefault()
     setIsSubmitting(true)
+    const pm = classifyPaymentMethod(form.paymentMode, '', form.details)
     onSave({
       ...form,
+      paymentMode: pm.canonicalMode,
+      paymentType: pm.mode,
+      paymentRail: pm.rail,
+      gateway: pm.gateway,
       forWhom: [...new Set(splitExpenseRecipients(form.forWhom).map(normalizePersonName))].join('|||'),
       formType: 'expense',
       id: editData?.id,
@@ -276,6 +282,8 @@ export default function ExpenseForm({ suggestions, onSave, loading, editData, on
           allDetails={suggestions?.details || []}
           paymentMode={form.paymentMode}
           onPaymentModeChange={value => set('paymentMode', value)}
+          paymentModeCounts={suggestions?.paymentModeCounts}
+          paymentModes={suggestions?.paymentModes}
         />
 
       </EntryForm>

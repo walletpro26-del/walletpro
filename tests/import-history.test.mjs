@@ -2,11 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
+  IMPORT_UNDO_RETENTION_DAYS,
+  IMPORT_UNDO_RETENTION_MS,
+  buildBatchDocMetadata,
   buildImportHistoryEntry,
   computeImportDateRange,
+  detectFileTypeLabel,
+  formatBatchBankLabel,
+  formatFileSize,
+  formatGatewayBadge,
   formatImportTimestamp,
+  getUndoDaysRemaining,
   hasRealDocIds,
+  isWithinUndoWindow,
   loadImportHistory,
+  mergeImportHistories,
   normalizeImportHistoryEntry,
   removeImportHistoryEntry,
   appendImportHistoryEntry,
@@ -66,6 +76,13 @@ test('importHistory stores real metadata, isolates UIDs, flags legacy fake IDs, 
   removeImportHistoryEntry(entry.batchId, 'alice', store)
   assert.equal(loadImportHistory('alice', store).length, 0)
   assert.ok(computeImportDateRange([{ date: '2026-12-01' }]).includes('2026'))
+
+  // Also ensure removing a legacy entry strips it from wv_import_history so it never resurrects
+  store.setItem('wv_import_history', JSON.stringify([legacy]))
+  assert.equal(loadImportHistory('charlie', store).length, 1)
+  removeImportHistoryEntry(legacy.batchId, 'charlie', store)
+  assert.equal(store.getItem('wv_import_history'), null)
+  assert.equal(loadImportHistory('charlie', store).length, 0)
 })
 
 test('findMatchingBankProof matches online/UPI expenses even with abbreviated gateway narration', () => {
@@ -131,10 +148,197 @@ test('CsvImportModal and batch APIs wire real docIds, delete handlers, and cohes
 
   assert.match(bankModal, /saveBankTransactionsBatch/)
   assert.match(bankModal, /appendImportHistoryEntry/)
+  assert.match(bankModal, /handleUndoBankBatch/)
+  assert.match(bankModal, /bankImportHistory/)
+  assert.match(bankModal, /onMergeComplete\?\.\(true\)/)
+  assert.match(modal, /onImportComplete\?\.\(true\)/)
+  assert.match(modal, /Remove legacy entry from history/)
   assert.match(expApi, /return \{ success: true, docCount, docIds \}/)
+  assert.match(expApi, /e\.id !== id && e\.parentDocId !== id/)
+  assert.match(expApi, /importBatchId/)
+  assert.match(expApi, /err\?\.code === 'not-found'/)
   assert.match(lendApi, /return \{ success: true, docCount, docIds \}/)
+  assert.match(lendApi, /l\.id !== id && l\.parentDocId !== id/)
+  assert.match(lendApi, /importBatchId/)
+  assert.match(lendApi, /err\?\.code === 'not-found'/)
   assert.match(bankApi, /return \{ success: true, docCount, docIds, records \}/)
+  assert.match(bankApi, /r\.id !== id && r\.parentDocId !== id/)
+  assert.match(bankApi, /importBatchId/)
+  assert.match(bankApi, /firestoreSucceeded/)
+  assert.match(bankApi, /addPending\(\{ type: 'delete', collection: 'bankTransactions', id \}\)/)
+  assert.match(bankModal, /syncImportHistoryFromCloud/)
+  assert.match(bankModal, /batchMeta/)
+  assert.match(bankModal, /90 days/)
+  assert.match(modal, /syncImportHistoryFromCloud/)
+  assert.match(modal, /batchMeta/)
+  assert.match(modal, /90 days/)
   assert.match(css, /\.import-success-card\s*\{/)
   assert.match(css, /\.import-history-row\s*\{/)
   assert.match(css, /\.import-dialog-footer\s*\{/)
+})
+
+test('90-day Firestore import retention merges cloud+local batches, prunes expired entries, and preserves doc metadata', () => {
+  assert.equal(IMPORT_UNDO_RETENTION_DAYS, 90)
+  const now = Date.parse('2026-12-28T12:00:00.000Z')
+  const withinIso = new Date(now - 20 * 24 * 60 * 60 * 1000).toISOString()
+  const expiredIso = new Date(now - 91 * 24 * 60 * 60 * 1000).toISOString()
+
+  const active = normalizeImportHistoryEntry({
+    batchId: 'b_active',
+    mode: 'bank',
+    count: 15,
+    docIds: ['fsDocA'],
+    fileName: 'hdfc.xlsx',
+    importedAt: withinIso,
+    source: 'cloud',
+  }, now)
+  const expired = normalizeImportHistoryEntry({
+    batchId: 'b_old',
+    mode: 'expense',
+    count: 4,
+    docIds: ['fsDocOld'],
+    importedAt: expiredIso,
+    source: 'cloud',
+  }, now)
+  assert.equal(isWithinUndoWindow(active, now), true)
+  assert.equal(getUndoDaysRemaining(active, now), 70)
+  assert.equal(active.canUndo, true)
+  assert.equal(isWithinUndoWindow(expired, now), false)
+  assert.equal(expired.canUndo, false)
+
+  // Overlapping local + cloud entry referencing the same Firestore doc ID deduplicates cleanly
+  const localDup = normalizeImportHistoryEntry({
+    batchId: 'local_alias',
+    mode: 'bank',
+    count: 15,
+    docIds: ['fsDocA'],
+    fileName: 'hdfc_local.xlsx',
+    importedAt: withinIso,
+    source: 'local',
+  }, now)
+  const merged = mergeImportHistories([localDup, expired], [active], now)
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].source, 'cloud')
+  assert.equal(merged[0].fileName, 'hdfc.xlsx')
+  assert.deepEqual(merged[0].docIds, ['fsDocA'])
+
+  const docMeta = buildBatchDocMetadata({
+    batchId: 'batch_bank_99',
+    fileName: 'stmt.pdf',
+    bankName: 'HDFC',
+    items: [{ date: '2026-12-01' }, { date: '2026-12-20' }],
+    importedAt: now,
+  })
+  assert.equal(docMeta.meta.importBatchId, 'batch_bank_99')
+  assert.equal(docMeta.meta.importFileName, 'stmt.pdf')
+  assert.equal(docMeta.meta.bank, 'HDFC')
+  assert.equal(docMeta.expiresAtMs - docMeta.importedMs, IMPORT_UNDO_RETENTION_MS)
+  assert.ok(docMeta.dateRange.includes('2026'))
+
+  const importBatchesSrc = fs.readFileSync('src/api/importBatches.js', 'utf8')
+  assert.match(importBatchesSrc, /fetchCloudImportBatches/)
+  assert.match(importBatchesSrc, /syncImportHistoryFromCloud/)
+  assert.match(importBatchesSrc, /succeededModes/)
+  assert.match(importBatchesSrc, /coalesceLegacyChunks/)
+  assert.equal(formatGatewayBadge('Google Pay'), 'GPay')
+  assert.equal(formatBatchBankLabel({ bankNames: ['J&K Bank', 'HDFC Bank'] }), 'J&K Bank + HDFC Bank')
+  const drawerFiltersSrc = fs.readFileSync('src/utils/drawerFilters.js', 'utf8')
+  assert.match(drawerFiltersSrc, /id: 'gateway', label: 'Gateway'/)
+  assert.match(drawerFiltersSrc, /filters\.gateways/)
+  assert.match(drawerFiltersSrc, /export function resolveBankDisplay/)
+  assert.match(importBatchesSrc, /gatewayAsBankCount/)
+  assert.equal(formatFileSize(248 * 1024), '248 KB')
+  assert.equal(formatFileSize(1.5 * 1024 * 1024), '1.5 MB')
+  assert.equal(detectFileTypeLabel('gpay_statement.pdf'), 'PDF')
+  assert.equal(detectFileTypeLabel('stmt.xlsx'), 'XLSX')
+  const metaWithFile = buildBatchDocMetadata({
+    batchId: 'b_file_1',
+    fileName: 'gpay_statement.pdf',
+    fileSize: 254000,
+    formatLabel: 'Google Pay PDF',
+    items: [{ date: '2026-12-01' }],
+    importedAt: now,
+  })
+  assert.equal(metaWithFile.meta.importFileName, 'gpay_statement.pdf')
+  assert.equal(metaWithFile.meta.importFileSize, 254000)
+  assert.equal(metaWithFile.meta.importFileType, 'PDF')
+  assert.equal(metaWithFile.meta.importFormatLabel, 'Google Pay PDF')
+  assert.match(importBatchesSrc, /gatewayAsBankCount: 0/)
+})
+
+test('payment modes include all major gateways and rank most-used options at the top', async () => {
+  const {
+    PAYMENT_MODE_CATALOG,
+    buildRankedPaymentModeOptions,
+    canonicalizePaymentMode,
+    classifyPaymentMethod,
+    countPaymentModes,
+    formatPaymentModeLabel,
+    readDefaultPaymentMode,
+    saveDefaultPaymentMode,
+  } = await import('../src/utils/paymentModes.js')
+  const { resolveBankDisplay } = await import('../src/utils/drawerFilters.js')
+  const { assessBankImportConfirmation, isUnknownBankName } = await import('../src/utils/bankStatementParsers.js')
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Google Pay'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('PhonePe'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Paytm'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Credit Card'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Net Banking'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Razorpay'))
+  assert.ok(PAYMENT_MODE_CATALOG.includes('Apple Pay'))
+
+  assert.equal(formatPaymentModeLabel('-'), 'Unspecified')
+  assert.equal(formatPaymentModeLabel('—'), 'Unspecified')
+  assert.equal(formatPaymentModeLabel(''), 'Unspecified')
+  // Logical duplicate collapsing & auto-Online classification
+  assert.equal(canonicalizePaymentMode('Online'), 'Online/UPI')
+  assert.equal(canonicalizePaymentMode('UPI'), 'Online/UPI')
+  assert.equal(canonicalizePaymentMode('GPay'), 'Google Pay')
+  assert.deepEqual(classifyPaymentMethod('Google Pay'), {
+    mode: 'Online',
+    rail: 'UPI',
+    gateway: 'Google Pay',
+    canonicalMode: 'Google Pay',
+    summary: 'Online · UPI',
+  })
+  assert.equal(classifyPaymentMethod('Credit Card').mode, 'Online')
+  assert.equal(classifyPaymentMethod('Credit Card').rail, 'Card')
+  assert.equal(classifyPaymentMethod('Cash').mode, 'Offline')
+
+  const counts = countPaymentModes([
+    { paymentMode: 'Online/UPI' },
+    { paymentMode: 'Online' },
+    { paymentMode: 'PhonePe' },
+    { paymentMode: 'GPay' },
+    { paymentMode: 'Google Pay' },
+    { paymentMode: 'Cash' },
+    { paymentMode: '-' },
+  ])
+  assert.equal(counts['Online/UPI'], 2)
+  assert.equal(counts['Google Pay'], 2)
+  assert.equal(counts.Online, undefined)
+  assert.equal(counts.GPay, undefined)
+  assert.equal(counts.Unspecified, 1)
+  const ranked = buildRankedPaymentModeOptions(counts)
+  assert.equal(ranked.filter((r) => r.value === 'Online' || r.value === 'Online/UPI').length, 1)
+  assert.equal(ranked[0].meta, 2)
+
+  const defStore = memoryStorage()
+  assert.equal(readDefaultPaymentMode(defStore), 'Online/UPI')
+  saveDefaultPaymentMode('GPay', defStore)
+  assert.equal(readDefaultPaymentMode(defStore), 'Google Pay')
+  assert.equal(resolveBankDisplay({ bank: 'Google Pay', description: 'Paid to Store' }), 'Unassigned Bank')
+  assert.equal(resolveBankDisplay({ bank: 'Google Pay', description: 'UPI/JAKA/612345678901/DR/Store' }), 'J&K Bank')
+  assert.equal(resolveBankDisplay({ bank: 'HDFC Bank', description: 'Paid to Store' }), 'HDFC Bank')
+
+  assert.equal(isUnknownBankName('Google Pay'), true)
+  assert.equal(isUnknownBankName('Unknown Bank'), true)
+  assert.equal(isUnknownBankName('SBI'), false)
+  const needsConfirm = assessBankImportConfirmation([
+    { bank: 'J&K Bank', gateway: 'Google Pay' },
+    { bank: 'Unknown Bank', gateway: 'Google Pay' },
+  ], { bankConfident: true, gateway: 'Google Pay' })
+  assert.equal(needsConfirm.needsConfirmation, true)
+  assert.equal(needsConfirm.unknownCount, 1)
+  assert.equal(needsConfirm.gateways[0].name, 'Google Pay')
 })

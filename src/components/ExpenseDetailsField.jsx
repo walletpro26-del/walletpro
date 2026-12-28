@@ -4,9 +4,11 @@ import DropdownToggleIcon from './DropdownToggleIcon'
 import EntryOptions from './EntryOptions'
 import EntrySelect from './EntrySelect'
 import InlineOptionsPanel from './InlineOptionsPanel'
+import { buildRankedPaymentModeOptions, classifyPaymentMethod, readDefaultPaymentMode, saveDefaultPaymentMode } from '../utils/paymentModes'
 
 export default function ExpenseDetailsField({
   value, onChange, suggestions = [], allDetails = [], paymentMode, onPaymentModeChange,
+  paymentModeCounts = {}, paymentModes = [],
 }) {
   const id = useId()
   const listId = id + '-options'
@@ -69,15 +71,59 @@ export default function ExpenseDetailsField({
     }
   }
 
+  const paymentModeOptions = useMemo(
+    () => buildRankedPaymentModeOptions(paymentModeCounts, paymentModes, paymentMode),
+    [paymentModeCounts, paymentModes, paymentMode]
+  )
+  const [savedDefaultMode, setSavedDefaultMode] = useState(() => readDefaultPaymentMode())
+  const paymentClass = useMemo(
+    () => classifyPaymentMethod(paymentMode, '', value),
+    [paymentMode, value]
+  )
+  const isCurrentDefault = paymentClass.canonicalMode === savedDefaultMode && paymentClass.canonicalMode !== 'Unspecified'
+
   return (
     <section className="expense-details-field" aria-labelledby={id + '-label'}>
-      <div className="details-field-heading">
-        <EntrySelect label="Payment mode" value={paymentMode} onChange={onPaymentModeChange} inline>
-          <option value="Online/UPI">Online/UPI</option>
-          <option value="Cash">Cash</option>
-          <option value="Bank Transfer">Bank Transfer</option>
-          <option value="Card">Card</option>
-        </EntrySelect>
+      <div className="details-field-heading" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap' }}>
+        <EntrySelect
+          label="Payment type"
+          value={paymentClass.canonicalMode}
+          onChange={onPaymentModeChange}
+          options={paymentModeOptions}
+          searchable
+          minWidth={210}
+          inline
+        />
+        {paymentClass.canonicalMode !== 'Unspecified' ? (
+          isCurrentDefault ? (
+            <span
+              className="paymode-meta-pill is-default"
+              title={`Default payment type${paymentClass.summary ? ` · ${paymentClass.summary}` : ''}`}
+              aria-label={`Default payment type ${paymentClass.summary || ''}`.trim()}
+            >
+              ★ {paymentClass.summary || 'Default'}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="paymode-meta-pill is-action"
+              title={`Set ${paymentClass.canonicalMode} as default`}
+              aria-label={`Set ${paymentClass.canonicalMode} as default payment type`}
+              onClick={() => {
+                const next = saveDefaultPaymentMode(paymentClass.canonicalMode)
+                setSavedDefaultMode(next)
+              }}
+            >
+              ☆ {paymentClass.summary || 'Default'}
+            </button>
+          )
+        ) : (
+          paymentClass.summary && (
+            <span className="paymode-meta-pill" title={`Auto-classified as ${paymentClass.summary}`}>
+              {paymentClass.summary}
+            </span>
+          )
+        )}
       </div>
       <div ref={editor} className="entry-input-wrap entry-float-field details-editor-wrap">
         <textarea id={id} ref={input} className="entry-control details-editor" rows={2}

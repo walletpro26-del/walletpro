@@ -6,14 +6,29 @@ import EntryDrawer from './EntryDrawer'
 import FloatingPanel from './FloatingPanel'
 import AppSelect from './AppSelect.jsx'
 import StatementPasswordPrompt from './StatementPasswordPrompt.jsx'
-import { matchImportDuplicates } from '../utils/bankStatementParsers.js'
+import { assessBankImportConfirmation, detectPaymentApp, isPaymentGatewayName, isUnknownBankName, matchImportDuplicates, resolveRealBankName, summarizeBanks } from '../utils/bankStatementParsers.js'
+import ImportBankConfirmBar from './ImportBankConfirmBar.jsx'
 import { db, auth } from '../firebase'
 import { collection, getDocs, query, where, writeBatch, doc, addDoc, Timestamp, deleteDoc } from 'firebase/firestore'
 import { saveSnapshot, loadSnapshot, invalidateSnapshot } from '../api/localCache'
 import { showConfirm } from './CustomDialogModal'
-import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, saveBankTransactionsBatch, parseSafeDate } from '../api/bankTransactions'
+import { fetchBankTransactionsFromFirestore, deleteBankTransactionsBulk, saveBankTransactionsBatch, deleteBankTransaction, invalidateBankInMemoryCache, parseSafeDate } from '../api/bankTransactions'
+import { syncImportHistoryFromCloud } from '../api/importBatches'
 import { appendTransactionHistory } from '../utils/transactionHistory'
-import { appendImportHistoryEntry, buildImportHistoryEntry } from '../utils/importHistory'
+import {
+  appendImportHistoryEntry,
+  buildImportHistoryEntry,
+  detectFileTypeLabel,
+  formatBatchBankLabel,
+  formatFileSize,
+  formatGatewayBadge,
+  formatImportTimestamp,
+  getImportRecordNoun,
+  hasRealDocIds,
+  isWithinUndoWindow,
+  loadImportHistory,
+  removeImportHistoryEntry,
+} from '../utils/importHistory'
 
 import {
   parsePdfWithGemini, MAX_PDF_SIZE_BYTES,
@@ -129,6 +144,12 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   const [aiProgress, setAiProgress] = useState({ status: '', percent: 0 })
   const [error, setError] = useState('')
   const [importSuccess, setImportSuccess] = useState('')
+  const [lastImportedBatch, setLastImportedBatch] = useState(null)
+  const [undoingBatchId, setUndoingBatchId] = useState(null)
+  const [bankImportHistory, setBankImportHistory] = useState(() => {
+    const activeUid = uid || auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
+    return loadImportHistory(activeUid).filter((h) => h.mode === 'bank')
+  })
   const [csvPreviewData, setCsvPreviewData] = useState(null)
   const [cachedStatements, setCachedStatements] = useState(() => getCachedConvertedStatements())
   const [passwordPrompt, setPasswordPrompt] = useState(null) // { file, fileType, error, busy }
@@ -319,6 +340,12 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
   useEffect(() => {
     let active = true
     const currentUid = uid || auth?.currentUser?.uid || ''
+    const histUid = currentUid || localStorage.getItem('wv_last_uid') || ''
+    if (histUid) {
+      syncImportHistoryFromCloud(histUid, isAdmin).then((merged) => {
+        if (active) setBankImportHistory(merged.filter((h) => h.mode === 'bank'))
+      })
+    }
 
     // Check local cache first for instant display
     const cached = loadSnapshot('bank', currentUid) || loadSnapshot('bank')
@@ -374,7 +401,8 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       return {
         id: 'import_bank_' + idx + '_' + Date.now(),
         date: d,
-        bank: getNormalizedBankName(row.bank),
+        gateway: String(row.gateway || row.paymentApp || detectPaymentApp(row.bank) || detectPaymentApp(row.description || '') || '').trim(),
+        bank: getNormalizedBankName(resolveRealBankName(row.bank, row.description || '', 'Unknown Bank')),
         description: row.description || 'Transaction',
         debit: parseFloat(row.debit) || 0,
         credit: parseFloat(row.credit) || 0,
@@ -386,9 +414,14 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
     const dupCount = items.filter((i) => i.isDuplicate).length
     const previewObj = {
       filename: meta?.fileName || 'statement',
+      fileSize: meta?.sourceFile?.size || meta?.fileSize || 0,
+      fileType: detectFileTypeLabel(meta?.fileName || '', meta?.fileType || ''),
       items,
       dupCount,
       formatLabel: meta?.formatLabel || '',
+      bankConfident: meta?.bankConfident !== undefined ? Boolean(meta.bankConfident) : !items.some((i) => isUnknownBankName(i.bank)),
+      bankConfirmed: meta?.bankConfident !== undefined ? Boolean(meta.bankConfident) && !items.some((i) => isUnknownBankName(i.bank)) : !items.some((i) => isUnknownBankName(i.bank)),
+      fileGateway: meta?.gateway || items.find((i) => i.gateway)?.gateway || '',
       balanceCheck: meta?.balanceCheck || null,
       local: Boolean(meta?.local),
       sourceFile: meta?.sourceFile || null,
@@ -616,10 +649,25 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       }
 
       const dupCount = items.filter(i => i.isDuplicate).length
-      setCsvPreviewData({ filename: file.name, items, dupCount })
+      const csvBankConfident = !items.some((i) => isUnknownBankName(i.bank))
+      setCsvPreviewData({ filename: file.name, fileSize: file.size || 0, fileType: detectFileTypeLabel(file.name, 'CSV'), formatLabel: 'CSV', bankConfident: csvBankConfident, bankConfirmed: csvBankConfident, fileGateway: items.find((i) => i.gateway)?.gateway || '', items, dupCount })
     } catch (err) {
       setError('CSV Parsing Failed: ' + (err?.message || 'Invalid format'))
     }
+  }
+
+  function handleApplyBankToPreview(bankName, { onlyUnknown = false } = {}) {
+    const clean = String(bankName || '').trim()
+    if (!clean) return
+    setCsvPreviewData((prev) => {
+      if (!prev) return prev
+      const nextItems = prev.items.map((item) => {
+        if (onlyUnknown && !isUnknownBankName(item.bank)) return item
+        return { ...item, bank: clean }
+      })
+      const remainingUnknown = nextItems.some((i) => isUnknownBankName(i.bank))
+      return { ...prev, items: nextItems, bankConfident: !remainingUnknown, bankConfirmed: !remainingUnknown }
+    })
   }
 
   function togglePreviewItem(index) {
@@ -669,18 +717,38 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       count: selectedItems.length,
       commitFn: async (updateProgress) => {
         updateProgress(50, `Saving ${selectedItems.length} bank transactions…`)
-        const bankName = selectedItems[0]?.bank || 'Bank'
-        const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName)
+        const bankSummary = summarizeBanks(selectedItems)
+        const bankName = bankSummary.primaryBank
+        const bankNames = bankSummary.bankNames
+        const gateway = String(selectedItems.find((i) => i.gateway)?.gateway || '').trim()
+        const batchId = 'batch_bank_' + Date.now()
+        const activeFileName = csvPreviewData.filename || ''
+        const activeFileSize = csvPreviewData.fileSize || csvPreviewData.sourceFile?.size || 0
+        const activeFileType = detectFileTypeLabel(activeFileName, csvPreviewData.fileType || '')
+        const activeFormatLabel = csvPreviewData.formatLabel || ''
+        const importedAt = new Date().toISOString()
+        const batchMeta = { fileName: activeFileName, fileSize: activeFileSize, fileType: activeFileType, formatLabel: activeFormatLabel, bankName, bankNames, gateway, importedAt }
+        const res = await saveBankTransactionsBatch(currentUid, selectedItems, bankName, batchId, batchMeta)
         const docIds = res?.docIds || []
         const savedRecords = Array.isArray(res?.records) && res.records.length > 0 ? res.records : []
         const batchEntry = buildImportHistoryEntry({
+          batchId,
           mode: 'bank',
           items: selectedItems,
           docIds,
-          fileName: csvPreviewData.filename || '',
+          fileName: activeFileName,
+          fileSize: activeFileSize,
+          fileType: activeFileType,
+          formatLabel: activeFormatLabel,
           bankName,
+          bankNames,
+          gateway,
+          source: 'cloud',
+          now: importedAt,
         })
-        appendImportHistoryEntry(batchEntry, currentUid)
+        const updatedHist = appendImportHistoryEntry(batchEntry, currentUid)
+        setBankImportHistory(updatedHist.filter((h) => h.mode === 'bank'))
+        setLastImportedBatch(batchEntry)
 
         // Record successful CSV import timestamp
         recordCsvImportSuccess()
@@ -690,10 +758,51 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         saveSnapshot('bank', combined, currentUid)
         setCsvPreviewData(null)
         setImportSuccess(`Imported ${selectedItems.length} bank ${selectedItems.length === 1 ? 'transaction' : 'transactions'}${csvPreviewData.filename ? ` from ${csvPreviewData.filename}` : ''}.`)
-        onMergeComplete?.()
+        onMergeComplete?.(true)
         return combined
       },
     })
+  }
+
+  async function handleUndoBankBatch(batchToUndo) {
+    if (!batchToUndo) return
+    if (!hasRealDocIds(batchToUndo)) {
+      setError('This older import entry was saved before exact batch tracking was enabled and cannot be undone automatically. Use Find duplicates or delete individual rows.')
+      return
+    }
+    if (!isWithinUndoWindow(batchToUndo)) {
+      setError('The 90-day undo window for this import has expired. Your data remains safely stored in Firebase.')
+      return
+    }
+    const currentUid = uid || auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
+    if (!currentUid) {
+      setError('Please sign in again before undoing an import.')
+      return
+    }
+    setUndoingBatchId(batchToUndo.batchId)
+    setError('')
+    try {
+      const removedIdSet = new Set(batchToUndo.docIds)
+      for (const id of batchToUndo.docIds) {
+        await deleteBankTransaction(id, null, currentUid)
+      }
+      const remaining = (allRecords || []).filter((r) => !removedIdSet.has(r.id) && !removedIdSet.has(r.parentDocId))
+      setAllRecords(remaining)
+      saveSnapshot('bank', remaining, currentUid)
+      invalidateSnapshot('bank', currentUid)
+      invalidateBankInMemoryCache(currentUid)
+      const updatedHist = removeImportHistoryEntry(batchToUndo.batchId, currentUid)
+      setBankImportHistory(updatedHist.filter((h) => h.mode === 'bank'))
+      if (lastImportedBatch?.batchId === batchToUndo.batchId) {
+        setLastImportedBatch(null)
+        setImportSuccess('')
+      }
+      onMergeComplete?.(true)
+    } catch (err) {
+      setError('Failed to undo import: ' + (err?.message || 'Error'))
+    } finally {
+      setUndoingBatchId(null)
+    }
   }
 
   async function handleDeleteRecord(id) {
@@ -754,12 +863,21 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
       const editorEmail = auth?.currentUser?.email || ''
       const histById = new Map()
 
-      // Perform Firestore batch updates
+      const preserveGateway = isPaymentGatewayName(src) ? src : ''
+      // Perform Firestore updates for both single docs and batched array docs
+      const singleMatches = matching.filter((rec) => !rec.parentDocId)
+      const batchGroups = new Map()
+      matching.filter((rec) => rec.parentDocId).forEach((rec) => {
+        if (!batchGroups.has(rec.parentDocId)) batchGroups.set(rec.parentDocId, new Set())
+        batchGroups.get(rec.parentDocId).add(rec.id)
+      })
+
       const batchSize = 200
-      for (let i = 0; i < matching.length; i += batchSize) {
-        const chunk = matching.slice(i, i + batchSize)
+      for (let i = 0; i < singleMatches.length; i += batchSize) {
+        const chunk = singleMatches.slice(i, i + batchSize)
         const batch = writeBatch(db)
         chunk.forEach((rec) => {
+          const nextGw = rec.gateway || preserveGateway
           const hist = appendTransactionHistory('bank', rec, { bank: target }, {
             at: mergeAt,
             by: editorEmail,
@@ -771,6 +889,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             const docRef = doc(db, 'bankTransactions', rec.id)
             batch.update(docRef, {
               bank: target,
+              ...(nextGw ? { gateway: nextGw } : {}),
               createdAt: hist.createdAt,
               updatedAt: hist.updatedAt,
               editCount: hist.editCount,
@@ -779,6 +898,41 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
           }
         })
         await batch.commit()
+      }
+
+      for (const [parentId, idSet] of batchGroups.entries()) {
+        const snap = await getDocs(query(collection(db, 'bankTransactions'), where('__name__', '==', parentId)))
+        if (!snap || snap.empty) continue
+        const docData = snap.docs[0].data()
+        if (!Array.isArray(docData.items)) continue
+        const updatedItems = docData.items.map((item, idx) => {
+          const itemId = item.id || `${parentId}_idx_${idx}`
+          if (!idSet.has(itemId) && !idSet.has(item.id)) return item
+          const nextGw = item.gateway || preserveGateway
+          const hist = appendTransactionHistory('bank', { ...item, id: itemId }, { bank: target }, {
+            at: mergeAt,
+            by: editorEmail,
+            source: 'merge',
+            action: 'updated',
+          })
+          histById.set(itemId, hist)
+          return {
+            ...item,
+            bank: target,
+            ...(nextGw ? { gateway: nextGw } : {}),
+            updatedAt: hist.updatedAt,
+            editCount: hist.editCount,
+            editHistory: hist.editHistory,
+          }
+        })
+        const b = writeBatch(db)
+        b.update(doc(db, 'bankTransactions', parentId), {
+          items: updatedItems,
+          ...(docData.bank && docData.bank.toLowerCase() === src.toLowerCase() ? { bank: target } : {}),
+          ...(preserveGateway ? { gateway: preserveGateway } : {}),
+          updatedAt: Timestamp.now(),
+        })
+        await b.commit()
       }
 
       // Save alias mapping if enabled
@@ -799,14 +953,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
             source: 'merge',
             action: 'updated',
           })
+          const nextGw = r.gateway || preserveGateway
           return {
             ...r,
             bank: target,
+            ...(nextGw ? { gateway: nextGw } : {}),
             createdAt: hist.createdAt,
             updatedAt: hist.updatedAt,
             editCount: hist.editCount,
             editHistory: hist.editHistory,
-            searchStr: `${r.date.toLocaleDateString('en-IN')} ${r.description || ''} ${target} ${r.debit || ''} ${r.credit || ''} ${r.balance || ''}`.toLowerCase(),
+            searchStr: `${r.date.toLocaleDateString('en-IN')} ${r.description || ''} ${target} ${nextGw || ''} ${r.debit || ''} ${r.credit || ''} ${r.balance || ''}`.toLowerCase(),
           }
         }
         return r
@@ -831,7 +987,9 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
     catch { return '' }
   }
 
-  const selectedPreviewCount = csvPreviewData ? csvPreviewData.items.filter((i) => i.selected).length : 0
+  const selectedPreviewItems = csvPreviewData ? csvPreviewData.items.filter((i) => i.selected) : []
+  const selectedPreviewCount = selectedPreviewItems.length
+  const previewBankBlocked = selectedPreviewCount > 0 && (selectedPreviewItems.some((i) => isUnknownBankName(i.bank)) || (csvPreviewData?.bankConfident === false && !csvPreviewData?.bankConfirmed))
   const allSelected = csvPreviewData && csvPreviewData.items.every((i) => i.selected)
 
   const latestByBank = useMemo(() => (allRecords || []).reduce((dates, record) => {
@@ -922,8 +1080,94 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
         )}
         {error && <div className="error-banner" style={{ margin: '10px 16px 0' }}>{error}</div>}
         {importSuccess && (
-          <div style={{ margin: '10px 16px 0', padding: '10px 14px', background: 'var(--emerald-50)', border: '1px solid var(--emerald-500)', color: 'var(--emerald-600)', borderRadius: 'var(--radius-md)', fontSize: 12, fontWeight: 600 }}>
-            {importSuccess}
+          <div className="import-success-card" role="status" style={{ margin: '10px 12px 0' }}>
+            <div className="import-success-copy">
+              <strong>{importSuccess}</strong>
+              {lastImportedBatch?.dateRange && <span>{lastImportedBatch.dateRange}</span>}
+            </div>
+            {lastImportedBatch && hasRealDocIds(lastImportedBatch) && (
+              <button
+                type="button"
+                className="import-undo-btn"
+                disabled={undoingBatchId === lastImportedBatch.batchId}
+                onClick={() => handleUndoBankBatch(lastImportedBatch)}
+              >
+                {undoingBatchId === lastImportedBatch.batchId ? 'Undoing…' : 'Undo'}
+              </button>
+            )}
+          </div>
+        )}
+        {!csvPreviewData && bankImportHistory.length > 0 && (
+          <div className="import-section-box" style={{ margin: '8px 12px 0' }}>
+            <div className="import-section-toggle" style={{ cursor: 'default' }}>
+              <span>Recent bank imports · 90 days ({bankImportHistory.length})</span>
+            </div>
+            <div className="import-history-list custom-scrollbar" style={{ maxHeight: 156 }}>
+              {bankImportHistory.map((batch) => {
+                const bankLabel = formatBatchBankLabel(batch)
+                const label = bankLabel || batch.fileName || 'Bank import'
+                const gwLabel = formatGatewayBadge(batch.gateway)
+                const countText = batch.count > 0 ? `${batch.count} ${getImportRecordNoun('bank', batch.count)}` : `${batch.docIds?.length || 0} batch`
+                const fileParts = [
+                  batch.fileName || '',
+                  batch.fileType || '',
+                  batch.fileSize ? formatFileSize(batch.fileSize) : '',
+                  batch.formatLabel && batch.formatLabel !== batch.fileType ? batch.formatLabel : '',
+                ].filter(Boolean)
+                const subParts = [
+                  fileParts.length ? fileParts.join(' · ') : '',
+                  `Imported ${formatImportTimestamp(batch.importedAt || batch.date, { compact: true })}`,
+                  batch.docIds?.length > 1 ? `${batch.docIds.length} chunks` : '',
+                  !fileParts.length ? 'Older import (file name not stored)' : '',
+                ].filter(Boolean)
+                return (
+                  <div key={batch.batchId} className="import-history-row">
+                    <div className="import-history-main">
+                      <div className="import-history-top">
+                        <span className="import-mode-badge is-bank">Bank</span>
+                        <span className="import-history-title" title={label}>{label}</span>
+                        {gwLabel && <span className="import-gateway-chip" title={`Imported via ${batch.gateway}`}>via {gwLabel}</span>}{batch.gatewayAsBankCount > 0 && <span className="import-warn-chip" title="This import stored a payment gateway in the Bank column — click Undo to remove and re-import cleanly">⚠ {batch.gatewayAsBankCount} as {formatGatewayBadge(batch.gatewayAsBankLabels?.[0] || 'gateway')}</span>}
+                      </div>
+                      <div className="import-history-meta">
+                        <span className="import-history-stat-strong">{countText}</span>
+                        {batch.dateRange && <span>{batch.dateRange}</span>}
+                      </div>
+                      <span className="import-history-sub">{subParts.join(' · ')}</span>
+                    </div>
+                    <div className="import-row-actions">
+                      {batch.canUndo ? (
+                        <>
+                          <button
+                            type="button"
+                            className="import-undo-btn"
+                            disabled={undoingBatchId === batch.batchId}
+                            onClick={() => handleUndoBankBatch(batch)}
+                          >
+                            {undoingBatchId === batch.batchId ? 'Undoing…' : 'Undo'}
+                          </button>
+                          {batch.daysLeft > 0 && <span className="import-days-left">{batch.daysLeft}d left</span>}
+                        </>
+                      ) : (
+                        <div className="import-row-actions-inline">
+                          <span className="import-legacy-note">Legacy</span>
+                          <button
+                            type="button"
+                            className="import-chip-btn is-danger"
+                            aria-label={`Remove ${label} from history`}
+                            onClick={() => {
+                              const activeUid = uid || auth?.currentUser?.uid || localStorage.getItem('wv_last_uid') || ''
+                              setBankImportHistory(removeImportHistoryEntry(batch.batchId, activeUid).filter((h) => h.mode === 'bank'))
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
         )}
 
@@ -1051,6 +1295,16 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
               </div>
             </div>
 
+            <div style={{ padding: '6px 16px 0' }}>
+              <ImportBankConfirmBar
+                items={csvPreviewData.items}
+                bankConfident={csvPreviewData.bankConfident !== false}
+                bankConfirmed={Boolean(csvPreviewData.bankConfirmed)}
+                fileGateway={csvPreviewData.fileGateway || ''}
+                onApplyBank={handleApplyBankToPreview}
+              />
+            </div>
+
             {/* Scrollable list of parsed rows */}
             <div className="custom-scrollbar" style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
               {csvPreviewData.items.map((item, idx) => (
@@ -1074,6 +1328,7 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)' }}>
                       <span>{formatDate(item.date)}</span>
                       <span style={{ color: 'var(--accent-500)', textTransform: 'uppercase' }}>{item.bank}</span>
+                      {item.gateway && <span className="import-gateway-chip">via {formatGatewayBadge(item.gateway)}</span>}
                       {item.isDuplicate && (
                         <span
                           title={item.duplicateReason || 'Exact duplicate match already in Bank History'}
@@ -1109,12 +1364,14 @@ export default function BankSearchModal({ uid, isAdmin = false, allowNonCsvImpor
               <button
                 type="button"
                 className="btn-primary"
-                disabled={selectedPreviewCount === 0 || loading}
+                disabled={selectedPreviewCount === 0 || loading || previewBankBlocked}
                 onClick={confirmCsvImport}
                 style={{ margin: 0, padding: '8px 16px', width: 'auto', fontSize: 12, minHeight: 38 }}
               >
                 {loading ? (
                   <><i className="fas fa-spinner fa-spin"></i> Importing...</>
+                ) : previewBankBlocked ? (
+                  <>Confirm bank to import</>
                 ) : (
                   <><i className="fas fa-file-import"></i> Confirm Import ({selectedPreviewCount})</>
                 )}

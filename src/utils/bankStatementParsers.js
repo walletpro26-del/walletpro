@@ -28,7 +28,8 @@ const MONTH_MAP = {
 }
 
 const KNOWN_BANKS = [
-  // Indian banks & UPI apps
+  // Indian banks (actual banks only — payment apps live in PAYMENT_GATEWAYS below)
+  // Full bank names and 11-char IFSC prefixes only; short UPI counterparty codes live in NARRATION_BANK_CODES.
   { label: 'J&K Bank', pattern: /\b(?:jammu\s*(?:&|and)\s*kashmir\s*bank|j\s*&\s*k\s*bank|jk\s*bank|jkb|jaka0\w{6})\b/i },
   { label: 'HDFC Bank', pattern: /\b(?:hdfc\s*bank|hdfc0\w{6}|hdfc)\b/i },
   { label: 'SBI', pattern: /\b(?:state\s*bank\s*of\s*india|sbin0\w{6}|\bsbi\b)\b/i },
@@ -46,11 +47,21 @@ const KNOWN_BANKS = [
   { label: 'Bank of India', pattern: /\b(?:bank\s*of\s*india|bkid0\w{6})\b/i },
   { label: 'Indian Bank', pattern: /\b(?:indian\s*bank|idib0\w{6})\b/i },
   { label: 'IDBI Bank', pattern: /\b(?:idbi\s*bank|ibkl0\w{6})\b/i },
+  { label: 'Central Bank of India', pattern: /\b(?:central\s*bank\s*of\s*india|cbin0\w{6})\b/i },
+  { label: 'South Indian Bank', pattern: /\b(?:south\s*indian\s*bank|sibl0\w{6})\b/i },
+  { label: 'Karur Vysya Bank', pattern: /\b(?:karur\s*vysya|kvbl0\w{6})\b/i },
+  { label: 'Karnataka Bank', pattern: /\b(?:karnataka\s*bank|karb0\w{6})\b/i },
+  { label: 'Bandhan Bank', pattern: /\b(?:bandhan\s*bank|bdbl0\w{6})\b/i },
+  { label: 'RBL Bank', pattern: /\b(?:rbl\s*bank|ratn0\w{6})\b/i },
+  { label: 'UCO Bank', pattern: /\b(?:uco\s*bank|ucba0\w{6})\b/i },
+  { label: 'Punjab & Sind Bank', pattern: /\b(?:punjab\s*(?:&|and)\s*sind|psib0\w{6})\b/i },
+  { label: 'Saraswat Bank', pattern: /\b(?:saraswat\s*bank|srcb0\w{6})\b/i },
   { label: 'Au Small Finance Bank', pattern: /\b(?:au\s*small\s*finance|aubl0\w{6})\b/i },
   { label: 'Paytm Payments Bank', pattern: /\b(?:paytm\s*payments?\s*bank|pytm0\w{6})\b/i },
-  { label: 'PhonePe', pattern: /\bphonepe\b/i },
-  { label: 'Paytm', pattern: /\bpaytm\b/i },
-  { label: 'Google Pay', pattern: /\b(?:google\s*pay|gpay)\b/i },
+  { label: 'Airtel Payments Bank', pattern: /\b(?:airtel\s*payments?\s*bank|airp0\w{6})\b/i },
+  { label: 'Jio Payments Bank', pattern: /\b(?:jio\s*payments?\s*bank|jiop0\w{6})\b/i },
+  { label: 'India Post Payments Bank', pattern: /\b(?:india\s*post\s*payments?\s*bank|ipos0\w{6})\b/i },
+  { label: 'Fino Payments Bank', pattern: /\b(?:fino\s*payments?\s*bank|fino0\w{6})\b/i },
   // Global banks & neobanks
   { label: 'Chase', pattern: /\b(?:jpmorgan\s*chase|chase\s*bank|\bchase\b)\b/i },
   { label: 'Bank of America', pattern: /\bbank\s*of\s*america\b/i },
@@ -69,14 +80,207 @@ const KNOWN_BANKS = [
   { label: 'Emirates NBD', pattern: /\bemirates\s*nbd\b/i },
 ]
 
+const PAYMENT_GATEWAYS = [
+  { label: 'Google Pay', pattern: /\b(?:google\s*pay|g[\s-]*pay)\b/i },
+  { label: 'PhonePe', pattern: /\bphone\s*pe\b/i },
+  { label: 'Paytm', pattern: /\bpaytm\b(?!\s*payments?\s*bank)/i },
+  { label: 'BHIM', pattern: /\bbhim\b/i },
+  { label: 'Amazon Pay', pattern: /\bamazon\s*pay\b/i },
+  { label: 'WhatsApp Pay', pattern: /\bwhatsapp\s*pay\b/i },
+  { label: 'MobiKwik', pattern: /\bmobikwik\b/i },
+  { label: 'Freecharge', pattern: /\bfreecharge\b/i },
+  { label: 'CRED', pattern: /\bcred\b/i },
+]
+
 const US_BANKS = new Set(['Chase', 'Bank of America', 'Wells Fargo', 'Citibank'])
 
-export function detectBankName(text = '', fallback = 'Bank') {
+export function detectPaymentApp(text = '') {
   const sample = String(text || '')
+  if (!sample) return ''
+  for (const gw of PAYMENT_GATEWAYS) {
+    if (gw.pattern.test(sample)) return gw.label
+  }
+  return ''
+}
+
+export function isPaymentGatewayName(name = '') {
+  const clean = String(name || '').trim()
+  if (!clean) return false
+  if (/^(?:upi|imps|neft|rtgs|wallet|gateway)$/i.test(clean)) return true
+  if (/payments?\s*bank/i.test(clean)) return false
+  return Boolean(detectPaymentApp(clean))
+}
+
+const NARRATION_BANK_CODES = [
+  { label: 'J&K Bank', pattern: /\b(?:jaka|jkb)\b/i },
+  { label: 'SBI', pattern: /\bsbin?\b/i },
+  { label: 'HDFC Bank', pattern: /\bhdfc\b/i },
+  { label: 'ICICI Bank', pattern: /\bicic\b/i },
+  { label: 'Axis Bank', pattern: /\butib\b/i },
+  { label: 'Kotak Mahindra Bank', pattern: /\bkkbk\b/i },
+  { label: 'Punjab National Bank', pattern: /\bpunb\b/i },
+  { label: 'Bank of Baroda', pattern: /\bbarb\b/i },
+  { label: 'Canara Bank', pattern: /\bcnrb\b/i },
+  { label: 'Union Bank', pattern: /\bubin\b/i },
+  { label: 'IDFC FIRST Bank', pattern: /\bidfb\b/i },
+  { label: 'IndusInd Bank', pattern: /\bindb\b/i },
+  { label: 'Yes Bank', pattern: /\byesb\b/i },
+  { label: 'Federal Bank', pattern: /\bfdrl\b/i },
+]
+
+export const BANK_NAME_OPTIONS = [...new Set(KNOWN_BANKS.map((b) => b.label))].sort((a, b) => a.localeCompare(b))
+
+export function isUnknownBankName(name = '') {
+  const clean = String(name || '').trim()
+  if (!clean) return true
+  if (isPaymentGatewayName(clean)) return true
+  return /^(?:bank|unknown\s*bank|unassigned\s*bank|n\/?a|[-–—]+)$/i.test(clean)
+}
+
+export function detectBankMatch(text = '') {
+  const sample = String(text || '')
+  if (!sample) return { bank: '', confident: false }
+  let best = null
   for (const b of KNOWN_BANKS) {
-    if (b.pattern.test(sample)) return b.label
+    const m = b.pattern.exec(sample)
+    if (!m) continue
+    const matchLen = m[0].length
+    const isStrong = matchLen >= 8
+    const pos = m.index
+    if (
+      !best ||
+      (isStrong && !best.isStrong) ||
+      (isStrong === best.isStrong && pos < best.pos)
+    ) {
+      best = { label: b.label, pos, isStrong }
+    }
+  }
+  return best ? { bank: best.label, confident: best.isStrong } : { bank: '', confident: false }
+}
+
+export function detectBankName(text = '', fallback = 'Bank') {
+  const match = detectBankMatch(text)
+  return match.bank || fallback
+}
+
+export function summarizeGateways(items = []) {
+  const counts = new Map()
+  for (const item of items) {
+    const raw = String(item?.gateway || item?.paymentApp || '').trim()
+    const label = raw || 'Direct Bank'
+    counts.set(label, (counts.get(label) || 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }))
+}
+
+export function assessBankImportConfirmation(items = [], { bankConfident = true, gateway = '' } = {}) {
+  const summary = summarizeBanks(items)
+  const unknownCount = items.filter((item) => isUnknownBankName(item?.bank)).length
+  const hasRealBank = summary.bankNames.length > 0
+  const isMultiBank = summary.bankNames.length > 1
+  const needsConfirmation = unknownCount > 0 || !hasRealBank || (!isMultiBank && !bankConfident)
+  const gateways = summarizeGateways(items.map((item) => ({
+    ...item,
+    gateway: item?.gateway || gateway || detectPaymentApp(item?.description || '') || '',
+  })))
+  return {
+    primaryBank: hasRealBank ? summary.primaryBank : '',
+    detectedBanks: summary.banks,
+    bankNames: summary.bankNames,
+    unknownCount,
+    isMultiBank,
+    needsConfirmation,
+    gateways,
+  }
+}
+
+export function resolveRealBankName(rawBank = '', description = '', fallback = 'Unknown Bank') {
+  const cleanRaw = String(rawBank || '').trim()
+  const detectedRaw = cleanRaw ? detectBankName(cleanRaw, '') : ''
+  if (detectedRaw) return detectedRaw
+  if (cleanRaw && !isPaymentGatewayName(cleanRaw) && !/^(?:bank|unknown\s*bank|unassigned\s*bank|n\/a|-)$/i.test(cleanRaw)) {
+    return cleanRaw
+  }
+  const detectedDesc = description ? detectBankName(description, '') : ''
+  if (detectedDesc) return detectedDesc
+  if (description) {
+    for (const entry of NARRATION_BANK_CODES) {
+      if (entry.pattern.test(description)) return entry.label
+    }
   }
   return fallback
+}
+
+export function summarizeBanks(items = []) {
+  const counts = new Map()
+  let unknownCount = 0
+  for (const item of items) {
+    const raw = String(item?.bank || '').trim()
+    if (!raw || isPaymentGatewayName(raw) || /^(?:bank|unknown\s*bank)$/i.test(raw)) {
+      unknownCount += 1
+      continue
+    }
+    const label = detectBankName(raw, raw)
+    counts.set(label, (counts.get(label) || 0) + 1)
+  }
+  const banks = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }))
+  const bankNames = banks.map((b) => b.name)
+  const primaryBank = bankNames[0] || 'Unknown Bank'
+  const displayLabel = bankNames.length === 0
+    ? 'Unknown Bank'
+    : bankNames.length === 1
+    ? bankNames[0]
+    : bankNames.length === 2
+    ? `${bankNames[0]} + ${bankNames[1]}`
+    : `${bankNames[0]} + ${bankNames.length - 1} more`
+  return {
+    primaryBank,
+    banks,
+    bankNames,
+    isMultiBank: bankNames.length > 1,
+    unknownCount,
+    displayLabel,
+  }
+}
+
+function finalizeGatewayStatement(transactions, { format, formatLabel, gateway }) {
+  const realSet = new Set(
+    transactions
+      .map((t) => String(t.bank || '').trim())
+      .filter((b) => b && !isPaymentGatewayName(b) && b !== 'Unknown Bank' && b !== 'Bank')
+  )
+  const singleBank = realSet.size === 1 ? [...realSet][0] : ''
+  const finalized = transactions.map((t) => {
+    const resolved = resolveRealBankName(t.bank, t.description, singleBank || 'Unknown Bank')
+    return {
+      ...t,
+      bank: resolved,
+      gateway: t.gateway || gateway,
+    }
+  })
+  const summary = summarizeBanks(finalized)
+  return {
+    format,
+    formatLabel,
+    gateway,
+    bank: summary.primaryBank,
+    bankNames: summary.bankNames,
+    items: finalized,
+    balanceCheck: verifyRunningBalances(finalized),
+  }
+}
+
+function stripMaskedAccountSuffix(raw = '') {
+  return String(raw || '')
+    .replace(/\b(?:a\/c|acct|account)\s*(?:no\.?)?\s*[:#-]?\s*[x*•\d-]{2,}\b/gi, '')
+    .replace(/\s+[x*•]{2,}\d{2,6}\b/gi, '')
+    .replace(/\s+\d{3,6}$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function toYMD(year, monthIdx, day) {
@@ -334,7 +538,8 @@ export function parseGpayPdfPages(pages = []) {
     if (current.date && amt && amt.value > 0) {
       transactions.push({
         date: current.date,
-        bank: current.bank || 'Google Pay',
+        bank: current.bank || '',
+        gateway: 'Google Pay',
         description: descParts.filter(Boolean).join(' · ').trim() || 'UPI Transaction',
         debit: current.isCredit ? 0 : round2(amt.value),
         credit: current.isCredit ? round2(amt.value) : 0,
@@ -382,7 +587,7 @@ export function parseGpayPdfPages(pages = []) {
         }
 
         const isCredit = /^(received\s+from|refund|cashback|reward|credited)/i.test(middle)
-        current = { date: parsedDate, partyLine: middle, rrn: '', bank: '', amount, isCredit }
+        current = { date: parsedDate, partyLine: middle, rrn: '', bank: '', expectBank: false, amount, isCredit }
         continue
       }
 
@@ -398,13 +603,21 @@ export function parseGpayPdfPages(pages = []) {
         continue
       }
 
-      const bankMatch = txt.match(/(?:paid\s+by|received\s+in|credited\s+to|debited\s+from)\s+(.+)$/i)
-      if (bankMatch) {
-        const rawBank = bankMatch[1].replace(/\s+\d{3,6}$/, '').trim()
-        const tailAmt = rawBank.match(/(₹\s*[\d,]+(?:\.\d{1,2})?)\s*$/)
-        const cleanBank = tailAmt ? rawBank.slice(0, tailAmt.index).trim() : rawBank
+      if (/^(?:paid\s+by|received\s+in|credited\s+to|debited\s+from|from\s+bank|to\s+bank)\s*:?$/i.test(txt)) {
+        current.expectBank = true
+        continue
+      }
+
+      const bankMatch = txt.match(/(?:paid\s+by|received\s+in|credited\s+to|debited\s+from|from\s+bank|to\s+bank)\s*:?\s+(.+)$/i)
+      if (bankMatch || current.expectBank) {
+        current.expectBank = false
+        const rawSource = bankMatch ? bankMatch[1] : txt
+        const tailAmt = rawSource.match(/(₹\s*[\d,]+(?:\.\d{1,2})?)\s*$/)
+        const withoutAmt = tailAmt ? rawSource.slice(0, tailAmt.index).trim() : rawSource
+        const cleanBank = stripMaskedAccountSuffix(withoutAmt)
         if (tailAmt && !current.amount) current.amount = parseStatementAmount(tailAmt[1])
-        current.bank = detectBankName(cleanBank, cleanBank || 'Google Pay')
+        const detected = detectBankName(cleanBank, '')
+        current.bank = detected || (!isPaymentGatewayName(cleanBank) ? cleanBank : '')
         continue
       }
 
@@ -433,13 +646,11 @@ export function parseGpayPdfPages(pages = []) {
   flush()
 
   if (!transactions.length) return null
-  return {
+  return finalizeGatewayStatement(transactions, {
     format: 'gpay_pdf',
     formatLabel: 'Google Pay PDF',
-    bank: transactions[0].bank || 'Google Pay',
-    items: transactions,
-    balanceCheck: verifyRunningBalances(transactions),
-  }
+    gateway: 'Google Pay',
+  })
 }
 
 /**
@@ -465,7 +676,8 @@ export function parsePhonePePdfPages(pages = []) {
       const desc = [current.party, current.utr ? `UTR ${current.utr}` : ''].filter(Boolean).join(' · ')
       transactions.push({
         date: current.date,
-        bank: current.bank || 'PhonePe',
+        bank: current.bank || '',
+        gateway: 'PhonePe',
         description: desc || 'PhonePe UPI',
         debit: current.isCredit ? 0 : round2(current.amount.value),
         credit: current.isCredit ? round2(current.amount.value) : 0,
@@ -510,8 +722,12 @@ export function parsePhonePePdfPages(pages = []) {
       const utrMatch = txt.match(/(?:utr\s*no\.?|upi\s*ref(?:\s*no\.?)?|transaction\s*id)\s*:?\s*([A-Z0-9]{8,24})/i)
       if (utrMatch && !current.utr) current.utr = utrMatch[1]
 
-      const bankMatch = txt.match(/(?:debited\s+from|credited\s+to|paid\s+by)\s+([A-Za-z0-9 &]+)/i)
-      if (bankMatch) current.bank = detectBankName(bankMatch[1], 'PhonePe')
+      const bankMatch = txt.match(/(?:debited\s+from|credited\s+to|paid\s+by)\s+([A-Za-z0-9 &*x•.-]+)/i)
+      if (bankMatch) {
+        const cleanBank = stripMaskedAccountSuffix(bankMatch[1])
+        const detected = detectBankName(cleanBank, '')
+        current.bank = detected || (!isPaymentGatewayName(cleanBank) ? cleanBank : '')
+      }
 
       if (!current.amount) {
         const mAmt = txt.match(/(?:₹|INR|Rs\.?)\s*[\d,]+(?:\.\d{1,2})?/i)
@@ -525,13 +741,11 @@ export function parsePhonePePdfPages(pages = []) {
   flush()
 
   if (!transactions.length) return null
-  return {
+  return finalizeGatewayStatement(transactions, {
     format: 'phonepe_pdf',
     formatLabel: 'PhonePe PDF',
-    bank: transactions[0].bank || 'PhonePe',
-    items: transactions,
-    balanceCheck: verifyRunningBalances(transactions),
-  }
+    gateway: 'PhonePe',
+  })
 }
 
 /**
@@ -552,7 +766,8 @@ export function parsePaytmPdfPages(pages = []) {
       const desc = [current.party, current.ref ? `UPI Ref ${current.ref}` : ''].filter(Boolean).join(' · ')
       transactions.push({
         date: current.date,
-        bank: current.bank || 'Paytm',
+        bank: current.bank || '',
+        gateway: 'Paytm',
         description: desc || 'Paytm Transaction',
         debit: current.isCredit ? 0 : round2(current.amount.value),
         credit: current.isCredit ? round2(current.amount.value) : 0,
@@ -603,13 +818,11 @@ export function parsePaytmPdfPages(pages = []) {
   flush()
 
   if (!transactions.length) return null
-  return {
+  return finalizeGatewayStatement(transactions, {
     format: 'paytm_pdf',
     formatLabel: 'Paytm PDF',
-    bank: transactions[0].bank || 'Paytm',
-    items: transactions,
-    balanceCheck: verifyRunningBalances(transactions),
-  }
+    gateway: 'Paytm',
+  })
 }
 
 /* ───────────────────── GENERIC PDF TABLE PARSER ───────────────────── */
@@ -730,8 +943,22 @@ function assignWordToColumn(word, columns) {
 }
 
 export function parseGenericTablePdfPages(pages = [], fileName = '') {
-  const headerText = `${fileName} ${pages.slice(0, 2).map((p) => (p.words || []).map((w) => w.text).join(' ')).join(' ')}`
-  const bankGuess = detectBankName(headerText, 'Bank')
+  // Scan ONLY lines strictly above the table header on page 1 so counterparty bank codes
+  // inside transaction narrations never override the account holder's own bank.
+  let headerLinesText = ''
+  if (pages[0]?.words?.length) {
+    const p0Lines = groupWordsIntoLines(pages[0].words, 3.2)
+    const preHeader = []
+    for (const line of p0Lines) {
+      if (detectPdfColumnsFromLine(line)) break
+      preHeader.push(line.text)
+    }
+    headerLinesText = preHeader.join(' ')
+  }
+  const headerText = `${headerLinesText} ${fileName}`.trim()
+  const bankMatch = detectBankMatch(headerText)
+  const bankGuess = bankMatch.bank || 'Bank'
+  const bankConfident = bankMatch.confident
   const defaultOrder = US_BANKS.has(bankGuess) ? 'MDY' : 'DMY'
 
   // Pre-collect sample dates to infer DMY vs MDY globally across the whole document
@@ -885,6 +1112,7 @@ export function parseGenericTablePdfPages(pages = [], fileName = '') {
     format: 'table_pdf',
     formatLabel: `${bankGuess !== 'Bank' ? `${bankGuess} ` : ''}PDF statement`,
     bank: bankGuess,
+    bankConfident,
     items: transactions,
     balanceCheck: verifyRunningBalances(transactions),
   }
@@ -923,10 +1151,6 @@ export function parsePdfStatementPages(pages = [], fileName = '') {
 export function parseSpreadsheetRows(rows = [], fileName = '') {
   if (!Array.isArray(rows) || rows.length === 0) return null
 
-  const metaSample = rows.slice(0, 30).map((r) => (r || []).join(' ')).join(' ')
-  const bankGuess = detectBankName(`${fileName} ${metaSample}`, 'Bank')
-  const defaultOrder = US_BANKS.has(bankGuess) ? 'MDY' : 'DMY'
-
   let headerRowIdx = -1
   let colMap = null
   const scanLimit = Math.min(rows.length, 60)
@@ -952,6 +1176,14 @@ export function parseSpreadsheetRows(rows = [], fileName = '') {
 
   if (headerRowIdx === -1 || !colMap) return null
 
+  // Scan ONLY statement metadata rows strictly ABOVE headerRowIdx so counterparty UPI narrations
+  // (e.g. "UPI/DR/.../jaka/..." inside an SBI Excel statement) never misidentify the statement bank.
+  const metaSample = rows.slice(0, headerRowIdx).map((r) => (r || []).join(' ')).join(' ')
+  const bankMatch = detectBankMatch(`${metaSample} ${fileName}`)
+  const bankGuess = bankMatch.bank || 'Bank'
+  const bankConfident = bankMatch.confident
+  const defaultOrder = US_BANKS.has(bankGuess) ? 'MDY' : 'DMY'
+
   const dateIdx = colMap.date !== undefined ? colMap.date : colMap.valueDate
   const dateSamples = rows.slice(headerRowIdx + 1, headerRowIdx + 80).map((r) => r?.[dateIdx])
   const dateOrder = inferDateOrder(dateSamples, defaultOrder)
@@ -972,7 +1204,12 @@ export function parseSpreadsheetRows(rows = [], fileName = '') {
     }
 
     const rowBankRaw = colMap.bank !== undefined ? String(row[colMap.bank] ?? '').trim() : ''
-    const bank = rowBankRaw ? detectBankName(rowBankRaw, rowBankRaw) : bankGuess
+    const gateway = detectPaymentApp(rowBankRaw) || detectPaymentApp(desc)
+    // Trust statement-level bankGuess when there is no per-row Bank column so counterparty codes
+    // inside UPI narrations never overwrite the account holder's own bank.
+    const bank = !rowBankRaw && bankGuess !== 'Bank'
+      ? bankGuess
+      : resolveRealBankName(rowBankRaw, desc, bankGuess !== 'Bank' ? bankGuess : 'Unknown Bank')
 
     let debit = 0
     let credit = 0
@@ -1002,7 +1239,7 @@ export function parseSpreadsheetRows(rows = [], fileName = '') {
       if (b !== null) balance = round2(b.sign < 0 ? -b.value : b.value)
     }
 
-    items.push({ date, bank, description: desc || 'Transaction', debit, credit, balance })
+    items.push({ date, bank, ...(gateway ? { gateway } : {}), description: desc || 'Transaction', debit, credit, balance })
   }
 
   if (!items.length) return null
@@ -1010,6 +1247,7 @@ export function parseSpreadsheetRows(rows = [], fileName = '') {
     format: 'spreadsheet',
     formatLabel: `${bankGuess !== 'Bank' ? `${bankGuess} ` : ''}spreadsheet`,
     bank: bankGuess,
+    bankConfident,
     items,
     balanceCheck: verifyRunningBalances(items),
   }
