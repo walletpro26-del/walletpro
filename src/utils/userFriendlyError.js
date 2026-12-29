@@ -22,6 +22,32 @@ export function formatUserFriendlyError(errOrMsg, defaultUserMsg = 'Something we
     return clean
   }
 
+  const code = typeof errOrMsg === 'object' && errOrMsg?.code ? String(errOrMsg.code).toLowerCase() : ''
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by your browser. Allow popups for WalletVibe and try again.'
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Unable to reach Google Sign-In. Check your internet connection and try again.'
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This site domain is not authorized for Google Sign-In. Contact support.'
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this email using a different sign-in method.'
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many sign-in attempts. Please wait a minute and try again.'
+  }
+  if (code === 'auth/user-disabled') {
+    return 'This account has been disabled. Please contact walletpro26@gmail.com.'
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Browser storage is blocked. Enable cookies/storage and try signing in again.'
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google Sign-In is temporarily unavailable. Please try again later.'
+  }
+
   const upper = clean.toUpperCase()
 
   // 1. Network / Timeout / Connection

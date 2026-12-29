@@ -85,7 +85,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
     try {
       await signInWithGoogle()
     } catch (err) {
-      if (err.code !== 'auth/popup-closed-by-user') {
+      if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request') {
         setError(formatUserFriendlyError(err, 'Could not sign in with Google. Please try again.'))
       }
     } finally {
@@ -229,7 +229,7 @@ export default function LoginScreen({ registrationError = '', appConfig: initial
             </div>
 
             <p className="lp-auth-security">
-              Private per account · Encrypted via Google Firebase
+              Google sign-in · Private per account
             </p>
           </aside>
         </section>

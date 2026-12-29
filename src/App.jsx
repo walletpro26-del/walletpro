@@ -43,7 +43,7 @@ import {
 } from './utils/tabSwipe'
 import { showAlert } from './components/CustomDialogModal'
 import { registerDeviceSession, listenDeviceSession, clearDeviceSession } from './api/deviceSession'
-import AppLockScreen, { resetBiometricAutoPromptGuard } from './components/AppLockScreen'
+import AppLockScreen, { cancelActiveBiometricPrompt, resetBiometricAutoPromptGuard } from './components/AppLockScreen'
 import {
   clearAppHidden,
   clearAppLock,
@@ -88,7 +88,6 @@ window.__wv_open_time = Date.now()
 export default function App({
   bootLockActive = false,
   bootUnlockedUid = '',
-  bootBiometricActive = false,
   onBootAuthResolved,
   onBootLockCleared,
   onBootLockUpdated,
@@ -98,6 +97,8 @@ export default function App({
   const [authState, setAuthState] = useState({ loggedIn: false, uid: null, email: '', name: '' })
   const [authReady, setAuthReady] = useState(false)
   const [isAppLocked, setIsAppLocked] = useState(false)
+  const [isSigningOut, setIsSigningOut] = useState(false)
+  const signingOutRef = useRef(false)
   const [lockSyncReady, setLockSyncReady] = useState(false)
   const [lockConfigVersion, setLockConfigVersion] = useState(0)
   const [bootLockHint] = useState(() => {
@@ -118,25 +119,25 @@ export default function App({
   const [preUnlockedUid, setPreUnlockedUid] = useState(() => bootUnlockedUid || '')
   const preUnlockedUidRef = useRef(bootUnlockedUid || '')
   const consumedBootUnlockRef = useRef('')
-  const biometricPromptActiveRef = useRef(false)
-  const biometricGraceUntilRef = useRef(0)
+  const settingsDevicePromptRef = useRef(false)
+  const devicePromptHiddenAtRef = useRef(0)
   const handleBiometricPromptChange = useCallback((active) => {
-    biometricPromptActiveRef.current = Boolean(active)
-    if (!active) {
-      // Android's native BiometricPrompt emits a delayed visibilitychange right as it closes.
-      // Ignore resume re-locking briefly so the user is never prompted twice in a row.
-      biometricGraceUntilRef.current = Date.now() + 4000
-      clearAppHidden()
-    }
+    settingsDevicePromptRef.current = active
   }, [])
   const handleAppUnlock = useCallback((targetUid) => {
     clearAppHidden()
-    biometricGraceUntilRef.current = Date.now() + 4000
+    if (document.visibilityState === 'hidden') recordAppHidden()
     if (targetUid) {
       preUnlockedUidRef.current = targetUid
       setPreUnlockedUid(targetUid)
     }
     setIsAppLocked(false)
+  }, [])
+  const lockAppNow = useCallback(() => {
+    clearAppHidden()
+    devicePromptHiddenAtRef.current = 0
+    resetBiometricAutoPromptGuard()
+    setIsAppLocked(true)
   }, [])
   const onBootAuthResolvedRef = useRef(onBootAuthResolved)
   const onBootLockClearedRef = useRef(onBootLockCleared)
@@ -151,9 +152,6 @@ export default function App({
       handleAppUnlock(bootUnlockedUid)
     }
   }, [bootUnlockedUid, handleAppUnlock])
-  useEffect(() => {
-    handleBiometricPromptChange(bootBiometricActive)
-  }, [bootBiometricActive, handleBiometricPromptChange])
   useEffect(() => {
     if (!onBootForgotPinReady) return
     onBootForgotPinReady(() => handleLogoutRef.current?.({ resetAppLock: true, uidOverride: bootLockUser?.uid || '' }))
@@ -378,10 +376,14 @@ export default function App({
         })
         const localLock = readAppLockConfig(state.uid)
         const knownNoLock = !localLock && hasConfirmedNoCloudAppLock(state.uid)
-        const alreadyUnlockedThisBoot = preUnlockedUidRef.current === state.uid || Date.now() < biometricGraceUntilRef.current
+        const alreadyUnlockedThisBoot = preUnlockedUidRef.current === state.uid
         setIsAppLocked(Boolean(localLock?.enabled) && !alreadyUnlockedThisBoot)
         setLockSyncReady(Boolean(localLock || knownNoLock))
-        clearAppHidden()
+        if (document.visibilityState === 'hidden' && localLock?.enabled && alreadyUnlockedThisBoot) {
+          recordAppHidden()
+        } else {
+          clearAppHidden()
+        }
         setAuthState(state)
         setAuthReady(true)
         onBootAuthResolvedRef.current?.(state)
@@ -396,6 +398,9 @@ export default function App({
         }
         preUnlockedUidRef.current = ''
         setPreUnlockedUid('')
+        settingsDevicePromptRef.current = false
+        devicePromptHiddenAtRef.current = 0
+        resetBiometricAutoPromptGuard()
         setIsAppLocked(false)
         setLockSyncReady(true)
         clearAppHidden()
@@ -421,6 +426,7 @@ export default function App({
 
     const unsub = listenCloudAppLock(uid, {
       onUpdate: (result) => {
+        if (signingOutRef.current) return
         setLockConfigVersion((v) => v + 1)
         onBootLockUpdatedRef.current?.()
         if (result.action === 'clear-local') {
@@ -432,8 +438,9 @@ export default function App({
             clearAppHidden()
             setIsAppLocked(false)
             onBootLockClearedRef.current?.()
-          } else if ((!result.prevConfig || !result.prevConfig.enabled) && preUnlockedUidRef.current !== uid && Date.now() >= biometricGraceUntilRef.current) {
+          } else if (!result.prevConfig?.enabled) {
             clearAppHidden()
+            resetBiometricAutoPromptGuard()
             setIsAppLocked(true)
           }
         }
@@ -471,28 +478,29 @@ export default function App({
     }
   }, [appUiReady])
 
-  // Auto-lock when returning from background after configured timeout
+  // A locked screen owns its prompt. Only an already-open settings prompt can
+  // cause a short visibility round trip while the dashboard is unlocked.
   useEffect(() => {
-    if (!authState.loggedIn || !authState.uid) return
+    if (!authState.loggedIn || !authState.uid || isAppLocked || bootLockActive) return
     const handleVisibility = () => {
-      if (biometricPromptActiveRef.current || Date.now() < biometricGraceUntilRef.current) {
-        clearAppHidden()
-        return
-      }
+      const now = Date.now()
       if (document.visibilityState === 'hidden') {
-        if (isAppLockEnabled(authState.uid)) recordAppHidden(Date.now())
+        if (!isAppLockEnabled(authState.uid)) return
+        devicePromptHiddenAtRef.current = settingsDevicePromptRef.current ? now : 0
+        recordAppHidden(now)
       } else if (document.visibilityState === 'visible') {
-        if (shouldLockAfterResume(authState.uid)) {
-          clearAppHidden()
+        const shouldLock = shouldLockAfterResume(authState.uid, now, undefined, undefined, devicePromptHiddenAtRef.current)
+        devicePromptHiddenAtRef.current = 0
+        clearAppHidden()
+        if (shouldLock) {
+          resetBiometricAutoPromptGuard()
           setIsAppLocked(true)
-        } else {
-          clearAppHidden()
         }
       }
     }
     document.addEventListener('visibilitychange', handleVisibility)
     return () => document.removeEventListener('visibilitychange', handleVisibility)
-  }, [authState.loggedIn, authState.uid])
+  }, [authState.loggedIn, authState.uid, isAppLocked, bootLockActive])
 
   // Apply saved theme
   useEffect(() => {
@@ -536,13 +544,16 @@ export default function App({
     if (!canStartBackgroundSync) return
 
     const snapshotUser = authState
+    let cancelled = false
     const timer = setTimeout(() => {
       unsubConfig = listenAppConfig((cfg) => setAppConfig(cfg))
 
-      registerDeviceSession(snapshotUser).catch(() => {})
-
       ensureUserProfile(snapshotUser).catch((err) => {
         if (err?.code === 'REGISTRATION_CLOSED_LIMIT_REACHED' || err?.message?.includes('REGISTRATION_CLOSED_LIMIT_REACHED')) {
+          clearDeviceSession()
+          cancelActiveBiometricPrompt()
+          resetBiometricAutoPromptGuard()
+          onBootLockClearedRef.current?.()
           signOut().catch(() => {})
           setAuthState({ loggedIn: false, uid: null, email: '', name: '' })
           setIsAppLocked(false)
@@ -564,25 +575,33 @@ export default function App({
         }
       })
 
-      unsubSession = listenDeviceSession(snapshotUser.uid, snapshotUser.email, async (details) => {
-        const deviceName = details.newDevice || 'Another device'
-        const notice = `⚠️ Logged Out: Your account was accessed from ${deviceName}. WalletVibe allows only one active device at a time.`
-        setSessionNotice(notice)
-        showAlert({
-          title: 'Active Session Switched',
-          message: `You were logged out because your WalletVibe account was signed in on another device (${deviceName}). Only one device can be active at a time.`,
-          buttonText: 'Got It',
-          variant: 'warning',
-          icon: '📱',
+      // Register this device's session ID before subscribing so stale cached snapshots
+      // from a previous login never bounce a newly signed-in user right back out.
+      registerDeviceSession(snapshotUser)
+        .catch(() => {})
+        .finally(() => {
+          if (cancelled) return
+          unsubSession = listenDeviceSession(snapshotUser.uid, snapshotUser.email, async (details) => {
+            const deviceName = details.newDevice || 'Another device'
+            const notice = `⚠️ Logged Out: Your account was accessed from ${deviceName}. WalletVibe allows only one active device at a time.`
+            setSessionNotice(notice)
+            showAlert({
+              title: 'Active Session Switched',
+              message: `You were logged out because your WalletVibe account was signed in on another device (${deviceName}). Only one device can be active at a time.`,
+              buttonText: 'Got It',
+              variant: 'warning',
+              icon: '📱',
+            })
+            await handleLogout()
+          })
         })
-        await handleLogout()
-      })
 
       // Fast initial dashboard load (uses cache if fresh, avoids redundant blocking queries)
       loadDashboard(false)
     }, 0)
 
     return () => {
+      cancelled = true
       clearTimeout(timer)
       unsubConfig?.()
       unsubSub?.()
@@ -1114,14 +1133,27 @@ export default function App({
   }
 
   async function handleLogout({ resetAppLock = false, uidOverride = '' } = {}) {
+    if (signingOutRef.current) return
+    signingOutRef.current = true
+    setIsSigningOut(true)
     const uid = uidOverride || authState.uid
     preUnlockedUidRef.current = ''
     setPreUnlockedUid('')
-    clearDeviceSession()
-    if (resetAppLock && uid) {
-      await resetCloudAppLock(uid, { timeoutMs: 2000 })
+    settingsDevicePromptRef.current = false
+    devicePromptHiddenAtRef.current = 0
+    resetBiometricAutoPromptGuard()
+    try {
+      if (resetAppLock && uid) await resetCloudAppLock(uid, { timeoutMs: 2000 })
+      await signOut()
+    } catch (err) {
+      showAlert({ title: 'Could not sign out', message: formatUserFriendlyError(err, 'Please try again.') })
+      return
+    } finally {
+      signingOutRef.current = false
+      setIsSigningOut(false)
     }
-    await signOut()
+    clearDeviceSession()
+    onBootLockClearedRef.current?.()
     if (uid) {
       clearAppLock(uid)
       clearNoCloudAppLockConfirmed(uid)
@@ -1156,6 +1188,14 @@ export default function App({
     return null
   }
 
+  if (isSigningOut) {
+    return (
+      <main className="app-lock-screen" role="status" aria-label="Signing out">
+        <span aria-hidden="true" className="view-loading-spinner" />
+      </main>
+    )
+  }
+
   // Show the App Lock screen on Frame 1 before Firebase finishes IndexedDB boot
   // when this device already has an enabled local lock config for the last signed-in account.
   // Zero financial data is rendered until Firebase Auth confirms the exact same uid.
@@ -1167,7 +1207,6 @@ export default function App({
         configVersion={lockConfigVersion}
         onUnlock={() => handleAppUnlock(bootLockUser.uid)}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true, uidOverride: bootLockUser.uid })}
-        onBiometricPromptChange={handleBiometricPromptChange}
       />
     )
   }
@@ -1210,7 +1249,6 @@ export default function App({
         configVersion={lockConfigVersion}
         onUnlock={() => handleAppUnlock(authState.uid)}
         onForgotPinLogout={() => handleLogout({ resetAppLock: true })}
-        onBiometricPromptChange={handleBiometricPromptChange}
       />
     )
   }
@@ -1234,7 +1272,7 @@ export default function App({
         activeTab={activeTab}
         allowNonCsvImport={(subscriptionState?.isAdmin || isAdminEmail(authState?.email)) || (appConfig?.allowNonCsvImport !== false)}
         onLogout={() => handleLogout()}
-        onLockApp={isAppLockEnabled(authState.uid) ? () => { clearAppHidden(); biometricGraceUntilRef.current = 0; resetBiometricAutoPromptGuard(); setIsAppLocked(true) } : undefined}
+        onLockApp={isAppLockEnabled(authState.uid) ? lockAppNow : undefined}
         onRefresh={() => loadDashboard(true)}
         onSettings={() => setShowSettings(true)}
         onBankSearch={() => setShowBankSearch(true)}
@@ -1593,10 +1631,11 @@ export default function App({
           <SettingsModal
             auth={authState}
             subscription={subscriptionState}
+            lockConfigVersion={lockConfigVersion}
             paymentModeCounts={suggestions?.paymentModeCounts}
             onClose={() => setShowSettings(false)}
             onSave={() => { delete entryDefaults.current.paymentMode }}
-            onLockNow={() => { clearAppHidden(); biometricGraceUntilRef.current = 0; resetBiometricAutoPromptGuard(); setIsAppLocked(true) }}
+            onLockNow={lockAppNow}
             onLockChanged={() => setLockConfigVersion((v) => v + 1)}
             onBiometricPromptChange={handleBiometricPromptChange}
             onMigrate={(url) => {

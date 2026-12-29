@@ -1,7 +1,7 @@
 import useToolDialog from './useToolDialog'
 import AppSelect from './AppSelect.jsx'
 import { loadSnapshot, clearUserCache } from '../api/localCache'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { isAdminEmail } from '../api/subscription'
 import { extractValidGeminiKeys } from '../api/pdfExtractor'
@@ -13,11 +13,7 @@ import { showConfirm, showAlert } from './CustomDialogModal'
 import {
   AUTO_LOCK_OPTIONS,
   clearAppLock,
-  getBiometricModeForConfig,
   hasRegisteredBiometricCredential,
-  isBiometricAllowedForConfig,
-  isFaceLockAllowedForConfig,
-  isFingerprintAllowedForConfig,
   isPlatformBiometricAvailable,
   isValidPinFormat,
   readAppLockConfig,
@@ -41,7 +37,7 @@ import {
   saveDefaultPaymentMode,
 } from '../utils/paymentModes'
 
-export default function SettingsModal({ auth, subscription, paymentModeCounts = {}, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
+export default function SettingsModal({ auth, subscription, lockConfigVersion = 0, paymentModeCounts = {}, onClose, onSave, onMigrate, onLockNow, onLockChanged, onBiometricPromptChange }) {
   const dialogRef = useToolDialog(onClose)
   const [theme, setTheme] = useState(localStorage.getItem('wv_theme') || localStorage.getItem('wp_theme') || 'light')
   const [currency, setCurrency] = useState(localStorage.getItem('wv_currency') || localStorage.getItem('wp_currency') || '₹')
@@ -64,7 +60,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
   const [lockConfig, setLockConfig] = useState(() => readAppLockConfig(auth?.uid))
   const [biometricAvailable, setBiometricAvailable] = useState(false)
   const [biometricChecked, setBiometricChecked] = useState(false)
-  const [lockMode, setLockMode] = useState('') // '' | 'setup' | 'change' | 'disable' | 'remove'
+  const [lockMode, setLockMode] = useState('') // '' | 'setup' | 'change' | 'disable' | 'remove' | 'enroll'
   const [lockPinLength, setLockPinLength] = useState(4)
   const [currentPin, setCurrentPin] = useState('')
   const [newPin, setNewPin] = useState('')
@@ -72,6 +68,37 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
   const [lockError, setLockError] = useState('')
   const [lockSuccess, setLockSuccess] = useState('')
   const [lockBusy, setLockBusy] = useState(false)
+  const [enrollment, setEnrollment] = useState(null)
+
+  const mountedRef = useRef(false)
+  const devicePromptRef = useRef(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      devicePromptRef.current?.abort()
+    }
+  }, [])
+
+  async function runDevicePrompt(request) {
+    const controller = new AbortController()
+    devicePromptRef.current = controller
+    onBiometricPromptChange?.(true)
+    try {
+      const result = await request(controller.signal)
+      if (!controller.signal.aborted) return result
+    } finally {
+      devicePromptRef.current = null
+      onBiometricPromptChange?.(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!lockMode) {
+      setLockConfig(readAppLockConfig(auth?.uid))
+    }
+  }, [auth?.uid, lockConfigVersion, lockMode])
 
   useEffect(() => {
     let active = true
@@ -90,6 +117,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
     setNewPin('')
     setConfirmPin('')
     setLockError('')
+    setEnrollment(null)
   }
 
   function handleToggleLockScreen() {
@@ -135,46 +163,50 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
   }
 
   async function handleBiometricDisable(removePin = false) {
-    if (!auth?.uid || !lockConfig?.biometricEnabled || lockBusy) return
+    if (!auth?.uid || !hasRegisteredBiometricCredential(lockConfig) || lockBusy) return
     setLockError('')
     setLockSuccess('')
     setLockBusy(true)
-    onBiometricPromptChange?.(true)
     try {
-      const result = await verifyBiometricUnlock(auth.uid)
-      if (result.ok) {
+      const result = await runDevicePrompt((signal) => verifyBiometricUnlock(auth.uid, { signal }))
+      if (result?.ok) {
         await applyVerifiedDisable(removePin)
-      } else if (!result.cancelled) {
-        setLockError('Fingerprint verification unavailable. Enter your PIN instead.')
+      } else if (result && !result.cancelled) {
+        setLockError('Device verification could not complete. Enter your WalletVibe PIN.')
       }
+    } catch (err) {
+      if (mountedRef.current) setLockError(formatUserFriendlyError(err, 'Could not verify your device.'))
     } finally {
-      onBiometricPromptChange?.(false)
-      setLockBusy(false)
+      if (mountedRef.current) setLockBusy(false)
     }
   }
 
-  async function handleConfirmLockFlow(removePinOverride) {
+  async function handleConfirmLockFlow() {
     if (!auth?.uid || lockBusy) return
     setLockError('')
     setLockSuccess('')
     setLockBusy(true)
     try {
-      if (lockMode === 'disable' || lockMode === 'remove') {
+      const currentConfig = readAppLockConfig(auth.uid)
+      if (lockMode !== 'setup') {
         const res = await verifyAppLockPin(auth.uid, currentPin)
-        if (!res.ok) {
+        if (!mountedRef.current) return
+        if (!res.ok || res.skipped) {
           setLockError(res.lockedOut ? 'Too many wrong attempts. Please wait and try again.' : 'Incorrect current PIN.')
           return
         }
-        await applyVerifiedDisable(Boolean(removePinOverride || lockMode === 'remove'))
+      }
+
+      if (lockMode === 'disable' || lockMode === 'remove') {
+        await applyVerifiedDisable(lockMode === 'remove')
         return
       }
 
-      if (lockMode === 'change') {
-        const res = await verifyAppLockPin(auth.uid, currentPin)
-        if (!res.ok) {
-          setLockError(res.lockedOut ? 'Too many wrong attempts. Please wait and try again.' : 'Incorrect current PIN.')
-          return
-        }
+      if (lockMode === 'enroll') {
+        if (!currentConfig?.enabled) return
+        setCurrentPin('')
+        setEnrollment({ uid: auth.uid, hash: currentConfig.hashB64, updatedAt: currentConfig.updatedAt, expiresAt: Date.now() + 60_000 })
+        return
       }
 
       if (!isValidPinFormat(newPin, lockPinLength)) {
@@ -186,158 +218,66 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
         return
       }
 
-      let credentialIdB64 = lockMode === 'change' ? (lockConfig?.credentialIdB64 || '') : ''
-      let rpId = lockMode === 'change' ? (lockConfig?.rpId || '') : ''
-      let credentialTransports = lockMode === 'change' ? (lockConfig?.credentialTransports || []) : []
-      let biometricEnabled = Boolean(lockMode === 'change' ? lockConfig?.biometricEnabled : false)
-      let biometricDeferred = false
-      let biometricDeferredErr = ''
-      if (lockMode === 'setup' && biometricAvailable) {
-        onBiometricPromptChange?.(true)
-        try {
-          const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
-          credentialIdB64 = bio.credentialIdB64
-          rpId = bio.rpId
-          credentialTransports = bio.transports || ['internal']
-          biometricEnabled = true
-        } catch (bioErr) {
-          biometricDeferred = true
-          if (bioErr?.name && bioErr.name !== 'NotAllowedError' && bioErr.name !== 'AbortError') {
-            biometricDeferredErr = bioErr.name
-          }
-        } finally {
-          onBiometricPromptChange?.(false)
-        }
-      }
-
-      const saved = await setupAppLockPin({
-        uid: auth.uid,
-        pin: newPin,
-        autoLockMs: lockConfig?.autoLockMs,
-        biometricEnabled,
-        biometricDisabled: lockMode === 'setup' ? false : lockConfig?.biometricDisabled,
-        credentialIdB64,
-        rpId,
-      })
-      if (biometricEnabled && credentialIdB64) {
-        const withTransports = saveBiometricCredential(auth.uid, {
-          credentialIdB64,
-          rpId,
-          transports: credentialTransports,
-        })
-        setLockConfig(withTransports || saved)
-      } else {
-        setLockConfig(saved)
-      }
+      const saved = await setupAppLockPin({ uid: auth.uid, pin: newPin, autoLockMs: currentConfig?.autoLockMs })
+      if (!mountedRef.current) return
+      setLockConfig(saved)
       pushCloudAppLock(auth.uid, saved).catch(() => {})
       onLockChanged?.()
       resetLockFlow()
-      setLockSuccess(
-        lockMode === 'change'
-          ? 'PIN updated across your devices.'
-          : biometricEnabled
-          ? 'App Lock enabled (PIN & fingerprint) across your devices.'
-          : biometricDeferredErr
-          ? `PIN enabled. Fingerprint setup returned ${biometricDeferredErr}; tap Enable now in Settings or the fingerprint icon on the lock screen.`
-          : biometricDeferred
-          ? 'PIN enabled across your devices. Tap Enable now in Settings or the fingerprint icon on the lock screen.'
-          : 'App Lock enabled across your devices.'
-      )
+      setLockSuccess(lockMode === 'change' ? 'WalletVibe PIN updated.' : 'App Lock enabled.')
     } catch (err) {
-      setLockError(formatUserFriendlyError(err, 'Could not update App Lock settings.'))
+      if (mountedRef.current) setLockError(formatUserFriendlyError(err, 'Could not update App Lock settings.'))
     } finally {
-      setLockBusy(false)
+      if (mountedRef.current) setLockBusy(false)
     }
   }
 
-  async function handleEnrollBiometricNow() {
-    if (!auth?.uid || !lockConfig?.enabled || lockBusy) return
-    setLockError('')
-    setLockSuccess('')
+  async function enrollDeviceUnlock() {
+    if (!enrollment || lockBusy) return
+    const isCurrentEnrollment = () => {
+      const current = readAppLockConfig(auth.uid)
+      return enrollment.uid === auth.uid && current?.enabled &&
+        enrollment.hash === current.hashB64 && enrollment.updatedAt === current.updatedAt
+    }
+    if (!isCurrentEnrollment() || Date.now() >= enrollment.expiresAt) {
+      setEnrollment(null)
+      setLockError('Re-enter your WalletVibe PIN to continue.')
+      return
+    }
     setLockBusy(true)
-    onBiometricPromptChange?.(true)
+    setLockError('')
     try {
-      const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
+      const bio = await runDevicePrompt((signal) => registerBiometricUnlock(auth, { skipAvailabilityCheck: true, signal }))
+      if (!bio || !mountedRef.current) return
+      if (!isCurrentEnrollment()) {
+        setEnrollment(null)
+        setLockError('Your App Lock settings changed. Re-enter your current PIN.')
+        return
+      }
       const next = saveBiometricCredential(auth.uid, bio)
       setLockConfig(next)
-      pushCloudAppLock(auth.uid, next).catch(() => {})
+      if (next && !next.syncedToCloud) pushCloudAppLock(auth.uid, next).catch(() => {})
       onLockChanged?.()
-      setLockSuccess('Fingerprint / device lock is active on this device.')
-    } catch (bioErr) {
-      if (bioErr?.name === 'NotAllowedError' || bioErr?.name === 'AbortError') {
-        setLockError('Fingerprint setup was cancelled. Tap Enable now to try again.')
-      } else {
-        setLockError(formatUserFriendlyError(bioErr, 'Could not enable fingerprint unlock on this device.'))
-      }
+      resetLockFlow()
+      setLockSuccess('Device unlock is ready on this device.')
+    } catch (err) {
+      if (!mountedRef.current) return
+      const cancelled = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
+      setLockError(cancelled
+        ? 'Device verification was cancelled. Try again when you are ready.'
+        : formatUserFriendlyError(err, 'Could not set up device unlock.'))
     } finally {
-      onBiometricPromptChange?.(false)
-      setLockBusy(false)
+      if (mountedRef.current) setLockBusy(false)
     }
   }
 
-  async function handleToggleBiometricModality(modality) {
-    if (!auth?.uid || !lockConfig?.enabled || lockBusy) return
-    const isFingerprint = modality === 'fingerprint'
-    const label = isFingerprint ? 'Fingerprint lock' : 'Face lock'
-    const flagKey = isFingerprint ? 'fingerprintDisabled' : 'faceLockDisabled'
-    const currentlyAllowed = isFingerprint
-      ? isFingerprintAllowedForConfig(lockConfig)
-      : isFaceLockAllowedForConfig(lockConfig)
-    const otherCurrentlyAllowed = isFingerprint
-      ? isFaceLockAllowedForConfig(lockConfig)
-      : isFingerprintAllowedForConfig(lockConfig)
-
+  function handleRemoveDeviceUnlock() {
+    if (!auth?.uid || lockBusy) return
+    const next = updateAppLockPreferences(auth.uid, { credentialIdB64: '' })
+    setLockConfig(next)
+    onLockChanged?.()
     setLockError('')
-    setLockSuccess('')
-    setLockBusy(true)
-    try {
-      if (currentlyAllowed) {
-        const next = updateAppLockPreferences(auth.uid, { [flagKey]: true })
-        setLockConfig(next)
-        pushCloudAppLock(auth.uid, next).catch(() => {})
-        onLockChanged?.()
-        setLockSuccess(
-          otherCurrentlyAllowed
-            ? `${label} turned off in WalletVibe. Note: your browser/OS shares one biometric prompt until you disable that sensor in device Settings.`
-            : `${label} turned off · PIN only.`
-        )
-      } else {
-        if (!isBiometricAllowedForConfig(lockConfig) && biometricAvailable) {
-          onBiometricPromptChange?.(true)
-          try {
-            const bio = await registerBiometricUnlock(auth, { skipAvailabilityCheck: true })
-            const unflagged = updateAppLockPreferences(auth.uid, { [flagKey]: false })
-            const next = saveBiometricCredential(auth.uid, bio) || unflagged
-            setLockConfig(next)
-            pushCloudAppLock(auth.uid, next).catch(() => {})
-            onLockChanged?.()
-            setLockSuccess(`${label} enabled.`)
-          } catch (bioErr) {
-            if (bioErr?.name === 'NotAllowedError' || bioErr?.name === 'AbortError') {
-              const next = updateAppLockPreferences(auth.uid, { [flagKey]: false })
-              setLockConfig(next)
-              pushCloudAppLock(auth.uid, next).catch(() => {})
-              onLockChanged?.()
-              setLockSuccess(`${label} enabled. Tap Enable now or the icon on the lock screen to verify.`)
-            } else {
-              throw bioErr
-            }
-          } finally {
-            onBiometricPromptChange?.(false)
-          }
-        } else {
-          const next = updateAppLockPreferences(auth.uid, { [flagKey]: false })
-          setLockConfig(next)
-          pushCloudAppLock(auth.uid, next).catch(() => {})
-          onLockChanged?.()
-          setLockSuccess(`${label} enabled.`)
-        }
-      }
-    } catch (err) {
-      setLockError(formatUserFriendlyError(err, `Could not update ${label.toLowerCase()}.`))
-    } finally {
-      setLockBusy(false)
-    }
+    setLockSuccess('Device unlock removed from this device.')
   }
 
   function handleAutoLockChange(value) {
@@ -555,19 +495,9 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                   <span>Lock screen</span>
                   <small className="settings-row-hint">
                     {lockConfig?.enabled
-                      ? `Enabled (${lockConfig.pinLength}-digit PIN${
-                          biometricAvailable && isBiometricAllowedForConfig(lockConfig)
-                            ? getBiometricModeForConfig(lockConfig) === 'face'
-                              ? ' & face lock'
-                              : getBiometricModeForConfig(lockConfig) === 'fingerprint'
-                              ? ' & fingerprint'
-                              : ' & biometrics'
-                            : ''
-                        })`
+                      ? `Enabled · ${lockConfig.pinLength}-digit PIN`
                       : lockConfig?.hashB64
                       ? 'Disabled · saved PIN ready to re-enable'
-                      : biometricAvailable
-                      ? 'Protect WalletVibe with PIN & biometrics'
                       : 'Protect WalletVibe with a PIN'}
                   </small>
                 </div>
@@ -585,21 +515,14 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
               </div>
 
               {lockConfig?.enabled && !lockMode && (() => {
-                const fpAllowed = isFingerprintAllowedForConfig(lockConfig)
-                const faceAllowed = isFaceLockAllowedForConfig(lockConfig)
-                const anyBioAllowed = isBiometricAllowedForConfig(lockConfig)
-                const bioMode = getBiometricModeForConfig(lockConfig)
                 const credReady = hasRegisteredBiometricCredential(lockConfig)
-                const needsEnroll = biometricAvailable && anyBioAllowed && !credReady
-                const sharedHint = !anyBioAllowed
-                  ? 'Off · PIN only'
-                  : credReady
-                  ? 'Active alongside PIN'
+                const deviceStatus = credReady
+                  ? 'Active on this device'
                   : biometricAvailable
-                  ? 'Not yet verified on this device'
+                  ? 'Available on this device'
                   : biometricChecked
-                  ? 'No biometric sensor detected in this browser'
-                  : 'Checking device sensor…'
+                  ? 'Unavailable in this browser'
+                  : 'Checking availability…'
                 return (
                   <>
                     <div className="settings-row">
@@ -616,61 +539,18 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                     </div>
                     <div className="settings-row">
                       <div className="settings-row-copy">
-                        <span>Fingerprint lock</span>
-                        <small className="settings-row-hint">
-                          {fpAllowed ? sharedHint : 'Off'}
-                        </small>
+                        <span>Device unlock</span>
+                        <small className="settings-row-hint">{deviceStatus}</small>
                       </div>
-                      <div className="settings-action-group">
-                        {needsEnroll && fpAllowed && (
-                          <button type="button" disabled={lockBusy} onClick={handleEnrollBiometricNow}>
-                            Enable now
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={fpAllowed}
-                          aria-label={fpAllowed ? 'Disable fingerprint lock' : 'Enable fingerprint lock'}
-                          className={`settings-switch${fpAllowed ? ' is-on' : ''}`}
-                          disabled={lockBusy}
-                          onClick={() => handleToggleBiometricModality('fingerprint')}
-                        >
-                          <span className="settings-switch-thumb" aria-hidden="true" />
-                        </button>
-                      </div>
+                      {credReady ? (
+                        <button type="button" disabled={lockBusy} onClick={handleRemoveDeviceUnlock}>Remove</button>
+                      ) : biometricAvailable ? (
+                        <button type="button" disabled={lockBusy} onClick={() => { resetLockFlow(); setLockSuccess(''); setLockMode('enroll') }}>Set up</button>
+                      ) : null}
                     </div>
-                    <div className="settings-row">
-                      <div className="settings-row-copy">
-                        <span>Face lock</span>
-                        <small className="settings-row-hint">
-                          {faceAllowed ? sharedHint : 'Off'}
-                        </small>
-                      </div>
-                      <div className="settings-action-group">
-                        {needsEnroll && !fpAllowed && faceAllowed && (
-                          <button type="button" disabled={lockBusy} onClick={handleEnrollBiometricNow}>
-                            Enable now
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={faceAllowed}
-                          aria-label={faceAllowed ? 'Disable face lock' : 'Enable face lock'}
-                          className={`settings-switch${faceAllowed ? ' is-on' : ''}`}
-                          disabled={lockBusy}
-                          onClick={() => handleToggleBiometricModality('face')}
-                        >
-                          <span className="settings-switch-thumb" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                    {(bioMode === 'fingerprint' || bioMode === 'face') && (
-                      <p className="settings-lock-os-note" role="note">
-                        Your browser/OS uses a single shared biometric prompt for both sensors. To restrict WalletVibe strictly to {bioMode === 'fingerprint' ? 'Fingerprint' : 'Face lock'} only, turn off the other sensor in your device&apos;s <strong>Settings → Security → Device unlock</strong>. Turn both off here for PIN only.
-                      </p>
-                    )}
+                    <p className="settings-lock-os-note">
+                      Your device chooses the verification method, such as fingerprint, face unlock, or its screen lock.
+                    </p>
                     <div className="settings-row">
                       <span>Manage PIN</span>
                       <div className="settings-action-group" role="group" aria-label="Manage PIN">
@@ -702,9 +582,11 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                         ? 'Change App Lock PIN'
                         : lockMode === 'remove'
                         ? 'Remove App Lock PIN'
+                        : lockMode === 'enroll'
+                        ? 'Set up device unlock'
                         : 'Disable lock screen'}
                     </strong>
-                    <button type="button" className="settings-lock-cancel" onClick={resetLockFlow}>Cancel</button>
+                    <button type="button" className="settings-lock-cancel" disabled={lockBusy} onClick={resetLockFlow}>Cancel</button>
                   </div>
 
                   {(lockMode === 'setup' || lockMode === 'change') && (
@@ -722,7 +604,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                     </div>
                   )}
 
-                  {(lockMode === 'disable' || lockMode === 'remove') && (
+                  {(lockMode === 'disable' || lockMode === 'remove' || (lockMode === 'enroll' && !enrollment)) && (
                     <div className="settings-lock-inline-row">
                       <label className="settings-lock-field">
                         <span>Current PIN</span>
@@ -733,7 +615,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                           maxLength={lockConfig?.pinLength || 6}
                           placeholder="Enter PIN"
                           value={currentPin}
-                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(lockMode === 'remove') } }}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow() } }}
                           onChange={event => setCurrentPin(event.target.value.replace(/\D/g, ''))}
                         />
                       </label>
@@ -741,11 +623,17 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                         type="button"
                         className={`settings-lock-submit${lockMode === 'remove' ? ' is-danger' : ''}`}
                         disabled={lockBusy}
-                        onClick={() => handleConfirmLockFlow(lockMode === 'remove')}
+                        onClick={() => handleConfirmLockFlow()}
                       >
-                        {lockBusy ? 'Checking…' : lockMode === 'remove' ? 'Remove PIN' : 'Disable'}
+                        {lockBusy ? 'Checking…' : lockMode === 'enroll' ? 'Verify PIN' : lockMode === 'remove' ? 'Remove PIN' : 'Disable'}
                       </button>
                     </div>
+                  )}
+
+                  {lockMode === 'enroll' && enrollment && (
+                    <button type="button" className="settings-lock-submit" disabled={lockBusy} onClick={enrollDeviceUnlock}>
+                      {lockBusy ? 'Waiting for device verification…' : 'Verify this device'}
+                    </button>
                   )}
 
                   {lockMode === 'change' && (
@@ -758,7 +646,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                         maxLength={lockConfig?.pinLength || 6}
                         placeholder="Enter current PIN"
                         value={currentPin}
-                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow() } }}
                         onChange={event => setCurrentPin(event.target.value.replace(/\D/g, ''))}
                       />
                     </label>
@@ -775,7 +663,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                           maxLength={lockPinLength}
                           placeholder={`${lockPinLength} digits`}
                           value={newPin}
-                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow() } }}
                           onChange={event => setNewPin(event.target.value.replace(/\D/g, ''))}
                         />
                       </label>
@@ -788,17 +676,11 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                           maxLength={lockPinLength}
                           placeholder="Re-enter PIN"
                           value={confirmPin}
-                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow(false) } }}
+                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleConfirmLockFlow() } }}
                           onChange={event => setConfirmPin(event.target.value.replace(/\D/g, ''))}
                         />
                       </label>
                     </>
-                  )}
-
-                  {lockMode === 'setup' && biometricAvailable && (
-                    <p className="settings-row-hint" style={{ margin: '2px 0 0' }}>
-                      Fingerprint / device lock is enabled automatically alongside your PIN.
-                    </p>
                   )}
 
                   {lockError && <p className="settings-lock-msg is-error" role="alert">{lockError}</p>}
@@ -808,7 +690,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                       type="button"
                       className="settings-lock-submit"
                       disabled={lockBusy}
-                      onClick={() => handleConfirmLockFlow(false)}
+                      onClick={() => handleConfirmLockFlow()}
                     >
                       {lockBusy ? 'Securing…' : lockMode === 'setup' ? 'Enable App Lock' : 'Update PIN'}
                     </button>
@@ -821,7 +703,7 @@ export default function SettingsModal({ auth, subscription, paymentModeCounts = 
                       disabled={lockBusy}
                       onClick={() => handleBiometricDisable(lockMode === 'remove')}
                     >
-                      Use fingerprint / device lock instead
+                      Use device verification
                     </button>
                   )}
                 </div>

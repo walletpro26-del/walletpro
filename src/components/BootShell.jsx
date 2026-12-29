@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import AppLockScreen from './AppLockScreen'
+import AppLockScreen, { cancelActiveBiometricPrompt } from './AppLockScreen'
+import { showAlert } from './CustomDialogModal'
 import {
   clearAppHidden,
-  clearAppLock,
-  clearNoCloudAppLockConfirmed,
   readAppLockConfig,
 } from '../utils/appLock'
 
@@ -19,10 +18,6 @@ function readBootLockHint() {
   return null
 }
 
-// Kick off the main App chunk download immediately in parallel with BootShell render
-// without blocking Frame 1 paint or biometric prompt on Firebase SDK/IndexedDB startup.
-const appModulePromise = import('../App.jsx')
-
 export default function BootShell() {
   const [bootLockHint] = useState(() => readBootLockHint())
   const bootLockUser = useMemo(
@@ -32,7 +27,6 @@ export default function BootShell() {
   const [LoadedApp, setLoadedApp] = useState(null)
   const [bootUnlockedUid, setBootUnlockedUid] = useState('')
   const [bootDismissed, setBootDismissed] = useState(false)
-  const [bootBiometricActive, setBootBiometricActive] = useState(false)
   const [lockConfigVersion, setLockConfigVersion] = useState(0)
   const forgotPinHandlerRef = useRef(null)
   const pendingForgotPinRef = useRef(false)
@@ -42,7 +36,8 @@ export default function BootShell() {
 
   useEffect(() => {
     let alive = true
-    appModulePromise
+    let timer
+    const loadApp = () => import('../App.jsx')
       .then((mod) => {
         if (alive && mod?.default) {
           setLoadedApp(() => mod.default)
@@ -51,8 +46,18 @@ export default function BootShell() {
       .catch((err) => {
         console.error('[BootShell] Failed to load main app chunk:', err)
       })
-    return () => { alive = false }
-  }, [])
+    // Let the cached lock and its native prompt start before the main app and
+    // Firebase bundles compete for bandwidth and the main thread.
+    const frame = bootLockUser ? requestAnimationFrame(() => {
+      timer = setTimeout(loadApp, 0)
+    }) : null
+    if (frame === null) loadApp()
+    return () => {
+      alive = false
+      if (frame !== null) cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
+  }, [bootLockUser])
 
   // Fade out static HTML launch splash immediately once the Frame 1 App Lock renders.
   useEffect(() => {
@@ -77,12 +82,14 @@ export default function BootShell() {
   const handleBootAuthResolved = useCallback((state) => {
     if (!bootLockUser) return
     if (!state?.loggedIn || state.uid !== bootLockUser.uid) {
+      cancelActiveBiometricPrompt()
       clearAppHidden()
       setBootDismissed(true)
     }
   }, [bootLockUser])
 
   const handleBootLockCleared = useCallback(() => {
+    cancelActiveBiometricPrompt()
     clearAppHidden()
     setBootDismissed(true)
   }, [])
@@ -99,14 +106,12 @@ export default function BootShell() {
         clearTimeout(forgotPinFallbackRef.current)
         forgotPinFallbackRef.current = null
       }
-      setBootDismissed(true)
       fn()
     }
   }, [])
 
   const handleForgotPinLogout = useCallback(() => {
     if (forgotPinHandlerRef.current) {
-      setBootDismissed(true)
       forgotPinHandlerRef.current()
       return
     }
@@ -115,14 +120,8 @@ export default function BootShell() {
       forgotPinFallbackRef.current = setTimeout(() => {
         if (!pendingForgotPinRef.current) return
         pendingForgotPinRef.current = false
-        clearAppLock(bootLockUser.uid)
-        clearNoCloudAppLockConfirmed(bootLockUser.uid)
-        clearAppHidden()
-        try {
-          localStorage.removeItem('wv_last_uid')
-          localStorage.removeItem('wv_last_email')
-        } catch {}
-        setBootDismissed(true)
+        forgotPinFallbackRef.current = null
+        showAlert({ title: 'WalletVibe is still loading', message: 'Wait for the app to finish loading, then try resetting your PIN again.' })
       }, 4000)
     }
   }, [bootLockUser])
@@ -139,7 +138,6 @@ export default function BootShell() {
             setBootUnlockedUid(bootLockUser.uid)
           }}
           onForgotPinLogout={handleForgotPinLogout}
-          onBiometricPromptChange={setBootBiometricActive}
         />
       )}
 
@@ -147,7 +145,6 @@ export default function BootShell() {
         <LoadedApp
           bootLockActive={bootLockActive}
           bootUnlockedUid={bootUnlockedUid}
-          bootBiometricActive={bootBiometricActive}
           onBootAuthResolved={handleBootAuthResolved}
           onBootLockCleared={handleBootLockCleared}
           onBootLockUpdated={handleBootLockUpdated}

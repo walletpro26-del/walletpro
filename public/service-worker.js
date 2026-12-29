@@ -4,7 +4,7 @@
    - Posts SW_UPDATED message to all clients when a new SW activates
 */
 
-const CACHE_NAME = 'walletvibe-cache-v71'
+const CACHE_NAME = 'walletvibe-cache-v73'
 const VERSION_KEY = 'wv-deployed-version'
 
 function extractShellAssetUrls(html) {
@@ -89,6 +89,9 @@ self.addEventListener('fetch', (event) => {
   // Don't intercept cross-origin / third-party requests (Firebase, Razorpay, Fonts, CDNs)
   // Browser loads them natively according to style-src, font-src, img-src, etc.
   if (url.origin !== self.location.origin) return
+
+  // Android association and other well-known documents are origin metadata.
+  if (url.pathname.startsWith('/.well-known/')) return
 
   // Release checks and Android installers must come from the website.
   if (url.pathname === '/version.json' || url.pathname.startsWith('/downloads/')) return

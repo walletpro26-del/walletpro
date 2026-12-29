@@ -515,8 +515,8 @@ export function getRemainingLockoutMs(uid, now = Date.now(), storage) {
 }
 
 export async function verifyAppLockPin(uid, pin, { storage, cryptoApi, now = Date.now() } = {}) {
-  const config = readAppLockConfig(uid, storage)
-  if (!config?.enabled) return { ok: true, skipped: true }
+  let config = readAppLockConfig(uid, storage)
+  if (!config?.hashB64) return { ok: true, skipped: true }
 
   const remainingMs = Math.max(0, Number(config.lockedUntil || 0) - now)
   if (remainingMs > 0) {
@@ -530,6 +530,14 @@ export async function verifyAppLockPin(uid, pin, { storage, cryptoApi, now = Dat
   const salt = base64ToBytes(config.saltB64)
   const expected = base64ToBytes(config.hashB64)
   const actual = await derivePinHash(pin, salt, config.iterations || DEFAULT_ITERATIONS, cryptoApi)
+  const current = readAppLockConfig(uid, storage)
+  if (!current || current.enabled !== config.enabled || current.hashB64 !== config.hashB64 || current.saltB64 !== config.saltB64) {
+    return { ok: false, configChanged: true }
+  }
+  if (current.lockedUntil > now) {
+    return { ok: false, lockedOut: true, remainingMs: current.lockedUntil - now, failedAttempts: current.failedAttempts }
+  }
+  config = current
 
   if (constantTimeEqual(actual, expected)) {
     if (config.failedAttempts || config.lockedUntil) {
@@ -562,7 +570,7 @@ export function clearAppHidden(storage) {
   } catch {}
 }
 
-export function shouldLockAfterResume(uid, now = Date.now(), localStore, sessionStore) {
+export function shouldLockAfterResume(uid, now = Date.now(), localStore, sessionStore, devicePromptHiddenAt = 0) {
   const config = readAppLockConfig(uid, localStore)
   if (!config?.enabled) return false
   try {
@@ -571,6 +579,7 @@ export function shouldLockAfterResume(uid, now = Date.now(), localStore, session
     const hiddenAt = Number(raw)
     if (!Number.isFinite(hiddenAt) || hiddenAt <= 0) return false
     const elapsed = Math.max(0, now - hiddenAt)
+    if (hiddenAt === devicePromptHiddenAt && elapsed < 4000) return false
     return elapsed >= Number(config.autoLockMs ?? DEFAULT_AUTO_LOCK_MS)
   } catch {
     return false
@@ -640,6 +649,8 @@ export async function verifyBiometricUnlock(uid, { storage, signal } = {}) {
   if (!hasRegisteredBiometricCredential(config)) {
     return { ok: false, unavailable: true }
   }
+  if (signal?.aborted) return { ok: false, cancelled: true }
+  if (getRemainingLockoutMs(uid, Date.now(), storage) > 0) return { ok: false, lockedOut: true }
   if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials?.get) {
     return { ok: false, unavailable: true }
   }
@@ -661,9 +672,16 @@ export async function verifyBiometricUnlock(uid, { storage, signal } = {}) {
         timeout: 60000,
       },
     })
-    if (assertion?.response?.authenticatorData && assertion?.response?.signature) {
-      if (config.failedAttempts || config.lockedUntil) {
-        writeAppLockConfig(uid, { ...config, failedAttempts: 0, lockedUntil: 0 }, storage)
+    if (signal?.aborted) return { ok: false, cancelled: true }
+    const current = readAppLockConfig(uid, storage)
+    if (!hasRegisteredBiometricCredential(current) || current.credentialIdB64 !== config.credentialIdB64) {
+      return { ok: false, unavailable: true }
+    }
+    if (getRemainingLockoutMs(uid, Date.now(), storage) > 0) return { ok: false, lockedOut: true }
+    if (assertion?.rawId && bytesToBase64Url(new Uint8Array(assertion.rawId)) === config.credentialIdB64 &&
+        assertion.response?.authenticatorData && assertion.response?.signature) {
+      if (current.failedAttempts || current.lockedUntil) {
+        writeAppLockConfig(uid, { ...current, failedAttempts: 0, lockedUntil: 0 }, storage)
       }
       return { ok: true }
     }
@@ -673,37 +691,10 @@ export async function verifyBiometricUnlock(uid, { storage, signal } = {}) {
     const cancelled = name === 'NotAllowedError' || name === 'AbortError'
     // Keep saved credentials on transient UnknownError (e.g., sensor busy during resume).
     const stale = name === 'InvalidStateError' || name === 'NotFoundError'
-    const transient = name === 'UnknownError'
-    return { ok: false, cancelled, stale, transient, errorName: name, error: err }
-  }
-}
-
-export async function unlockWithBiometric(user, { storage, signal } = {}) {
-  const uid = user?.uid
-  const config = readAppLockConfig(uid, storage)
-  if (!isBiometricAllowedForConfig(config)) {
-    return { ok: false, disabled: true }
-  }
-  if (hasRegisteredBiometricCredential(config)) {
-    const result = await verifyBiometricUnlock(uid, { storage, signal })
-    if (result.ok) return { ok: true, mode: 'verify' }
-    if (result.stale) {
+    if (stale && !signal?.aborted && readAppLockConfig(uid, storage)?.credentialIdB64 === config.credentialIdB64) {
       updateAppLockPreferences(uid, { credentialIdB64: '', biometricEnabled: false }, storage)
     }
-    return result
-  }
-  try {
-    const bio = await registerBiometricUnlock(user, { skipAvailabilityCheck: true, signal })
-    saveBiometricCredential(uid, bio, storage)
-    return { ok: true, mode: 'register', ...bio }
-  } catch (err) {
-    const name = err?.name || ''
-    const cancelled = name === 'NotAllowedError' || name === 'AbortError'
-    const unavailable = !cancelled && (
-      name === 'NotSupportedError' ||
-      name === 'SecurityError' ||
-      /not supported|no fingerprint/i.test(String(err?.message || ''))
-    )
-    return { ok: false, cancelled, unavailable, errorName: name, error: err }
+    const transient = name === 'UnknownError'
+    return { ok: false, cancelled, stale, transient, errorName: name, error: err }
   }
 }

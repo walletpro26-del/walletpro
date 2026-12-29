@@ -77,7 +77,7 @@ test('getNextItemOnSwipe and useHorizontalSwipe cover dialogs, details, and sub-
 
   const app = read('src/App.jsx')
   const lock = read('src/components/AppLockScreen.jsx')
-  assert.match(app, /biometricGraceUntilRef/)
+  assert.match(app, /shouldLockAfterResume\(authState\.uid, now, undefined, undefined, devicePromptHiddenAtRef\.current\)/)
   assert.match(lock, /_biometricPromptInFlight/)
-  assert.match(lock, /_lastBiometricSuccessAt/)
+  assert.match(lock, /_autoPromptedSessionSeq === sessionAtEffect/)
 })

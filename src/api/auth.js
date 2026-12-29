@@ -9,11 +9,12 @@ import {
 
 export async function signIn(email, password) {
   const cred = await signInWithEmailAndPassword(auth, email, password)
+  const resolvedEmail = cred.user.email || ''
   return {
     success: true,
     uid: cred.user.uid,
-    email: cred.user.email,
-    name: cred.user.displayName || cred.user.email.split('@')[0],
+    email: resolvedEmail,
+    name: cred.user.displayName || resolvedEmail.split('@')[0] || 'User',
   }
 }
 
@@ -23,11 +24,12 @@ export async function signInWithGoogle() {
     prompt: 'select_account',
   })
   const cred = await signInWithPopup(auth, provider)
+  const resolvedEmail = cred.user.email || ''
   return {
     success: true,
     uid: cred.user.uid,
-    email: cred.user.email,
-    name: cred.user.displayName || cred.user.email.split('@')[0],
+    email: resolvedEmail,
+    name: cred.user.displayName || resolvedEmail.split('@')[0] || 'User',
   }
 }
 
@@ -38,11 +40,12 @@ export async function signOut() {
 export function onAuthChange(callback) {
   return onAuthStateChanged(auth, (user) => {
     if (user) {
+      const resolvedEmail = user.email || ''
       callback({
         loggedIn: true,
         uid: user.uid,
-        email: user.email,
-        name: user.displayName || user.email.split('@')[0],
+        email: resolvedEmail,
+        name: user.displayName || resolvedEmail.split('@')[0] || 'User',
       })
     } else {
       callback({ loggedIn: false, uid: null, email: '', name: '' })

@@ -106,37 +106,33 @@ export function listenDeviceSession(uid, email = '', onSuperseded) {
 
   const mySessionId = getDeviceSessionId()
   const profileRef = doc(db, 'userProfiles', uid)
+  const listenerStartedAt = Date.now()
+  let seenSelfSession = false
+  let superseded = false
 
-  let initialCheckPassed = false
-
-  const unsub = onSnapshot(profileRef, (snap) => {
-    if (!snap.exists()) return
+  const unsub = onSnapshot(profileRef, { includeMetadataChanges: true }, (snap) => {
+    if (superseded || !snap.exists()) return
     const data = snap.data()
     const activeSessionId = data.currentSessionId
 
     if (!activeSessionId) return
 
-    // If server has a different session ID, this device's session has been invalidated
-    if (activeSessionId !== mySessionId) {
-      // Small debounce to avoid race conditions right during initial registration
-      if (!initialCheckPassed) {
-        initialCheckPassed = true
-        // If the server timestamp is newer than our session start, trigger logout
-        const updatedTime = data.sessionUpdatedAt?.toDate ? data.sessionUpdatedAt.toDate() : new Date()
-        onSuperseded({
-          newDevice: data.sessionDeviceInfo || 'Another device',
-          time: updatedTime,
-        })
-      } else {
-        const updatedTime = data.sessionUpdatedAt?.toDate ? data.sessionUpdatedAt.toDate() : new Date()
-        onSuperseded({
-          newDevice: data.sessionDeviceInfo || 'Another device',
-          time: updatedTime,
-        })
-      }
-    } else {
-      initialCheckPassed = true
+    if (activeSessionId === mySessionId) {
+      seenSelfSession = true
+      return
     }
+
+    // Ignore stale cached snapshots from a prior login on this device before our new session syncs.
+    if (snap.metadata?.fromCache && !seenSelfSession) return
+
+    const updatedTime = data.sessionUpdatedAt?.toDate ? data.sessionUpdatedAt.toDate() : new Date()
+    if (!seenSelfSession && updatedTime.getTime() < listenerStartedAt - 2000) return
+
+    superseded = true
+    onSuperseded({
+      newDevice: data.sessionDeviceInfo || 'Another device',
+      time: updatedTime,
+    })
   }, (err) => {
     console.warn('[deviceSession] Real-time session listener error:', err?.message)
   })

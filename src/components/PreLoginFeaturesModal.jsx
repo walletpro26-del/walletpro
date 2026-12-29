@@ -295,9 +295,9 @@ export default function PreLoginFeaturesModal({ onClose }) {
                   🔒
                 </div>
                 <div>
-                  <h4 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 800 }}>End-to-End Security & Offline Access</h4>
+                  <h4 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 800 }}>App Lock &amp; Offline Access</h4>
                   <p style={{ margin: 0, fontSize: 11.5, color: '#64748b', lineHeight: 1.5 }}>
-                    Your financial data is encrypted, private, and always accessible even without internet.
+                    Use your WalletVibe PIN or device verification to lock the app. This browser stores a local copy of synced records for offline access.
                   </p>
                 </div>
               </div>
@@ -307,7 +307,7 @@ export default function PreLoginFeaturesModal({ onClose }) {
                   <span style={{ color: '#10b981' }}>✓</span> Powered by Google Firebase Security Standards
                 </div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: '#10b981' }}>✓</span> 100% Offline Device Caching (Auto-syncs when online)
+                  <span style={{ color: '#10b981' }}>✓</span> Cached records available offline, with syncing when online
                 </div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ color: '#10b981' }}>✓</span> PCI-DSS Compliant Payment Integration

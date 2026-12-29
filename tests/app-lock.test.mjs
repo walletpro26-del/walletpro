@@ -42,6 +42,31 @@ function memoryStorage() {
   }
 }
 
+test('a PIN change preserves existing device-unlock preferences and verifies a saved disabled PIN', async () => {
+  const storage = memoryStorage()
+  await setupAppLockPin({ uid: 'alice', pin: '2468', storage, iterations: 1000 })
+  updateAppLockPreferences('alice', { fingerprintDisabled: true }, storage)
+  saveBiometricCredential('alice', { credentialIdB64: 'device-id', rpId: 'walletvibe.example' }, storage)
+
+  const changed = await setupAppLockPin({ uid: 'alice', pin: '8642', storage, iterations: 1000 })
+  assert.equal(getBiometricModeForConfig(changed), 'face')
+  assert.equal(changed.credentialIdB64, 'device-id')
+  setAppLockEnabled('alice', false, storage)
+  assert.equal((await verifyAppLockPin('alice', '2468', { storage })).ok, false)
+  assert.equal((await verifyAppLockPin('alice', '8642', { storage })).ok, true)
+})
+
+test('immediate auto-lock only ignores a short hide caused by that device prompt', async () => {
+  const local = memoryStorage()
+  const session = memoryStorage()
+  await setupAppLockPin({ uid: 'alice', pin: '2468', autoLockMs: 0, storage: local, iterations: 1000 })
+  recordAppHidden(10_000, session)
+  assert.equal(shouldLockAfterResume('alice', 11_000, local, session, 10_000), false)
+  assert.equal(shouldLockAfterResume('alice', 14_000, local, session, 10_000), true)
+  recordAppHidden(11_000, session)
+  assert.equal(shouldLockAfterResume('alice', 11_050, local, session, 10_000), true)
+})
+
 test('PIN validation accepts only 4 or 6 numeric digits', () => {
   assert.equal(isValidPinFormat('1234'), true)
   assert.equal(isValidPinFormat('123456'), true)
